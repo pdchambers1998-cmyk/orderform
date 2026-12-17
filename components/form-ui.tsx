@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatMoney, type PaymentMethod } from "@/lib/types";
 
 /**
@@ -271,22 +271,52 @@ export function ProductGallery({
   const safeIndex = Math.min(index, Math.max(0, images.length - 1));
   const multiple = images.length > 1;
 
+  const goPrev = useCallback(
+    () => setIndex((i) => (Math.min(i, images.length - 1) - 1 + images.length) % images.length),
+    [images.length],
+  );
+  const goNext = useCallback(
+    () => setIndex((i) => (Math.min(i, images.length - 1) + 1) % images.length),
+    [images.length],
+  );
+
+  // Touch swipe (card gallery and lightbox share these handlers): a
+  // horizontal drag past the threshold steps the gallery. The timestamp lets
+  // the lightbox ignore the click a swipe leaves behind, so swiping across
+  // the backdrop does not also close the viewer.
+  const touchX = useRef<number | null>(null);
+  const swipedAt = useRef(0);
+  function onTouchStart(e: React.TouchEvent) {
+    touchX.current = e.touches[0].clientX;
+  }
+  function onTouchEnd(e: React.TouchEvent) {
+    if (touchX.current == null) return;
+    const dx = e.changedTouches[0].clientX - touchX.current;
+    touchX.current = null;
+    if (!multiple || Math.abs(dx) < 40) return;
+    swipedAt.current = Date.now();
+    if (dx < 0) goNext();
+    else goPrev();
+  }
+
   const openLightbox = useCallback(() => setLightbox(true), []);
   useEffect(() => {
     if (!lightbox) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setLightbox(false);
+      else if (e.key === "ArrowLeft") goPrev();
+      else if (e.key === "ArrowRight") goNext();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lightbox]);
+  }, [lightbox, goPrev, goNext]);
 
   if (images.length === 0) return null;
   const arrowCls =
     "absolute top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-sm font-bold text-white hover:bg-black/75";
 
   return (
-    <div className={`relative ${className ?? ""}`}>
+    <div className={`relative ${className ?? ""}`} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={images[safeIndex]}
@@ -301,7 +331,7 @@ export function ProductGallery({
             aria-label="Previous image"
             onClick={(e) => {
               e.stopPropagation();
-              setIndex((safeIndex - 1 + images.length) % images.length);
+              goPrev();
             }}
             className={`${arrowCls} left-1.5`}
           >
@@ -312,7 +342,7 @@ export function ProductGallery({
             aria-label="Next image"
             onClick={(e) => {
               e.stopPropagation();
-              setIndex((safeIndex + 1) % images.length);
+              goNext();
             }}
             className={`${arrowCls} right-1.5`}
           >
@@ -339,7 +369,20 @@ export function ProductGallery({
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-4"
           role="dialog"
           aria-modal="true"
-          onClick={() => setLightbox(false)}
+          onClick={() => {
+            // A swipe that just stepped the gallery also produces a click;
+            // do not let it close the viewer.
+            if (Date.now() - swipedAt.current < 350) return;
+            setLightbox(false);
+          }}
+          onTouchStart={(e) => {
+            e.stopPropagation();
+            onTouchStart(e);
+          }}
+          onTouchEnd={(e) => {
+            e.stopPropagation();
+            onTouchEnd(e);
+          }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
@@ -355,7 +398,7 @@ export function ProductGallery({
                 aria-label="Previous image"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setIndex((safeIndex - 1 + images.length) % images.length);
+                  goPrev();
                 }}
                 className="absolute left-4 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-xl font-bold text-white hover:bg-white/30"
               >
@@ -366,12 +409,26 @@ export function ProductGallery({
                 aria-label="Next image"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setIndex((safeIndex + 1) % images.length);
+                  goNext();
                 }}
                 className="absolute right-4 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-xl font-bold text-white hover:bg-white/30"
               >
                 ›
               </button>
+              <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 gap-1.5">
+                {images.map((_, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    aria-label={`Image ${i + 1}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIndex(i);
+                    }}
+                    className={`h-2 w-2 rounded-full ${i === safeIndex ? "bg-white" : "bg-white/40"}`}
+                  />
+                ))}
+              </div>
             </>
           )}
           <button
@@ -384,6 +441,92 @@ export function ProductGallery({
         </div>
       )}
     </div>
+  );
+}
+
+// ------------------------------------------------------------ proof upload
+export const PROOF_TYPES_LINE = "JPG, PNG, GIF, WebP, HEIC, or HEIF (max 25MB)";
+export const PROOF_ACCEPT = "image/*,application/pdf,.heic,.heif";
+
+/**
+ * EZFormz-style payment-proof upload card: a dashed drag-and-drop zone with
+ * the accepted-types line, a drag-over highlight, and after a successful
+ * upload a success row naming the file with a remove/replace option. The
+ * actual upload goes through the renderer's /api/upload-proof call; this
+ * component only owns the zone's look and drag state.
+ */
+export function ProofUpload({
+  fileName,
+  uploading,
+  onFile,
+  onRemove,
+  accent,
+}: {
+  /** Name of the uploaded file, non-null once an upload has succeeded. */
+  fileName: string | null;
+  uploading: boolean;
+  onFile: (file: File) => void;
+  onRemove: () => void;
+  accent?: string;
+}) {
+  const [dragOver, setDragOver] = useState(false);
+
+  if (fileName) {
+    return (
+      <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border-2 border-emerald-500 bg-emerald-50 px-4 py-3">
+        <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-emerald-900">
+          <span aria-hidden="true">✅</span>
+          <span className="truncate">{fileName}</span>
+        </p>
+        <button
+          type="button"
+          onClick={onRemove}
+          className="shrink-0 text-sm font-semibold text-red-600 underline"
+        >
+          Remove
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <label
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const f = e.dataTransfer.files?.[0];
+        if (f) onFile(f);
+      }}
+      className={`mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${
+        dragOver
+          ? "border-neutral-900 bg-neutral-100"
+          : "border-neutral-300 bg-neutral-50 hover:border-neutral-400 hover:bg-neutral-100"
+      }`}
+      style={dragOver && accent ? { borderColor: accent } : undefined}
+    >
+      <span className="text-3xl" aria-hidden="true">
+        📷
+      </span>
+      <span className="mt-2 text-sm font-semibold text-neutral-800">
+        {uploading ? "Uploading..." : "Click or drag to upload"}
+      </span>
+      <span className="mt-1 text-xs text-neutral-500">{PROOF_TYPES_LINE}</span>
+      <input
+        type="file"
+        accept={PROOF_ACCEPT}
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onFile(f);
+          e.target.value = "";
+        }}
+      />
+    </label>
   );
 }
 

@@ -116,6 +116,7 @@ export const DEFAULT_THEME: FormTheme = {
 };
 
 export type FormMode = "group_buy" | "storefront";
+export type StoreLayout = "stacked" | "grid";
 
 export interface FormSettings {
   moq: number; // minimum total item quantity, 0 = none (ignored in storefront mode)
@@ -123,6 +124,7 @@ export interface FormSettings {
   seller_email_notify: boolean;
   success_message?: string;
   mode?: FormMode; // absent = "group_buy" (the original behavior)
+  store_layout?: StoreLayout; // storefront catalog layout; absent = "stacked"
   cover_step?: boolean; // true = public form opens on a cover screen (Step 1 of 2)
 }
 
@@ -136,6 +138,11 @@ export const DEFAULT_SETTINGS: FormSettings = {
 /** The form's mode; anything unset or unknown is a group buy. */
 export function formMode(form: { settings?: FormSettings | null }): FormMode {
   return form.settings?.mode === "storefront" ? "storefront" : "group_buy";
+}
+
+/** The storefront catalog layout; anything unset or unknown is "stacked". */
+export function storeLayout(form: { settings?: FormSettings | null }): StoreLayout {
+  return form.settings?.store_layout === "grid" ? "grid" : "stacked";
 }
 
 // -------------------------------------------------------------------- form

@@ -29,10 +29,19 @@ export async function POST(req: Request) {
   if (!(file instanceof File) || !slug) {
     return NextResponse.json({ error: "Missing file." }, { status: 400 });
   }
-  if (file.size > 8 * 1024 * 1024) {
-    return NextResponse.json({ error: "File is too large (8 MB max)." }, { status: 400 });
+  if (file.size > 25 * 1024 * 1024) {
+    return NextResponse.json({ error: "File is too large (25 MB max)." }, { status: 400 });
   }
-  if (!file.type.startsWith("image/") && file.type !== "application/pdf") {
+  // Images (the EZFormz set: JPG, PNG, GIF, WebP, HEIC, HEIF) or a PDF.
+  // HEIC/HEIF files often arrive with an empty or generic MIME type, so fall
+  // back to the file extension when the type tells us nothing.
+  const rawExt = (file.name.split(".").pop() ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const typeOk =
+    file.type.startsWith("image/") ||
+    file.type === "application/pdf" ||
+    ((file.type === "" || file.type === "application/octet-stream") &&
+      ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "pdf"].includes(rawExt));
+  if (!typeOk) {
     return NextResponse.json({ error: "Upload an image or PDF." }, { status: 400 });
   }
   const { data: form } = await admin

@@ -13,6 +13,7 @@ import {
   formatMoney,
   formatOrderNumber,
   productImages,
+  storeLayout,
   unitPriceFor,
   type EzForm,
   type Product,
@@ -47,6 +48,7 @@ export default function Storefront({
   const theme = form.theme;
   const accent = theme.primary_color;
   const manifest = isManifestTheme(theme);
+  const layout = storeLayout(form);
   const [lines, setLines] = useState<Record<string, CartLine>>({});
   const [hydrated, setHydrated] = useState(false);
   const [query, setQuery] = useState("");
@@ -308,10 +310,34 @@ export default function Storefront({
             ? "This store has no products yet."
             : "Nothing matches that search. Try a different category or term."}
         </p>
-      ) : (
+      ) : layout === "grid" ? (
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
           {visible.map((product) => (
             <StoreCard
+              key={product.id}
+              product={product}
+              now={now}
+              accent={accent}
+              cardStyle={cardStyle}
+              manifest={manifest}
+              subtotal={priced.lines
+                .filter((l) => l.product_id === product.id)
+                .reduce((s, l) => s + l.line_total_cents, 0)}
+              onOpen={() => setSelected(product)}
+              onQuickAdd={() =>
+                setLine(
+                  product,
+                  product.variants.length > 0 ? product.variants[0].id : null,
+                  qtyFor(product.id, product.variants.length > 0 ? product.variants[0].id : null) + 1,
+                )
+              }
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {visible.map((product) => (
+            <StoreListCard
               key={product.id}
               product={product}
               now={now}
@@ -644,6 +670,157 @@ function StoreCard({
           >
             {product.variants.length > 0 ? "Add (first option)" : "Add to cart"}
           </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/**
+ * Stacked-layout catalog card: one wide row per product, image left and
+ * details right, flowing down the page EZFormz-style. Clicking the image or
+ * the name opens the same detail modal the grid uses; the Add button is the
+ * same quick-add as the grid card.
+ */
+function StoreListCard({
+  product,
+  now,
+  accent,
+  cardStyle,
+  manifest,
+  subtotal,
+  onOpen,
+  onQuickAdd,
+}: {
+  product: Product;
+  now: Date;
+  accent: string;
+  cardStyle: React.CSSProperties;
+  manifest: boolean;
+  subtotal: number;
+  onOpen: () => void;
+  onQuickAdd: () => void;
+}) {
+  const base = effectiveBasePrice(product, now);
+  const onSale =
+    product.sale_price_cents != null &&
+    base === product.sale_price_cents &&
+    product.sale_price_cents < product.price_cents;
+  const soldOut = product.stock_quantity === 0;
+  const fromPrice =
+    product.variants.length > 0
+      ? Math.min(...product.variants.map((v) => v.price_cents))
+      : base;
+  const images = productImages(product);
+  const inCart = subtotal > 0;
+  const selectedStyle: React.CSSProperties = inCart
+    ? {
+        ...cardStyle,
+        boxShadow: [cardStyle.boxShadow, `0 0 0 2px ${accent}`]
+          .filter(Boolean)
+          .join(", "),
+      }
+    : cardStyle;
+
+  return (
+    <article
+      className={`${manifest ? "relative" : ""} flex overflow-hidden bg-white text-neutral-900`}
+      style={selectedStyle}
+    >
+      {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
+      <div className={`relative w-32 shrink-0 self-stretch sm:w-44 ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}>
+        {images.length > 0 ? (
+          <ProductGallery
+            images={images}
+            alt={product.name}
+            className="absolute inset-0 overflow-hidden"
+            imgClassName="h-full w-full cursor-pointer object-cover"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-label={`View ${product.name}`}
+            className="flex h-full min-h-32 w-full items-center justify-center text-4xl"
+          >
+            📦
+          </button>
+        )}
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col p-4">
+        <button type="button" onClick={onOpen} className="text-left">
+          <h3 className="font-semibold leading-snug">
+            {product.name}
+            {product.label && (
+              <span
+                className="ml-2 rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+                style={{ backgroundColor: accent }}
+              >
+                {product.label}
+              </span>
+            )}
+          </h3>
+          {product.category?.trim() && (
+            <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-neutral-400">
+              {product.category.trim()}
+            </p>
+          )}
+          {product.description && (
+            <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
+          )}
+        </button>
+        <div className={manifest ? "mf-tear mt-auto pt-3" : "mt-auto pt-2.5"}>
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <p className="font-semibold" style={{ color: accent }}>
+                {product.variants.length > 0 && (
+                  <span className="mr-1 text-xs font-normal text-neutral-400">from</span>
+                )}
+                {formatMoney(fromPrice)}
+                {(product.compare_at_cents ?? 0) > base && product.variants.length === 0 && (
+                  <span className="ml-2 font-normal text-neutral-400 line-through">
+                    {formatMoney(product.compare_at_cents!)}
+                  </span>
+                )}
+                {onSale && product.variants.length === 0 && (
+                  <span className="ml-2 font-normal text-neutral-400 line-through">
+                    {formatMoney(product.price_cents)}
+                  </span>
+                )}
+              </p>
+              {manifest ? (
+                soldOut ? null : product.stock_quantity != null && product.stock_quantity <= 25 ? (
+                  <div className="mt-1.5 w-40 max-w-full">
+                    <LoadBar
+                      value={product.stock_quantity}
+                      max={25}
+                      label={`Left ${product.stock_quantity}`}
+                    />
+                  </div>
+                ) : product.stock_quantity != null ? (
+                  <p className="mt-0.5 text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
+                ) : null
+              ) : soldOut ? (
+                <p className="mt-0.5 text-xs font-semibold text-red-600">Sold out</p>
+              ) : product.stock_quantity != null ? (
+                <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
+              ) : null}
+              {inCart && (
+                <p className="mt-1.5 text-xs font-bold" style={{ color: accent }}>
+                  ✓ In cart: {formatMoney(subtotal)}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={soldOut}
+              onClick={onQuickAdd}
+              className={`px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 ${manifest ? "mf-btn" : "rounded-lg"}`}
+              style={{ backgroundColor: accent }}
+            >
+              {product.variants.length > 0 ? "Add (first option)" : "Add to cart"}
+            </button>
+          </div>
         </div>
       </div>
     </article>

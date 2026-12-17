@@ -348,8 +348,8 @@ on conflict (id) do nothing;
 
 -- Payment proofs are private: buyers upload through the server (service
 -- role), sellers read them through signed URLs generated server-side.
-insert into storage.buckets (id, name, public)
-values ('payment-proofs', 'payment-proofs', false)
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('payment-proofs', 'payment-proofs', false, 26214400)
 on conflict (id) do nothing;
 
 create policy "product-images: public read" on storage.objects

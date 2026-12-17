@@ -6,6 +6,7 @@ import { isManifestTheme, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
   FieldError,
   PaymentMethodsPanel,
+  ProofUpload,
   US_STATES,
 } from "@/components/form-ui";
 import {
@@ -98,6 +99,7 @@ export default function CheckoutForm({
   } | null>(null);
   const [couponMsg, setCouponMsg] = useState<string | null>(null);
   const [proofPath, setProofPath] = useState<string | null>(null);
+  const [proofName, setProofName] = useState<string | null>(null);
   const [proofMsg, setProofMsg] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -188,11 +190,18 @@ export default function CheckoutForm({
       const data = (await res.json()) as { path?: string; error?: string };
       if (!res.ok || !data.path) throw new Error(data.error ?? "Upload failed.");
       setProofPath(data.path);
-      setProofMsg("Proof uploaded.");
+      setProofName(file.name);
+      setProofMsg(null);
       clearError("payment_proof");
     } catch (err) {
       setProofMsg(err instanceof Error ? err.message : "Upload failed.");
     }
+  }
+
+  function removeProof() {
+    setProofPath(null);
+    setProofName(null);
+    setProofMsg(null);
   }
 
   function validate(): FieldErr[] {
@@ -606,17 +615,15 @@ export default function CheckoutForm({
             <p className="mt-1 text-sm text-neutral-600">
               {block.instructions || "Upload a screenshot or receipt of your payment."}
             </p>
-            <input
-              type="file"
-              accept="image/*,application/pdf"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadProof(f);
-              }}
-              className="mt-3 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
+            <ProofUpload
+              fileName={proofName}
+              uploading={proofMsg === "Uploading..."}
+              onFile={(f) => void uploadProof(f)}
+              onRemove={removeProof}
+              accent={accent}
             />
-            {proofMsg && (
-              <p className={`mt-2 text-sm ${proofPath ? "text-emerald-700" : "text-neutral-500"}`}>{proofMsg}</p>
+            {proofMsg && proofMsg !== "Uploading..." && (
+              <p className="mt-2 text-sm text-neutral-500">{proofMsg}</p>
             )}
             <FieldError message={fieldErrors.payment_proof} />
           </section>
@@ -730,7 +737,7 @@ export default function CheckoutForm({
 
       {form.blocks.map((block) => renderBlock(block))}
 
-      <div className="sticky bottom-3 rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
+      <div className="rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
         <dl className="space-y-1 text-sm">
           <div className="flex justify-between">
             <dt className="text-neutral-300">Subtotal</dt>

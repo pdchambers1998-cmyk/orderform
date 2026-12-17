@@ -424,6 +424,41 @@ export default function FormBuilder({
             </button>
           </div>
         </div>
+        {settings.mode === "storefront" && (
+          <div className="mt-4">
+            <p className={labelCls}>Store layout</p>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setSettings({ ...settings, store_layout: "stacked" })}
+                className={`rounded-lg border p-3 text-left ${
+                  settings.store_layout !== "grid"
+                    ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                    : "border-neutral-300 hover:bg-neutral-50"
+                }`}
+              >
+                <span className="block text-sm font-semibold">Stacked list</span>
+                <span className="mt-0.5 block text-xs text-neutral-500">
+                  One wide card per product, flowing down the page. The EZFormz look.
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettings({ ...settings, store_layout: "grid" })}
+                className={`rounded-lg border p-3 text-left ${
+                  settings.store_layout === "grid"
+                    ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                    : "border-neutral-300 hover:bg-neutral-50"
+                }`}
+              >
+                <span className="block text-sm font-semibold">Grid</span>
+                <span className="mt-0.5 block text-xs text-neutral-500">
+                  Products in a multi-column grid of tiles, two or three across.
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
         <label className={`${labelCls} mt-4`}>
           Description (shown under the header)
           <textarea

@@ -9,6 +9,7 @@ import {
   PaymentMethodsPanel,
   PaymentMethodSummary,
   ProductGallery,
+  ProofUpload,
   ScrollButtons,
   US_STATES,
 } from "@/components/form-ui";
@@ -105,6 +106,7 @@ export default function PublicOrderForm({
   } | null>(null);
   const [couponMsg, setCouponMsg] = useState<string | null>(null);
   const [proofPath, setProofPath] = useState<string | null>(null);
+  const [proofName, setProofName] = useState<string | null>(null);
   const [proofMsg, setProofMsg] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -313,11 +315,18 @@ export default function PublicOrderForm({
       const data = (await res.json()) as { path?: string; error?: string };
       if (!res.ok || !data.path) throw new Error(data.error ?? "Upload failed.");
       setProofPath(data.path);
-      setProofMsg("Proof uploaded.");
+      setProofName(file.name);
+      setProofMsg(null);
       clearError("payment_proof");
     } catch (err) {
       setProofMsg(err instanceof Error ? err.message : "Upload failed.");
     }
+  }
+
+  function removeProof() {
+    setProofPath(null);
+    setProofName(null);
+    setProofMsg(null);
   }
 
   async function submitReport() {
@@ -894,17 +903,15 @@ export default function PublicOrderForm({
             <p className="mt-1 text-sm text-neutral-600">
               {block.instructions || "Upload a screenshot or receipt of your payment."}
             </p>
-            <input
-              type="file"
-              accept="image/*,application/pdf"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadProof(f);
-              }}
-              className="mt-3 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
+            <ProofUpload
+              fileName={proofName}
+              uploading={proofMsg === "Uploading..."}
+              onFile={(f) => void uploadProof(f)}
+              onRemove={removeProof}
+              accent={accent}
             />
-            {proofMsg && (
-              <p className={`mt-2 text-sm ${proofPath ? "text-emerald-700" : "text-neutral-500"}`}>{proofMsg}</p>
+            {proofMsg && proofMsg !== "Uploading..." && (
+              <p className="mt-2 text-sm text-neutral-500">{proofMsg}</p>
             )}
             <FieldError message={fieldErrors.payment_proof} />
           </section>
@@ -1057,7 +1064,7 @@ export default function PublicOrderForm({
 
       {form.blocks.map((block) => renderBlock(block))}
 
-      <div className="sticky bottom-3 rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
+      <div className="rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
         <dl className="space-y-1 text-sm">
           <div className="flex justify-between">
             <dt className="text-neutral-300">Subtotal</dt>
@@ -1260,23 +1267,22 @@ function ProductCard({
       style={selectedStyle}
     >
       {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
-      <div className="flex gap-4 p-4">
-        {images.length > 0 ? (
-          <ProductGallery
-            images={images}
-            alt={product.name}
-            className={`h-24 w-24 shrink-0 overflow-hidden ${manifest ? "border-2 border-[#12263A] bg-[#DCEFFF]" : "rounded-xl"}`}
-            imgClassName="h-24 w-24 cursor-pointer object-cover"
-          />
-        ) : (
-          <div
-            className={`flex h-24 w-24 shrink-0 items-center justify-center text-3xl ${manifest ? "border-2 border-[#12263A] bg-[#DCEFFF]" : "rounded-xl bg-neutral-100"}`}
-            style={manifest ? { borderRadius: 8 } : undefined}
-          >
-            📦
-          </div>
-        )}
-        <div className="min-w-0 flex-1">
+      {images.length > 0 ? (
+        <ProductGallery
+          images={images}
+          alt={product.name}
+          className={`w-full overflow-hidden ${manifest ? "border-b-2 border-[#12263A] bg-[#DCEFFF]" : ""}`}
+          imgClassName="h-52 w-full cursor-pointer object-cover sm:h-60"
+        />
+      ) : (
+        <div
+          className={`flex h-40 w-full items-center justify-center text-5xl ${manifest ? "border-b-2 border-[#12263A] bg-[#DCEFFF]" : "bg-neutral-100"}`}
+        >
+          📦
+        </div>
+      )}
+      <div className="p-4 pb-0">
+        <div className="min-w-0">
           <h3 className="font-semibold leading-snug">
             {product.name}
             {product.label && (
