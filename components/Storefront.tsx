@@ -3,13 +3,16 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import CheckoutForm from "@/components/CheckoutForm";
+import CheckoutForm, { type PlacedDetails } from "@/components/CheckoutForm";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
+import { PaymentMethodSummary, ProductGallery } from "@/components/form-ui";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
   effectiveBasePrice,
   formatMoney,
+  formatOrderNumber,
+  productImages,
   unitPriceFor,
   type EzForm,
   type Product,
@@ -51,8 +54,7 @@ export default function Storefront({
   const [selected, setSelected] = useState<Product | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [view, setView] = useState<"store" | "checkout" | "placed">("store");
-  const [placedTotal, setPlacedTotal] = useState(0);
-  const [placedName, setPlacedName] = useState("");
+  const [placedDetails, setPlacedDetails] = useState<PlacedDetails | null>(null);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -153,10 +155,41 @@ export default function Storefront({
       <div className="bg-white p-5 text-neutral-900" style={cardStyle}>
         <p className="text-4xl">✅</p>
         <h2 className="mt-3 text-xl font-bold">Order placed</h2>
+        {placedDetails?.orderNumber && (
+          <p className="mt-1 text-lg font-bold" style={{ color: accent }}>
+            Order {formatOrderNumber(placedDetails.orderNumber)}
+          </p>
+        )}
         <p className="mt-2 text-neutral-600">
           {form.settings?.success_message ||
-            `Thanks, ${placedName.split(" ")[0]}. Your order total is ${formatMoney(placedTotal)}. The seller has been notified and will reach out about payment and delivery.`}
+            `Thanks, ${placedDetails?.buyerName.split(" ")[0] ?? "friend"}. Your order total is ${formatMoney(placedDetails?.totalCents ?? 0)}. The seller has been notified and will reach out about payment and delivery.`}
         </p>
+        {placedDetails && placedDetails.lines.length > 0 && (
+          <div className="mt-4 border-t border-neutral-200 pt-3">
+            <ul className="space-y-1 text-sm">
+              {placedDetails.lines.map((l) => (
+                <li key={`${l.product_id}:${l.variant_name ?? ""}`} className="flex justify-between gap-4">
+                  <span>
+                    {l.quantity} × {l.product_name}
+                    {l.variant_name && <span className="text-neutral-500"> ({l.variant_name})</span>}
+                  </span>
+                  <span className="font-medium">{formatMoney(l.line_total_cents)}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 flex justify-between border-t border-neutral-200 pt-2 font-bold">
+              <span>Total</span>
+              <span>{formatMoney(placedDetails.totalCents)}</span>
+            </div>
+          </div>
+        )}
+        {placedDetails?.method && (
+          <PaymentMethodSummary
+            method={placedDetails.method}
+            totalCents={placedDetails.totalCents}
+            verification={placedDetails.verification || undefined}
+          />
+        )}
         <button
           type="button"
           onClick={() => setView("store")}
@@ -179,9 +212,8 @@ export default function Storefront({
           promotions={promotions}
           items={items}
           onBack={() => setView("store")}
-          onPlaced={(totalCents, buyerName) => {
-            setPlacedTotal(totalCents);
-            setPlacedName(buyerName);
+          onPlaced={(details) => {
+            setPlacedDetails(details);
             setLines({});
             try {
               window.localStorage.removeItem(cartKey(form.slug));
@@ -286,6 +318,9 @@ export default function Storefront({
               accent={accent}
               cardStyle={cardStyle}
               manifest={manifest}
+              subtotal={priced.lines
+                .filter((l) => l.product_id === product.id)
+                .reduce((s, l) => s + l.line_total_cents, 0)}
               onOpen={() => setSelected(product)}
               onQuickAdd={() =>
                 setLine(
@@ -376,14 +411,14 @@ export default function Storefront({
                   const maxQty = product.stock_quantity ?? 999;
                   return (
                     <li key={`${line.product_id}:${line.variant_name ?? ""}`} className="flex gap-3">
-                      {product.image_url ? (
+                      {productImages(product)[0] ? (
                         <Image
-                          src={product.image_url}
+                          src={productImages(product)[0]}
                           alt={product.name}
                           width={56}
                           height={56}
                           className="h-14 w-14 shrink-0 rounded-lg object-cover"
-                          unoptimized={!product.image_url.includes("supabase.co")}
+                          unoptimized={!productImages(product)[0].includes("supabase.co")}
                         />
                       ) : (
                         <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-xl">
@@ -481,6 +516,7 @@ function StoreCard({
   accent,
   cardStyle,
   manifest,
+  subtotal,
   onOpen,
   onQuickAdd,
 }: {
@@ -489,6 +525,7 @@ function StoreCard({
   accent: string;
   cardStyle: React.CSSProperties;
   manifest: boolean;
+  subtotal: number;
   onOpen: () => void;
   onQuickAdd: () => void;
 }) {
@@ -502,35 +539,41 @@ function StoreCard({
     product.variants.length > 0
       ? Math.min(...product.variants.map((v) => v.price_cents))
       : base;
+  const images = productImages(product);
+  const inCart = subtotal > 0;
+  const selectedStyle: React.CSSProperties = inCart
+    ? {
+        ...cardStyle,
+        boxShadow: [cardStyle.boxShadow, `0 0 0 2px ${accent}`]
+          .filter(Boolean)
+          .join(", "),
+      }
+    : cardStyle;
 
   return (
     <article
       className={`${manifest ? "relative" : ""} flex flex-col overflow-hidden bg-white text-neutral-900`}
-      style={cardStyle}
+      style={selectedStyle}
     >
       {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
-      <button
-        type="button"
-        onClick={onOpen}
-        className={`block text-left ${manifest ? "bg-[#DCEFFF]" : ""}`}
-      >
-        {product.image_url ? (
-          <Image
-            src={product.image_url}
+      <div className={`block ${manifest ? "bg-[#DCEFFF]" : ""}`}>
+        {images.length > 0 ? (
+          <ProductGallery
+            images={images}
             alt={product.name}
-            width={400}
-            height={300}
-            className="aspect-[4/3] w-full object-cover"
-            unoptimized={!product.image_url.includes("supabase.co")}
+            className="aspect-[4/3] w-full overflow-hidden"
+            imgClassName="aspect-[4/3] w-full cursor-pointer object-cover"
           />
         ) : (
-          <div
-            className={`flex aspect-[4/3] w-full items-center justify-center text-5xl ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}
-          >
-            📦
-          </div>
+          <button type="button" onClick={onOpen} className="block w-full text-left">
+            <div
+              className={`flex aspect-[4/3] w-full items-center justify-center text-5xl ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}
+            >
+              📦
+            </div>
+          </button>
         )}
-      </button>
+      </div>
       <div className="flex flex-1 flex-col p-3.5">
         <button type="button" onClick={onOpen} className="text-left">
           <h3 className="font-semibold leading-snug">
@@ -587,6 +630,11 @@ function StoreCard({
           ) : product.stock_quantity != null ? (
             <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
           ) : null}
+          {inCart && (
+            <p className="mt-1.5 text-xs font-bold" style={{ color: accent }}>
+              ✓ In cart: {formatMoney(subtotal)}
+            </p>
+          )}
           <button
             type="button"
             disabled={soldOut}
@@ -649,14 +697,12 @@ function ProductDetail({
         style={cardStyle}
       >
         {manifest && <ProductStamps onSale={detailOnSale} stock={product.stock_quantity} />}
-        {product.image_url ? (
-          <Image
-            src={product.image_url}
+        {productImages(product).length > 0 ? (
+          <ProductGallery
+            images={productImages(product)}
             alt={product.name}
-            width={800}
-            height={500}
-            className={`max-h-64 w-full object-cover ${manifest ? "bg-[#DCEFFF]" : ""}`}
-            unoptimized={!product.image_url.includes("supabase.co")}
+            className={`w-full overflow-hidden ${manifest ? "bg-[#DCEFFF]" : ""}`}
+            imgClassName="max-h-64 w-full cursor-pointer object-cover"
           />
         ) : (
           <div className={`flex h-40 w-full items-center justify-center text-6xl ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}>📦</div>

@@ -1,12 +1,19 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import { priceOrder, type CartItemInput, type PricedLine } from "@/lib/pricing";
 import { isManifestTheme, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
+  FieldError,
+  PaymentMethodsPanel,
+  US_STATES,
+} from "@/components/form-ui";
+import {
+  DEFAULT_USERNAME_LABEL,
   formatMoney,
   type Block,
   type EzForm,
+  type PaymentMethod,
   type Product,
   type Promotion,
   type ShippingOption,
@@ -19,7 +26,9 @@ import {
  * the exact same pipeline as the group-buy form: live totals from
  * lib/pricing.ts, coupon checks via /api/coupon, proof uploads via
  * /api/upload-proof, and the order itself via /api/submit (which re-prices
- * server-side). Group-buy mode keeps using PublicOrderForm untouched.
+ * server-side). It mirrors the group-buy renderer's parity features: split
+ * customer info with username, structured payment methods, confirmation and
+ * text blocks, US state dropdown, and inline validation.
  */
 
 const ADDRESS_FIELDS: { key: string; label: string; required: boolean }[] = [
@@ -31,6 +40,25 @@ const ADDRESS_FIELDS: { key: string; label: string; required: boolean }[] = [
   { key: "postal", label: "ZIP / postal code", required: true },
   { key: "country", label: "Country", required: true },
 ];
+
+const FIELD_BLOCK_TYPE_LIST = [
+  "short_text", "long_text", "dropdown", "checkboxes", "radio", "number", "email", "phone",
+];
+
+export interface PlacedDetails {
+  totalCents: number;
+  buyerName: string;
+  orderNumber: string | null;
+  lines: PricedLine[];
+  method: PaymentMethod | null;
+  verification: string;
+}
+
+interface FieldErr {
+  key: string;
+  label: string;
+  message: string;
+}
 
 export default function CheckoutForm({
   form,
@@ -47,13 +75,15 @@ export default function CheckoutForm({
   promotions: Promotion[];
   items: CartItemInput[];
   onBack: () => void;
-  onPlaced: (totalCents: number, buyerName: string) => void;
+  onPlaced: (details: PlacedDetails) => void;
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
   const manifest = isManifestTheme(theme);
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
-  const [buyerName, setBuyerName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [username, setUsername] = useState("");
   const [buyerContact, setBuyerContact] = useState("");
   const [buyerNotes, setBuyerNotes] = useState("");
   const [address, setAddress] = useState<Record<string, string>>({});
@@ -70,14 +100,24 @@ export default function CheckoutForm({
   const [proofPath, setProofPath] = useState<string | null>(null);
   const [proofMsg, setProofMsg] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [summary, setSummary] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedMethodId, setSelectedMethodId] = useState<string | null>(null);
+  const [verification, setVerification] = useState("");
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(t);
   }, []);
+
+  const paymentBlock = form.blocks.find((b) => b.type === "payment_instructions");
+  const methods: PaymentMethod[] = paymentBlock?.methods ?? [];
+  const selectedMethod = methods.find((m) => m.id === selectedMethodId) ?? null;
+  const customerBlock = form.blocks.find((b) => b.type === "customer_info");
+  const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
+  const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
 
   const fingerprint = useMemo(
     () =>
@@ -97,6 +137,15 @@ export default function CheckoutForm({
       ? appliedCoupon.discount_cents
       : 0;
   const total = priced.total_cents - couponDiscount;
+
+  function clearError(key: string) {
+    setFieldErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
 
   async function applyCoupon() {
     const code = couponInput.trim().toUpperCase();
@@ -140,30 +189,91 @@ export default function CheckoutForm({
       if (!res.ok || !data.path) throw new Error(data.error ?? "Upload failed.");
       setProofPath(data.path);
       setProofMsg("Proof uploaded.");
+      clearError("payment_proof");
     } catch (err) {
       setProofMsg(err instanceof Error ? err.message : "Upload failed.");
     }
   }
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    if (items.length === 0) return setError("Your cart is empty.");
-    if (shippingOptions.length > 0 && !shippingId)
-      return setError("Please choose a shipping option.");
-    if (!buyerName.trim() || !buyerContact.trim())
-      return setError("Your name and contact are required.");
-    const proofBlock = form.blocks.find((b) => b.type === "payment_proof");
-    if (proofBlock?.required && !proofPath)
-      return setError("Please upload your payment proof.");
+  function validate(): FieldErr[] {
+    const errs: FieldErr[] = [];
+    const push = (key: string, label: string, message: string) =>
+      errs.push({ key, label, message });
+    if (items.length === 0) push("cart", "Your cart", "Your cart is empty.");
     for (const block of form.blocks) {
-      if (!block.required) continue;
-      if (["short_text", "long_text", "dropdown", "checkboxes", "radio", "number", "email", "phone"].includes(block.type)) {
-        const v = answers[block.id];
-        if (v == null || v === "" || (Array.isArray(v) && v.length === 0))
-          return setError(`"${block.label}" is required.`);
+      switch (block.type) {
+        case "form_header":
+        case "products":
+        case "moq_progress":
+          break;
+        case "customer_info":
+          if (!firstName.trim()) push("first_name", "First name", "First name is required.");
+          if (!lastName.trim()) push("last_name", "Last name", "Last name is required.");
+          if (!username.trim()) push("username", "Username", "Username is required.");
+          if (!buyerContact.trim()) push("contact", "Contact", "Contact is required.");
+          break;
+        case "address":
+          if (shippingOptions.length > 0 && !shippingId)
+            push("shipping", "Shipping method", "Please choose a shipping option.");
+          for (const f of ADDRESS_FIELDS) {
+            if (f.required && !String(address[f.key] ?? "").trim())
+              push(`address.${f.key}`, f.label, `${f.label} is required.`);
+          }
+          break;
+        case "payment_instructions":
+          if (methods.length > 0) {
+            if (!selectedMethod)
+              push("payment_method", "Payment method", "Please choose a payment method.");
+            else if (selectedMethod.verification_label && !verification.trim())
+              push(
+                "payment_verification",
+                selectedMethod.verification_label,
+                `${selectedMethod.verification_label} is required.`,
+              );
+          }
+          break;
+        case "payment_proof":
+          if (block.required && !proofPath)
+            push("payment_proof", "Payment proof", "Please upload your payment proof.");
+          break;
+        case "confirmation":
+          if (answers[block.id] !== "yes")
+            push(block.id, block.label || "Confirmation", `Please confirm: ${block.label || "this statement"}`);
+          break;
+        default:
+          if (block.required && FIELD_BLOCK_TYPE_LIST.includes(block.type)) {
+            const v = answers[block.id];
+            if (v == null || v === "" || (Array.isArray(v) && v.length === 0))
+              push(block.id, block.label || "Field", `${block.label || "This field"} is required.`);
+          }
+          break;
       }
     }
+    return errs;
+  }
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const errs = validate();
+    if (errs.length > 0) {
+      const map: Record<string, string> = {};
+      for (const err of errs) map[err.key] = err.message;
+      setFieldErrors(map);
+      setSummary(
+        errs.length === 1
+          ? `Please complete: ${errs[0].label}.`
+          : `Please complete: ${errs[0].label} and ${errs.length - 1} more required fields.`,
+      );
+      const firstKey = errs[0].key;
+      window.setTimeout(() => {
+        document
+          .querySelector(`[data-err="${firstKey}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+      return;
+    }
+    setFieldErrors({});
+    setSummary(null);
     setBusy(true);
     try {
       const res = await fetch("/api/submit", {
@@ -171,7 +281,10 @@ export default function CheckoutForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           slug: form.slug,
-          buyer_name: buyerName.trim(),
+          buyer_name: buyerName,
+          buyer_first_name: firstName.trim(),
+          buyer_last_name: lastName.trim(),
+          buyer_username: username.trim().replace(/^@+/, ""),
           buyer_contact: buyerContact.trim(),
           buyer_notes: buyerNotes.trim() || null,
           address: form.blocks.some((b) => b.type === "address") ? address : null,
@@ -183,14 +296,27 @@ export default function CheckoutForm({
               ? appliedCoupon.code
               : couponInput.trim() || null,
           payment_proof_url: proofPath,
+          payment_method_id: selectedMethod?.id ?? null,
+          payment_verification: selectedMethod ? verification.trim() || null : null,
           website: honeypot,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        order_number?: string;
+        total_cents?: number;
+      };
       if (!res.ok) throw new Error(data.error ?? "Submission failed.");
-      onPlaced(total, buyerName.trim());
+      onPlaced({
+        totalCents: data.total_cents ?? total,
+        buyerName,
+        orderNumber: data.order_number ?? null,
+        lines: priced.lines,
+        method: selectedMethod,
+        verification: verification.trim(),
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Submission failed.");
+      setSummary(err instanceof Error ? err.message : "Submission failed.");
       setBusy(false);
     }
   }
@@ -211,12 +337,16 @@ export default function CheckoutForm({
   const inputCls = manifest
     ? "mt-1 w-full rounded-xl border-2 border-[#12263A] px-3 py-2 bg-[#FFF6E8] text-neutral-900"
     : "mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
+  const inputFlatCls = inputCls.replace("mt-1 ", "");
 
   function renderFieldBlock(block: Block) {
     const value = answers[block.id];
-    const set = (v: string | string[]) => setAnswers((a) => ({ ...a, [block.id]: v }));
+    const set = (v: string | string[]) => {
+      clearError(block.id);
+      setAnswers((a) => ({ ...a, [block.id]: v }));
+    };
     return (
-      <div key={block.id}>
+      <div key={block.id} data-err={block.id}>
         <label className="block text-sm font-medium">
           {block.label}
           {block.required && <span className="text-red-600"> *</span>}
@@ -294,6 +424,7 @@ export default function CheckoutForm({
             })}
           </div>
         )}
+        <FieldError message={fieldErrors[block.id]} />
       </div>
     );
   }
@@ -310,14 +441,56 @@ export default function CheckoutForm({
         return (
           <section key={block.id} className={`${cardCls} space-y-4`} style={cardStyle}>
             <h2 className="font-semibold">Your details</h2>
-            <label className="block text-sm font-medium">
-              Name <span className="text-red-600">*</span>
-              <input value={buyerName} onChange={(e) => setBuyerName(e.target.value)} className={inputCls} placeholder="Your name" />
-            </label>
-            <label className="block text-sm font-medium">
-              Contact (Telegram handle, email, or phone) <span className="text-red-600">*</span>
-              <input value={buyerContact} onChange={(e) => setBuyerContact(e.target.value)} className={inputCls} placeholder="@yourhandle" />
-            </label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div data-err="first_name">
+                <label className="block text-sm font-medium">
+                  First name <span className="text-red-600">*</span>
+                  <input
+                    value={firstName}
+                    onChange={(e) => { clearError("first_name"); setFirstName(e.target.value); }}
+                    className={inputCls}
+                    placeholder="First name"
+                    autoComplete="given-name"
+                  />
+                </label>
+                <FieldError message={fieldErrors.first_name} />
+              </div>
+              <div data-err="last_name">
+                <label className="block text-sm font-medium">
+                  Last name <span className="text-red-600">*</span>
+                  <input
+                    value={lastName}
+                    onChange={(e) => { clearError("last_name"); setLastName(e.target.value); }}
+                    className={inputCls}
+                    placeholder="Last name"
+                    autoComplete="family-name"
+                  />
+                </label>
+                <FieldError message={fieldErrors.last_name} />
+              </div>
+            </div>
+            <div data-err="contact">
+              <label className="block text-sm font-medium">
+                Contact (Telegram handle, email, or phone) <span className="text-red-600">*</span>
+                <input value={buyerContact} onChange={(e) => { clearError("contact"); setBuyerContact(e.target.value); }} className={inputCls} placeholder="@yourhandle" />
+              </label>
+              <FieldError message={fieldErrors.contact} />
+            </div>
+            <div data-err="username">
+              <label className="block text-sm font-medium">
+                {usernameLabel} <span className="text-red-600">*</span>
+                <span className="relative mt-1 block">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400">@</span>
+                  <input
+                    value={username}
+                    onChange={(e) => { clearError("username"); setUsername(e.target.value); }}
+                    className={`${inputFlatCls} pl-7`}
+                    placeholder="username"
+                  />
+                </span>
+              </label>
+              <FieldError message={fieldErrors.username} />
+            </div>
             <label className="block text-sm font-medium">
               Notes (optional)
               <textarea value={buyerNotes} onChange={(e) => setBuyerNotes(e.target.value)} rows={2} className={inputCls} />
@@ -329,7 +502,7 @@ export default function CheckoutForm({
           <section key={block.id} className={`${cardCls} space-y-4`} style={cardStyle}>
             <h2 className="font-semibold">Shipping address</h2>
             {shippingOptions.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-2" data-err="shipping">
                 <p className="text-sm font-medium">Shipping method <span className="text-red-600">*</span></p>
                 {shippingOptions.map((s) => (
                   <label key={s.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3 py-2 text-sm">
@@ -338,7 +511,7 @@ export default function CheckoutForm({
                         type="radio"
                         name="shipping"
                         checked={shippingId === s.id}
-                        onChange={() => setShippingId(s.id)}
+                        onChange={() => { clearError("shipping"); setShippingId(s.id); }}
                         className="h-4 w-4"
                       />
                       <span>
@@ -349,33 +522,84 @@ export default function CheckoutForm({
                     <span className="font-medium">{s.price_cents === 0 ? "Free" : formatMoney(s.price_cents)}</span>
                   </label>
                 ))}
+                <FieldError message={fieldErrors.shipping} />
               </div>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               {ADDRESS_FIELDS.map((f) => (
-                <label key={f.key} className={`block text-sm font-medium ${f.key === "line1" || f.key === "name" ? "sm:col-span-2" : ""}`}>
-                  {f.label}
-                  {f.required && <span className="text-red-600"> *</span>}
-                  <input
-                    value={address[f.key] ?? ""}
-                    onChange={(e) => setAddress((a) => ({ ...a, [f.key]: e.target.value }))}
-                    className={inputCls}
-                  />
-                </label>
+                <div
+                  key={f.key}
+                  data-err={`address.${f.key}`}
+                  className={f.key === "line1" || f.key === "name" ? "sm:col-span-2" : ""}
+                >
+                  <label className="block text-sm font-medium">
+                    {f.label}
+                    {f.required && <span className="text-red-600"> *</span>}
+                    {f.key === "state" ? (
+                      <select
+                        value={address[f.key] ?? ""}
+                        onChange={(e) => {
+                          clearError(`address.${f.key}`);
+                          setAddress((a) => ({ ...a, [f.key]: e.target.value }));
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="">Select state</option>
+                        {US_STATES.map((s) => (
+                          <option key={s.code} value={s.code}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={address[f.key] ?? ""}
+                        onChange={(e) => {
+                          clearError(`address.${f.key}`);
+                          setAddress((a) => ({ ...a, [f.key]: e.target.value }));
+                        }}
+                        className={inputCls}
+                      />
+                    )}
+                  </label>
+                  <FieldError message={fieldErrors[`address.${f.key}`]} />
+                </div>
               ))}
             </div>
           </section>
         );
       case "payment_instructions":
-        return block.text ? (
-          <section key={block.id} className={cardCls} style={cardStyle}>
-            <h2 className="font-semibold">How to pay</h2>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
-          </section>
-        ) : null;
-      case "payment_proof":
+        if (!block.text && methods.length === 0) return null;
         return (
           <section key={block.id} className={cardCls} style={cardStyle}>
+            <h2 className="font-semibold">How to pay</h2>
+            {block.text && (
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
+            )}
+            <PaymentMethodsPanel
+              methods={methods}
+              selectedId={selectedMethodId}
+              onSelect={(id) => {
+                clearError("payment_method");
+                setSelectedMethodId(id);
+                setVerification("");
+              }}
+              verification={verification}
+              onVerification={(v) => {
+                clearError("payment_verification");
+                setVerification(v);
+              }}
+              totalCents={total}
+              accent={accent}
+              inputCls={inputCls}
+              methodError={fieldErrors.payment_method}
+              verificationError={fieldErrors.payment_verification}
+            />
+          </section>
+        );
+      case "payment_proof":
+        return (
+          <section key={block.id} className={cardCls} style={cardStyle} data-err="payment_proof">
             <h2 className="font-semibold">
               Payment proof {block.required && <span className="text-red-600">*</span>}
             </h2>
@@ -394,6 +618,7 @@ export default function CheckoutForm({
             {proofMsg && (
               <p className={`mt-2 text-sm ${proofPath ? "text-emerald-700" : "text-neutral-500"}`}>{proofMsg}</p>
             )}
+            <FieldError message={fieldErrors.payment_proof} />
           </section>
         );
       case "coupon":
@@ -419,6 +644,37 @@ export default function CheckoutForm({
             {couponMsg && <p className="mt-2 text-sm text-neutral-600">{couponMsg}</p>}
             {appliedCoupon && appliedCoupon.fingerprint !== fingerprint && (
               <p className="mt-1 text-xs text-amber-700">Your cart changed. Apply the code again to refresh the discount.</p>
+            )}
+          </section>
+        );
+      case "confirmation": {
+        const checked = answers[block.id] === "yes";
+        return (
+          <section key={block.id} className={cardCls} style={cardStyle} data-err={block.id}>
+            <label className="flex cursor-pointer items-start gap-3 text-sm">
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) => {
+                  clearError(block.id);
+                  setAnswers((a) => ({ ...a, [block.id]: e.target.checked ? "yes" : "" }));
+                }}
+                className="mt-0.5 h-5 w-5 shrink-0"
+                style={{ accentColor: accent }}
+              />
+              <span className="whitespace-pre-wrap leading-6">{block.text || block.label}</span>
+            </label>
+            <FieldError message={fieldErrors[block.id]} />
+          </section>
+        );
+      }
+      case "text_panel":
+        if (!block.text && !block.heading) return null;
+        return (
+          <section key={block.id} className={cardCls} style={cardStyle}>
+            {block.heading && <h2 className="font-semibold">{block.heading}</h2>}
+            {block.text && (
+              <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
             )}
           </section>
         );
@@ -452,7 +708,7 @@ export default function CheckoutForm({
         ← Back to the store
       </button>
 
-      <section className={cardCls} style={cardStyle}>
+      <section className={cardCls} style={cardStyle} data-err="cart">
         <h2 className="font-semibold">Your cart</h2>
         <ul className="mt-2 divide-y divide-neutral-100">
           {priced.lines.map((line) => (
@@ -469,6 +725,7 @@ export default function CheckoutForm({
         {priced.lines.length === 0 && (
           <p className="mt-2 text-sm text-neutral-500">Your cart is empty.</p>
         )}
+        <FieldError message={fieldErrors.cart} />
       </section>
 
       {form.blocks.map((block) => renderBlock(block))}
@@ -497,7 +754,11 @@ export default function CheckoutForm({
             <dd>{formatMoney(total)}</dd>
           </div>
         </dl>
-        {error && <p className="mt-2 text-sm text-red-300">{error}</p>}
+        {summary && (
+          <p className="mt-3 rounded-lg bg-red-600/90 px-3 py-2 text-sm font-medium text-white" role="alert">
+            {summary}
+          </p>
+        )}
         <button
           type="submit"
           disabled={busy}
