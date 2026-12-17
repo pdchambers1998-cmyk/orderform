@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAdminSupabase } from "./supabase/server";
 import { notifyStatusChange } from "./notify";
+import { runCouponTransition } from "./coupons-server";
 import { runStockTransition } from "./stock-server";
 import type { Submission, SubmissionStatus } from "./types";
 
@@ -16,8 +17,13 @@ import type { Submission, SubmissionStatus } from "./types";
  *    stock stays as-is. A failed re-apply (stock no longer covers the
  *    order) returns { ok: false } and the caller must leave the status
  *    unchanged.
- * 2. The status update itself, on the caller's RLS-scoped client.
- * 3. The buyer status email via lib/notify.ts (which itself decides which
+ * 2. Coupon transition (P0-6): the same exactly-once discipline for the
+ *    order's coupon redemptions via submissions.coupons_applied (see
+ *    lib/coupons.ts). Cancelling releases the uses/budget; un-cancelling
+ *    re-applies them and can fail the same way (a limit no longer covers
+ *    the order), leaving the status unchanged.
+ * 3. The status update itself, on the caller's RLS-scoped client.
+ * 4. The buyer status email via lib/notify.ts (which itself decides which
  *    statuses are buyer-meaningful and no-ops otherwise).
  */
 export async function changeOrderStatus(
@@ -31,6 +37,8 @@ export async function changeOrderStatus(
   if (admin) {
     const outcome = await runStockTransition(admin, submission, nextStatus);
     if (!outcome.ok) return { ok: false, error: outcome.error };
+    const couponOutcome = await runCouponTransition(admin, submission, nextStatus);
+    if (!couponOutcome.ok) return { ok: false, error: couponOutcome.error };
   }
 
   const { error } = await supabase

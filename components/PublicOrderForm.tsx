@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { priceOrder, type CartItemInput, type PricedLine } from "@/lib/pricing";
+import { MAX_COUPON_CODES } from "@/lib/coupons";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
@@ -72,6 +73,36 @@ interface DraftShape {
   buyerNotes: string;
   address: Record<string, string>;
   couponInput: string;
+  appliedCodes?: string[];
+}
+
+interface AppliedCoupon {
+  code: string;
+  description: string;
+  discount_cents: number;
+  merchandise_cents: number;
+  shipping_cents: number;
+  fingerprint: string;
+}
+
+interface CouponCheckApplication {
+  code: string;
+  description: string;
+  merchandise_cents: number;
+  shipping_cents: number;
+  discount_cents: number;
+}
+
+function computeFingerprint(
+  list: CartItemInput[],
+  shipId: string | null,
+): string {
+  return (
+    list
+      .map((i) => `${i.product_id}:${i.variant_id ?? ""}:${i.quantity}`)
+      .sort()
+      .join("|") + `#${shipId ?? ""}`
+  );
 }
 
 interface PlacedInfo {
@@ -116,11 +147,7 @@ export default function PublicOrderForm({
     shippingOptions.length === 1 ? shippingOptions[0].id : null,
   );
   const [couponInput, setCouponInput] = useState("");
-  const [appliedCoupon, setAppliedCoupon] = useState<{
-    code: string;
-    discount_cents: number;
-    fingerprint: string;
-  } | null>(null);
+  const [appliedCoupons, setAppliedCoupons] = useState<AppliedCoupon[]>([]);
   const [couponMsg, setCouponMsg] = useState<string | null>(null);
   const [proofPath, setProofPath] = useState<string | null>(null);
   const [proofName, setProofName] = useState<string | null>(null);
@@ -205,11 +232,7 @@ export default function PublicOrderForm({
 
   const items = useMemo(() => Object.values(lines), [lines]);
   const fingerprint = useMemo(
-    () =>
-      items
-        .map((i) => `${i.product_id}:${i.variant_id ?? ""}:${i.quantity}`)
-        .sort()
-        .join("|") + `#${shippingId ?? ""}`,
+    () => computeFingerprint(items, shippingId),
     [items, shippingId],
   );
   const shippingOption = shippingOptions.find((s) => s.id === shippingId) ?? null;
@@ -217,10 +240,19 @@ export default function PublicOrderForm({
     () => priceOrder({ products, items, shippingOption, promotions, sale: form.settings?.sale ?? null, now }),
     [products, items, shippingOption, promotions, form.settings?.sale, now],
   );
-  const couponDiscount =
-    appliedCoupon && appliedCoupon.fingerprint === fingerprint
-      ? appliedCoupon.discount_cents
-      : 0;
+  const allowMultipleCoupons = Boolean(form.settings?.allow_multiple_coupons);
+  const couponsCurrent =
+    appliedCoupons.length > 0 &&
+    appliedCoupons.every((c) => c.fingerprint === fingerprint);
+  const couponDiscount = couponsCurrent
+    ? appliedCoupons.reduce((s, c) => s + c.discount_cents, 0)
+    : 0;
+  const couponMerchDiscount = couponsCurrent
+    ? appliedCoupons.reduce((s, c) => s + c.merchandise_cents, 0)
+    : 0;
+  const couponShippingDiscount = couponsCurrent
+    ? appliedCoupons.reduce((s, c) => s + c.shipping_cents, 0)
+    : 0;
   const total = priced.total_cents - couponDiscount;
   const moq = form.settings?.moq ?? 0;
 
@@ -228,8 +260,9 @@ export default function PublicOrderForm({
     () => ({
       lines, shippingId, selectedMethodId, verification, answers,
       firstName, lastName, username, buyerContact, buyerNotes, address, couponInput,
+      appliedCodes: appliedCoupons.map((c) => c.code),
     }),
-    [lines, shippingId, selectedMethodId, verification, answers, firstName, lastName, username, buyerContact, buyerNotes, address, couponInput],
+    [lines, shippingId, selectedMethodId, verification, answers, firstName, lastName, username, buyerContact, buyerNotes, address, couponInput, appliedCoupons],
   );
   const draftShapeRef = useRef(draftShape);
   draftShapeRef.current = draftShape;
@@ -240,6 +273,8 @@ export default function PublicOrderForm({
     if (Object.values(d.answers ?? {}).some((v) => v !== "" && !(Array.isArray(v) && v.length === 0))) return true;
     if (Object.values(d.address ?? {}).some((v) => v)) return true;
     if (d.selectedMethodId || d.verification) return true;
+    if (d.appliedCodes && d.appliedCodes.length > 0) return true;
+    if (d.couponInput) return true;
     return false;
   }
 
@@ -300,6 +335,27 @@ export default function PublicOrderForm({
     setCouponInput(d.couponInput ?? "");
     setPendingDraft(null);
     setDraftPhase("active");
+    // Re-validate any coupon codes saved in the draft against the
+    // resumed cart; stale or invalid codes are dropped silently (the
+    // server re-validates at submit regardless).
+    const codes = (d.appliedCodes ?? []).filter(Boolean);
+    if (codes.length > 0) {
+      const resumeItems = Object.values(validLines);
+      const resumeShippingId = d.shippingId ?? null;
+      void (async () => {
+        try {
+          const data = await checkCouponCodes(codes, resumeItems, resumeShippingId);
+          if (data.ok && data.applications) {
+            const fp = computeFingerprint(resumeItems, resumeShippingId);
+            setAppliedCoupons(
+              data.applications.map((a) => ({ ...a, fingerprint: fp })),
+            );
+          }
+        } catch {
+          // Draft coupons are best-effort.
+        }
+      })();
+    }
   }
 
   function discardDraft() {
@@ -341,34 +397,92 @@ export default function PublicOrderForm({
       .reduce((s, l) => s + l.line_total_cents, 0);
   }
 
+  async function checkCouponCodes(
+    codes: string[],
+    forItems: CartItemInput[],
+    forShippingId: string | null,
+  ): Promise<{
+    ok?: boolean;
+    applications?: CouponCheckApplication[];
+    discount_cents?: number;
+    error?: string;
+  }> {
+    const res = await fetch("/api/coupon", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: form.slug,
+        codes,
+        items: forItems,
+        shipping_option_id: forShippingId,
+        buyer_contact: buyerContact.trim() || undefined,
+      }),
+    });
+    return (await res.json()) as {
+      ok?: boolean;
+      applications?: CouponCheckApplication[];
+      discount_cents?: number;
+      error?: string;
+    };
+  }
+
   async function applyCoupon() {
     const code = couponInput.trim().toUpperCase();
     if (!code) return;
+    const existingCodes = appliedCoupons.map((c) => c.code);
+    if (existingCodes.includes(code)) {
+      setCouponMsg("That code is already applied.");
+      return;
+    }
+    const candidate = allowMultipleCoupons ? [...existingCodes, code] : [code];
+    if (candidate.length > MAX_COUPON_CODES) {
+      setCouponMsg(`You can use up to ${MAX_COUPON_CODES} coupon codes.`);
+      return;
+    }
     setCouponMsg(null);
     try {
-      const res = await fetch("/api/coupon", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: form.slug, code, items }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        discount_cents?: number;
-        error?: string;
-      };
-      if (data.ok) {
-        setAppliedCoupon({
-          code,
-          discount_cents: data.discount_cents ?? 0,
-          fingerprint,
-        });
+      const data = await checkCouponCodes(candidate, items, shippingId);
+      if (data.ok && data.applications) {
+        setAppliedCoupons(
+          data.applications.map((a) => ({ ...a, fingerprint })),
+        );
+        setCouponInput("");
         setCouponMsg(`Applied: -${formatMoney(data.discount_cents ?? 0)}`);
       } else {
-        setAppliedCoupon(null);
+        if (!allowMultipleCoupons) setAppliedCoupons([]);
         setCouponMsg(data.error ?? "That code is not valid.");
       }
     } catch {
       setCouponMsg("Could not check the code. It will be validated when you place the order.");
+    }
+  }
+
+  async function removeCoupon(code: string) {
+    const remaining = appliedCoupons.filter((c) => c.code !== code);
+    if (remaining.length === 0) {
+      setAppliedCoupons([]);
+      setCouponMsg(null);
+      return;
+    }
+    try {
+      const data = await checkCouponCodes(
+        remaining.map((c) => c.code),
+        items,
+        shippingId,
+      );
+      if (data.ok && data.applications) {
+        setAppliedCoupons(
+          data.applications.map((a) => ({ ...a, fingerprint })),
+        );
+        setCouponMsg(null);
+      } else {
+        setAppliedCoupons(
+          remaining.map((c) => ({ ...c, fingerprint: "stale" })),
+        );
+        setCouponMsg(data.error ?? "Coupon removed.");
+      }
+    } catch {
+      setAppliedCoupons(remaining.map((c) => ({ ...c, fingerprint: "stale" })));
     }
   }
 
@@ -526,9 +640,15 @@ export default function PublicOrderForm({
           answers,
           items,
           shipping_option_id: shippingId,
+          coupon_codes:
+            appliedCoupons.length > 0
+              ? appliedCoupons.map((c) => c.code)
+              : couponInput.trim()
+                ? [couponInput.trim().toUpperCase()]
+                : [],
           coupon_code:
-            appliedCoupon && appliedCoupon.fingerprint === fingerprint
-              ? appliedCoupon.code
+            appliedCoupons.length > 0
+              ? null
               : couponInput.trim() || null,
           payment_proof_url: proofPath,
           payment_method_id: selectedMethod?.id ?? null,
@@ -1039,9 +1159,34 @@ export default function PublicOrderForm({
                 Apply
               </button>
             </div>
+            {allowMultipleCoupons && (
+              <p className="mt-1 text-xs text-neutral-500">
+                You can apply up to {MAX_COUPON_CODES} codes.
+              </p>
+            )}
             {couponMsg && <p className="mt-2 text-sm text-neutral-600">{couponMsg}</p>}
-            {appliedCoupon && appliedCoupon.fingerprint !== fingerprint && (
-              <p className="mt-1 text-xs text-amber-700">Your cart changed. Apply the code again to refresh the discount.</p>
+            {appliedCoupons.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {appliedCoupons.map((c) => (
+                  <span
+                    key={c.code}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800"
+                  >
+                    {c.code} ({c.description})
+                    <button
+                      type="button"
+                      onClick={() => void removeCoupon(c.code)}
+                      aria-label={`Remove coupon ${c.code}`}
+                      className="ml-0.5 font-bold leading-none"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {appliedCoupons.length > 0 && !couponsCurrent && (
+              <p className="mt-1 text-xs text-amber-700">Your cart changed. Apply a code again to refresh the discounts.</p>
             )}
           </section>
         );
@@ -1134,10 +1279,10 @@ export default function PublicOrderForm({
             <dt className="text-neutral-300">Subtotal</dt>
             <dd>{formatMoney(priced.subtotal_cents + priced.promo_discount_cents + priced.sale_discount_cents)}</dd>
           </div>
-          {priced.promo_discount_cents + couponDiscount > 0 && (
+          {priced.promo_discount_cents + couponMerchDiscount > 0 && (
             <div className="flex justify-between text-emerald-300">
               <dt>Discounts</dt>
-              <dd>-{formatMoney(priced.promo_discount_cents + couponDiscount)}</dd>
+              <dd>-{formatMoney(priced.promo_discount_cents + couponMerchDiscount)}</dd>
             </div>
           )}
           {priced.promo_summary.length > 0 && (
@@ -1158,7 +1303,7 @@ export default function PublicOrderForm({
               {shippingOption
                 ? priced.free_shipping_applied
                   ? "Free"
-                  : formatMoney(priced.shipping_cents)
+                  : formatMoney(Math.max(0, priced.shipping_cents - couponShippingDiscount))
                 : "Select at checkout"}
             </dd>
           </div>

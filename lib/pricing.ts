@@ -1,4 +1,9 @@
 import {
+  COUPON_FAILURE_MESSAGES,
+  perCustomerMessage,
+  type CouponHistory,
+} from "./coupons";
+import {
   listUnitPriceFor,
   saleIsLive,
   unitPriceFor,
@@ -8,6 +13,16 @@ import {
   type Promotion,
   type ShippingOption,
 } from "./types";
+
+export type { CouponHistory } from "./coupons";
+
+/** One applied coupon's share of the order's discount (P0-6). */
+export interface CouponApplication {
+  coupon: Coupon;
+  merchandise_cents: number;
+  shipping_cents: number;
+  discount_cents: number; // merchandise + shipping
+}
 
 export interface CartItemInput {
   product_id: string;
@@ -32,8 +47,11 @@ export interface PriceResult {
   sale_discount_cents: number;
   sale_name: string | null; // live sale's name when it discounted or freed shipping
   sale_summary: string[]; // buyer-facing sale lines ("July 4th Sale ...: -$X")
-  coupon_discount_cents: number;
-  discount_cents: number; // promo + sale + coupon
+  coupon_discount_cents: number; // coupon merchandise discount only
+  coupon_shipping_discount_cents: number; // coupon discount taken off shipping
+  coupon_applications: CouponApplication[]; // per-code breakdown, in apply order
+  coupons: Coupon[]; // the applied coupons (empty when coupon_error)
+  discount_cents: number; // promo + sale + coupon merchandise
   shipping_cents: number;
   free_shipping_applied: boolean; // sale threshold zeroed a positive shipping charge
   total_cents: number;
@@ -104,17 +122,20 @@ function bestSaleTier(
  *       replace - the sale alone: lines reprice at list, promos ignored.
  *     When the sale path wins (better/replace), lines reprice at list
  *     prices so the order's line totals, discounts, and total reconcile.
- *  4. Coupon against the post-sale subtotal (blocked outright when the
- *     sale disallows coupons).
+ *  4. Coupons (P0-6: up to 5 codes) against the post-sale subtotal,
+ *     applied in the order given, each against the running merchandise
+ *     remainder (blocked outright when the sale disallows coupons).
  *  5. Shipping added last; the sale's free-shipping threshold zeroes it
  *     when the merchandise total after every discount above reaches the
- *     threshold.
+ *     threshold, then any coupon shipping discounts come off what
+ *     remains.
  */
 export function priceOrder(args: {
   products: Product[];
   items: CartItemInput[];
   shippingOption?: ShippingOption | null;
-  coupon?: Coupon | null;
+  coupons?: Coupon[];
+  couponHistory?: CouponHistory;
   promotions?: Promotion[];
   sale?: FormSale | null;
   now?: Date;
@@ -262,44 +283,234 @@ export function priceOrder(args: {
     );
   }
 
-  // Coupon
-  let couponDiscount = 0;
+  // ------------------------------------------------------------ coupons
+  // Coupon engine v2 (P0-6). Codes apply in the order given, each
+  // against the running merchandise remainder. Any invalid code fails
+  // the whole set (coupon_error, no partial discounts), exactly as the
+  // single-code engine behaved. The history-based limits (per-customer,
+  // first-order) only run when the caller supplies the buyer's history;
+  // the submit route always does, and the RPC re-checks them under lock.
+  const couponsIn = (args.coupons ?? []).filter((c): c is Coupon => Boolean(c));
+  const history = args.couponHistory;
+  interface PendingApp {
+    coupon: Coupon;
+    merchandise_cents: number;
+    shipping_cents: number;
+  }
+  let pending: PendingApp[] = [];
   let couponError: string | null = null;
-  const coupon = args.coupon ?? null;
-  if (coupon) {
-    if (sale && saleLive && !sale.allow_coupons)
+
+  if (couponsIn.length > 0) {
+    if (
+      couponsIn.length > 1 &&
+      couponsIn.some((c) => c.stacking_mode === "exclusive")
+    ) {
+      couponError = COUPON_FAILURE_MESSAGES.exclusive;
+    } else if (sale && saleLive && !sale.allow_coupons) {
       couponError = `That code can't be used during the ${saleName ?? "current sale"}.`;
-    else if (!coupon.is_active) couponError = "That code is no longer active.";
-    else if (coupon.expires_at && new Date(coupon.expires_at) < now)
-      couponError = "That code has expired.";
-    else if (coupon.max_uses != null && coupon.uses >= coupon.max_uses)
-      couponError = "That code has reached its usage limit.";
-    else if (coupon.min_subtotal_cents != null && subtotal < coupon.min_subtotal_cents)
-      couponError = `That code needs an order of at least ${money(coupon.min_subtotal_cents)}.`;
-    else if (coupon.kind === "percent")
-      couponDiscount = Math.floor((subtotal * Math.min(100, coupon.value)) / 100);
-    else couponDiscount = Math.min(subtotal, coupon.value);
-    if (couponError) couponDiscount = 0;
+    } else {
+      let runningMerch = subtotal;
+      for (const coupon of couponsIn) {
+        if (!coupon.is_active) {
+          couponError = COUPON_FAILURE_MESSAGES.inactive;
+          break;
+        }
+        if (coupon.expires_at && new Date(coupon.expires_at) < now) {
+          couponError = COUPON_FAILURE_MESSAGES.expired;
+          break;
+        }
+        if (coupon.max_uses != null && coupon.uses >= coupon.max_uses) {
+          couponError = COUPON_FAILURE_MESSAGES.max_uses;
+          break;
+        }
+        if (
+          history &&
+          coupon.per_customer_limit != null &&
+          (history.buyerUsesByCouponId[coupon.id] ?? 0) >= coupon.per_customer_limit
+        ) {
+          couponError = perCustomerMessage(coupon.per_customer_limit);
+          break;
+        }
+        if (history && coupon.first_order_only && history.buyerPriorOrders > 0) {
+          couponError = COUPON_FAILURE_MESSAGES.first_order;
+          break;
+        }
+
+        // Scope: the selected-products kinds (and buy X get Y) see only
+        // their products' lines; entire-order kinds see every line. The
+        // min fields are checked against the same eligible base.
+        const scoped =
+          coupon.kind === "percent_products" ||
+          coupon.kind === "fixed_products" ||
+          coupon.kind === "buy_x_get_y";
+        const eligibleLines = scoped
+          ? finalLines.filter((l) => (coupon.product_ids ?? []).includes(l.product_id))
+          : finalLines;
+        const eligibleBase = eligibleLines.reduce((s, l) => s + l.line_total_cents, 0);
+        const eligibleQty = eligibleLines.reduce((s, l) => s + l.quantity, 0);
+        if (scoped && eligibleLines.length === 0) {
+          couponError = "That code doesn't apply to any items in your order.";
+          break;
+        }
+        const minBase = scoped ? eligibleBase : subtotal;
+        if (coupon.min_subtotal_cents != null && minBase < coupon.min_subtotal_cents) {
+          couponError = `That code needs an order of at least ${money(coupon.min_subtotal_cents)}.`;
+          break;
+        }
+        const minQty = scoped ? eligibleQty : totalQuantity;
+        if (coupon.min_items != null && minQty < coupon.min_items) {
+          couponError = `That code needs at least ${coupon.min_items} eligible items.`;
+          break;
+        }
+
+        let merch = 0;
+        switch (coupon.kind) {
+          case "percent":
+            merch = Math.floor((runningMerch * Math.min(100, coupon.value)) / 100);
+            break;
+          case "fixed":
+            merch = Math.min(runningMerch, coupon.value);
+            break;
+          case "percent_products":
+            merch = Math.min(
+              runningMerch,
+              Math.floor((eligibleBase * Math.min(100, coupon.value)) / 100),
+            );
+            break;
+          case "fixed_products":
+            merch = Math.min(runningMerch, coupon.value * eligibleQty);
+            break;
+          case "percent_highest": {
+            const maxUnit = finalLines.reduce(
+              (m, l) => Math.max(m, l.unit_price_cents),
+              0,
+            );
+            merch = Math.min(
+              runningMerch,
+              Math.floor((maxUnit * Math.min(100, coupon.value)) / 100),
+            );
+            break;
+          }
+          case "buy_x_get_y": {
+            const buy = coupon.buy_qty ?? 0;
+            const get = coupon.get_qty ?? 0;
+            const pct = coupon.get_percent ?? 100;
+            if (buy > 0 && get > 0) {
+              const byProduct = new Map<string, { qty: number; unit: number }>();
+              for (const l of eligibleLines) {
+                const cur = byProduct.get(l.product_id) ?? { qty: 0, unit: 0 };
+                cur.qty += l.quantity;
+                cur.unit = Math.max(cur.unit, l.unit_price_cents);
+                byProduct.set(l.product_id, cur);
+              }
+              let d = 0;
+              for (const { qty, unit } of byProduct.values()) {
+                const sets = Math.floor(qty / (buy + get));
+                d += Math.floor((unit * sets * get * Math.min(100, pct)) / 100);
+              }
+              merch = Math.min(runningMerch, d);
+            }
+            break;
+          }
+        }
+        // Per-order cap: trims this coupon's merchandise discount now;
+        // its shipping discount below is trimmed against what is left.
+        if (coupon.max_discount_cents != null) {
+          merch = Math.min(merch, coupon.max_discount_cents);
+        }
+        merch = Math.max(0, merch);
+        pending.push({ coupon, merchandise_cents: merch, shipping_cents: 0 });
+        runningMerch -= merch;
+      }
+      if (couponError) pending = [];
+    }
   }
 
-  // Shipping, with the sale's free-shipping threshold figured on the
-  // merchandise total after every discount above (promos, sale, coupon).
-  const merchandise = subtotal - couponDiscount;
-  let shipping = args.shippingOption ? args.shippingOption.price_cents : 0;
+  // Shipping: the sale's free-shipping threshold is figured on the
+  // merchandise total after every discount above (promos, sale,
+  // coupons); coupon shipping discounts then come off what remains.
+  const baseShipping = args.shippingOption ? args.shippingOption.price_cents : 0;
+  const saleFreesShipping = (merchTotal: number) =>
+    Boolean(
+      sale &&
+        saleLive &&
+        sale.free_shipping_enabled &&
+        sale.free_shipping_threshold_cents != null &&
+        sale.free_shipping_threshold_cents >= 0 &&
+        merchTotal >= sale.free_shipping_threshold_cents &&
+        baseShipping > 0,
+    );
+
+  let shipping = baseShipping;
   let freeShippingApplied = false;
-  if (
-    sale &&
-    saleLive &&
-    sale.free_shipping_enabled &&
-    sale.free_shipping_threshold_cents != null &&
-    sale.free_shipping_threshold_cents >= 0 &&
-    merchandise >= sale.free_shipping_threshold_cents &&
-    shipping > 0
-  ) {
-    shipping = 0;
-    freeShippingApplied = true;
-    if (saleName) saleSummary.push(`${saleName}: free shipping`);
+  if (!couponError) {
+    const merchAfterCoupons =
+      subtotal - pending.reduce((s, a) => s + a.merchandise_cents, 0);
+    if (saleFreesShipping(merchAfterCoupons)) {
+      shipping = 0;
+      freeShippingApplied = true;
+    }
+    let runningShip = shipping;
+    for (const app of pending) {
+      const c = app.coupon;
+      let d = 0;
+      if (c.shipping_discount_kind === "free") d = runningShip;
+      else if (c.shipping_discount_kind === "percent")
+        d = Math.floor((runningShip * Math.min(100, c.shipping_discount_value)) / 100);
+      else if (c.shipping_discount_kind === "fixed")
+        d = Math.min(runningShip, c.shipping_discount_value);
+      if (c.max_discount_cents != null) {
+        d = Math.min(d, Math.max(0, c.max_discount_cents - app.merchandise_cents));
+      }
+      app.shipping_cents = Math.max(0, d);
+      runningShip -= app.shipping_cents;
+    }
+    shipping = runningShip;
+    // Lifetime budget: the coupon's total discount (merchandise +
+    // shipping) must fit what is left of its budget, else the whole
+    // set fails (the RPC re-checks this under lock at submit).
+    for (const app of pending) {
+      const c = app.coupon;
+      if (
+        c.discount_budget_cents != null &&
+        c.budget_used_cents + app.merchandise_cents + app.shipping_cents >
+          c.discount_budget_cents
+      ) {
+        couponError = COUPON_FAILURE_MESSAGES.budget;
+        break;
+      }
+    }
+    if (couponError) {
+      pending = [];
+      shipping = baseShipping;
+      freeShippingApplied = false;
+      if (saleFreesShipping(subtotal)) {
+        shipping = 0;
+        freeShippingApplied = true;
+      }
+    }
+  } else {
+    // The coupon set failed before shipping was figured: totals carry
+    // no coupon discount, and the sale threshold sees the full subtotal.
+    pending = [];
+    if (saleFreesShipping(subtotal)) {
+      shipping = 0;
+      freeShippingApplied = true;
+    }
   }
+  if (freeShippingApplied && saleName) {
+    saleSummary.push(`${saleName}: free shipping`);
+  }
+
+  const couponDiscount = pending.reduce((s, a) => s + a.merchandise_cents, 0);
+  const couponShippingDiscount = pending.reduce((s, a) => s + a.shipping_cents, 0);
+  const applications: CouponApplication[] = pending.map((a) => ({
+    coupon: a.coupon,
+    merchandise_cents: a.merchandise_cents,
+    shipping_cents: a.shipping_cents,
+    discount_cents: a.merchandise_cents + a.shipping_cents,
+  }));
+  const merchandise = subtotal - couponDiscount;
 
   return {
     lines: finalLines,
@@ -310,13 +521,16 @@ export function priceOrder(args: {
       saleDiscount > 0 || freeShippingApplied ? saleName : null,
     sale_summary: saleSummary,
     coupon_discount_cents: couponDiscount,
+    coupon_shipping_discount_cents: couponShippingDiscount,
+    coupon_applications: applications,
+    coupons: applications.map((a) => a.coupon),
     discount_cents: finalPromoDiscount + saleDiscount + couponDiscount,
     shipping_cents: shipping,
     free_shipping_applied: freeShippingApplied,
     total_cents: merchandise + shipping,
     total_quantity: totalQuantity,
     promo_summary: finalPromoSummary,
-    coupon: couponError ? null : coupon,
+    coupon: applications.length ? applications[0].coupon : null,
     coupon_error: couponError,
   };
 }

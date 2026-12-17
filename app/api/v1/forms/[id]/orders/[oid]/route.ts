@@ -1,5 +1,6 @@
 import { authenticateApiKey, formAccessRole } from "@/lib/api-auth";
 import { apiError, apiOk, readJson } from "@/lib/api-helpers";
+import { runCouponTransition } from "@/lib/coupons-server";
 import { runStockTransition } from "@/lib/stock-server";
 import {
   SUBMISSION_STATUSES,
@@ -56,6 +57,16 @@ export async function PATCH(req: Request, ctx: Ctx) {
       patch.status as SubmissionStatus,
     );
     if (!outcome.ok) return apiError(400, outcome.error);
+    // Coupon transitions (P0-6): cancelling releases the order's coupon
+    // redemptions and un-cancelling re-applies them, exactly as the
+    // dashboard status route does. A failed re-apply leaves the status
+    // unchanged.
+    const couponOutcome = await runCouponTransition(
+      auth.admin,
+      current as Submission,
+      patch.status as SubmissionStatus,
+    );
+    if (!couponOutcome.ok) return apiError(400, couponOutcome.error);
   }
   const { data, error } = await auth.admin
     .from("submissions")

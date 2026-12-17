@@ -5,6 +5,12 @@ import { getAdminSupabase } from "@/lib/supabase/server";
 import { notifyNewSubmission } from "@/lib/notify";
 import { isRateLimited } from "@/lib/rate-limit";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import {
+  MAX_COUPON_CODES,
+  normalizeCouponCodes,
+  type CouponAdjustResult,
+} from "@/lib/coupons";
+import { applyOrderCoupons, loadCouponHistory } from "@/lib/coupons-server";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
 import { formatMoney, generateOrderNumber, methodConfirmation, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 
@@ -20,7 +26,8 @@ interface SubmitBody {
   answers?: Record<string, string | string[]>;
   items?: CartItemInput[];
   shipping_option_id?: string | null;
-  coupon_code?: string | null;
+  coupon_code?: string | null; // legacy single code
+  coupon_codes?: string[]; // P0-6: every code the buyer applied
   payment_proof_url?: string | null;
   payment_method_id?: string | null;
   payment_verification?: string | null;
@@ -200,25 +207,58 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Please choose a shipping option." }, { status: 400 });
   }
 
-  let coupon: Coupon | null = null;
-  if (body.coupon_code && admin) {
+  // Coupons (P0-6): the buyer may send several codes (coupon_codes;
+  // coupon_code stays as the legacy single-code field). With the form's
+  // multiple-codes toggle off, only the last code counts (EZFormz:
+  // "a new coupon replaces the current one"). Codes load through the
+  // service role (RLS hides them from anon); without it, coupons are
+  // skipped entirely, the existing graceful degradation.
+  const allowMultipleCoupons = Boolean(typedForm.settings?.allow_multiple_coupons);
+  const requestedCodes = normalizeCouponCodes(
+    [...(body.coupon_codes ?? []), ...(body.coupon_code ? [body.coupon_code] : [])],
+    allowMultipleCoupons,
+  );
+  if (allowMultipleCoupons && requestedCodes.length > MAX_COUPON_CODES) {
+    return NextResponse.json(
+      { error: `You can use up to ${MAX_COUPON_CODES} coupon codes per order.` },
+      { status: 400 },
+    );
+  }
+  let coupons: Coupon[] = [];
+  if (requestedCodes.length > 0 && admin) {
     const { data } = await admin
       .from("coupons")
       .select("*")
       .eq("form_id", typedForm.id)
-      .eq("code", body.coupon_code.trim().toUpperCase())
-      .maybeSingle();
-    coupon = (data as Coupon) ?? null;
-    if (!coupon) {
-      return NextResponse.json({ error: "That coupon code is not valid." }, { status: 400 });
+      .in("code", requestedCodes);
+    const byCode = new Map(((data ?? []) as Coupon[]).map((c) => [c.code, c]));
+    for (const code of requestedCodes) {
+      const row = byCode.get(code);
+      if (!row) {
+        return NextResponse.json(
+          {
+            error:
+              requestedCodes.length > 1
+                ? `Coupon code ${code} is not valid.`
+                : "That coupon code is not valid.",
+          },
+          { status: 400 },
+        );
+      }
+      coupons.push(row);
     }
   }
+  const couponHistory =
+    coupons.length > 0 && admin
+      ? await loadCouponHistory(admin, typedForm.id, buyerContact, coupons)
+      : undefined;
 
   const priced = priceOrder({
     products,
     items,
     shippingOption,
-    coupon,
+    coupons,
+    couponHistory,
     promotions,
     sale: typedForm.settings?.sale ?? null,
   });
@@ -298,6 +338,7 @@ export async function POST(req: Request) {
       ? paymentVerification.slice(0, 500)
       : null,
     coupon_code: priced.coupon ? priced.coupon.code : null,
+    coupon_codes: priced.coupons.map((c) => c.code),
     subtotal_cents: priced.subtotal_cents,
     discount_cents: priced.discount_cents,
     sale_name: priced.sale_name,
@@ -311,9 +352,10 @@ export async function POST(req: Request) {
   };
   // Order numbers are unique per form; retry a few times on the rare
   // collision (Postgres unique violation 23505). If the sale-breakdown
-  // migration has not run yet, the sale columns do not exist: strip them
-  // and retry so orders keep flowing (the totals are unaffected; only
-  // the sale's own breakdown line is lost until the migration runs).
+  // or coupons migration has not run yet, those columns do not exist:
+  // strip them and retry so orders keep flowing (the totals are
+  // unaffected; only the breakdown/code list is lost until the
+  // migration runs).
   let submission: Submission | null = null;
   let insertError: unknown = null;
   let includeSale = true;
@@ -322,6 +364,7 @@ export async function POST(req: Request) {
     if (!includeSale) {
       delete (row as Record<string, unknown>).sale_name;
       delete (row as Record<string, unknown>).sale_discount_cents;
+      delete (row as Record<string, unknown>).coupon_codes;
     }
     const res = await writer.from("submissions").insert(row).select("*").single();
     if (!res.error && res.data) {
@@ -348,6 +391,27 @@ export async function POST(req: Request) {
   );
   if (itemsError) console.error("submit: items insert failed", itemsError);
 
+  // Count the coupon redemptions now that the order exists (P0-6),
+  // BEFORE stock moves: the set_order_coupon_state RPC verifies every
+  // limit under lock and flips submissions.coupons_applied in the same
+  // transaction. If a limit failed in a race the pre-checks missed, the
+  // just-created order is deleted and the order fails with the limit
+  // error rather than overselling the coupon. Without a service-role
+  // client, coupons stay validation-only, as before.
+  let couponsCounted = false;
+  if (priced.coupon_applications.length > 0 && admin) {
+    const outcome = await applyOrderCoupons(
+      admin,
+      typedSubmission.id,
+      priced.coupon_applications,
+    );
+    if (!outcome.ok) {
+      await admin.from("submissions").delete().eq("id", typedSubmission.id);
+      return NextResponse.json({ error: outcome.error }, { status: 400 });
+    }
+    couponsCounted = true;
+  }
+
   // Decrement tracked stock now that the order exists (P0-3). The
   // set_order_stock_state RPC applies the guarded product/variant
   // decrements and flips submissions.stock_applied in one transaction.
@@ -367,6 +431,25 @@ export async function POST(req: Request) {
     );
     const stockResult = stockData as StockAdjustResult | null;
     if (!stockError && stockResult && !stockResult.ok && stockResult.failure) {
+      // The order is being deleted: give its coupon redemptions back
+      // first so the counters do not leak for an order that never was.
+      if (couponsCounted) {
+        const { data: relData, error: relError } = await admin.rpc(
+          "set_order_coupon_state",
+          {
+            p_submission_id: typedSubmission.id,
+            p_redemptions: [],
+            p_applied: false,
+          },
+        );
+        const relResult = relData as CouponAdjustResult | null;
+        if (relError || !relResult?.ok) {
+          console.error(
+            "submit: coupon release after stock failure failed",
+            relError ?? relResult,
+          );
+        }
+      }
       await admin.from("submissions").delete().eq("id", typedSubmission.id);
       return NextResponse.json(
         { error: formatStockError(stockResult.failure) },
@@ -379,13 +462,6 @@ export async function POST(req: Request) {
       // cancel will not restore stock that was never taken.
       console.error("submit: stock decrement failed", stockError ?? stockResult);
     }
-  }
-
-  if (priced.coupon && admin) {
-    await admin
-      .from("coupons")
-      .update({ uses: priced.coupon.uses + 1 })
-      .eq("id", priced.coupon.id);
   }
 
   // Seller profile for notification routing (email + own Telegram chat).

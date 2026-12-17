@@ -4,6 +4,13 @@ import { useRef, useState } from "react";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import { THEME_PRESETS } from "@/lib/themes";
 import {
+  COUPON_TEMPLATES,
+  describeCoupon,
+  generateCouponCode,
+  newCouponFields,
+} from "@/lib/coupons";
+import { priceOrder } from "@/lib/pricing";
+import {
   CONTENT_BLOCK_TYPES,
   DEFAULT_FORM_SALE,
   FIELD_BLOCK_TYPES,
@@ -13,6 +20,9 @@ import {
   type Block,
   type BlockType,
   type Coupon,
+  type CouponKind,
+  type CouponShippingDiscountKind,
+  formatMoney,
   type FormSale,
   type FormTheme,
   type PaymentMethod,
@@ -27,7 +37,7 @@ import {
 
 export type ProductDraft = Omit<Product, "id" | "form_id"> & { id?: string };
 export type ShippingDraft = Omit<ShippingOption, "id" | "form_id"> & { id?: string };
-export type CouponDraft = Omit<Coupon, "id" | "form_id" | "uses"> & { id?: string };
+export type CouponDraft = Omit<Coupon, "id" | "form_id"> & { id?: string };
 export type PromoDraft = Omit<Promotion, "id" | "form_id"> & { id?: string };
 
 export const inputCls = "w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm";
@@ -740,74 +750,567 @@ export function ShippingEditor({
 }
 
 // ------------------------------------------------------------------ coupons
+const COUPON_KIND_OPTIONS: { value: CouponKind; label: string }[] = [
+  { value: "percent", label: "Percent off entire order" },
+  { value: "fixed", label: "Fixed amount off entire order" },
+  { value: "percent_products", label: "Percent off selected products" },
+  { value: "fixed_products", label: "Fixed amount off each selected item" },
+  { value: "percent_highest", label: "Percent off highest-priced item" },
+  { value: "buy_x_get_y", label: "Buy X, get Y" },
+];
+
+function blankCouponDraft(fields?: Partial<Coupon>): CouponDraft {
+  return {
+    ...newCouponFields(),
+    uses: 0,
+    budget_used_cents: 0,
+    ...(fields ?? {}),
+    code: generateCouponCode(),
+  };
+}
+
+function draftToCoupon(c: CouponDraft, idx: number): Coupon {
+  const base = newCouponFields();
+  return {
+    id: c.id ?? `draft-coupon-${idx}`,
+    form_id: "draft",
+    code: c.code ?? "",
+    name: c.name ?? null,
+    campaign_name: c.campaign_name ?? null,
+    kind: c.kind ?? base.kind,
+    value: c.value ?? base.value,
+    product_ids: c.product_ids ?? [],
+    buy_qty: c.buy_qty ?? null,
+    get_qty: c.get_qty ?? null,
+    get_percent: c.get_percent ?? null,
+    shipping_discount_kind: c.shipping_discount_kind ?? "none",
+    shipping_discount_value: c.shipping_discount_value ?? 0,
+    min_subtotal_cents: c.min_subtotal_cents ?? null,
+    min_items: c.min_items ?? null,
+    max_uses: c.max_uses ?? null,
+    uses: c.uses ?? 0,
+    per_customer_limit: c.per_customer_limit ?? null,
+    first_order_only: c.first_order_only ?? false,
+    max_discount_cents: c.max_discount_cents ?? null,
+    discount_budget_cents: c.discount_budget_cents ?? null,
+    budget_used_cents: c.budget_used_cents ?? 0,
+    stacking_mode: c.stacking_mode ?? "stackable",
+    expires_at: c.expires_at ?? null,
+    is_active: c.is_active ?? true,
+  };
+}
+
+function draftToProduct(p: ProductDraft, idx: number): Product {
+  return {
+    id: p.id ?? `draft-product-${idx}`,
+    form_id: "draft",
+    name: p.name ?? "",
+    description: p.description ?? null,
+    image_url: p.image_url ?? null,
+    image_urls: p.image_urls ?? [],
+    label: p.label ?? null,
+    category: p.category ?? null,
+    price_cents: p.price_cents ?? 0,
+    compare_at_cents: p.compare_at_cents ?? null,
+    sale_price_cents: p.sale_price_cents ?? null,
+    sale_ends_at: p.sale_ends_at ?? null,
+    variants: p.variants ?? [],
+    pricing_tiers: p.pricing_tiers ?? [],
+    stock_quantity: p.stock_quantity ?? null,
+    sort_order: p.sort_order ?? idx,
+    is_active: p.is_active ?? true,
+  };
+}
+
+function couponReviewLine(c: CouponDraft, idx: number, products: ProductDraft[]): string {
+  const sampleProducts = products
+    .map((p, i) => ({ draft: p, product: draftToProduct(p, i) }))
+    .filter(({ draft }) => draft.is_active !== false && (draft.name ?? "").trim() !== "");
+  if (sampleProducts.length === 0) {
+    return "Review before saving: add a named product to preview this coupon against sample items.";
+  }
+  const coupon = draftToCoupon(c, idx);
+  const scoped =
+    coupon.kind === "percent_products" ||
+    coupon.kind === "fixed_products" ||
+    coupon.kind === "buy_x_get_y";
+  const items: { product_id: string; variant_id: string | null; quantity: number }[] = [];
+  if (scoped && coupon.product_ids.length > 0) {
+    for (const { product } of sampleProducts) {
+      if (!coupon.product_ids.includes(product.id)) continue;
+      items.push({
+        product_id: product.id,
+        variant_id: null,
+        quantity:
+          coupon.kind === "buy_x_get_y"
+            ? (coupon.buy_qty ?? 1) + (coupon.get_qty ?? 1)
+            : 2,
+      });
+    }
+  }
+  if (items.length === 0) {
+    sampleProducts.slice(0, 2).forEach(({ product }, i) => {
+      items.push({ product_id: product.id, variant_id: null, quantity: i === 0 ? 2 : 1 });
+    });
+  }
+  if (coupon.min_items != null) {
+    const totalQty = items.reduce((s, i) => s + i.quantity, 0);
+    if (totalQty < coupon.min_items && items.length > 0) {
+      items[0] = { ...items[0], quantity: items[0].quantity + (coupon.min_items - totalQty) };
+    }
+  }
+  const byId = new Map(sampleProducts.map(({ product }) => [product.id, product]));
+  const cartLabel = items
+    .map((i) => `${i.quantity} × ${byId.get(i.product_id)?.name ?? "item"}`)
+    .join(", ");
+  const result = priceOrder({
+    products: sampleProducts.map(({ product }) => product),
+    items,
+    coupons: [coupon],
+  });
+  if (result.coupon_error) {
+    return `Review before saving: on a sample cart (${cartLabel}), this coupon does not apply: ${result.coupon_error}`;
+  }
+  const discount =
+    result.coupon_discount_cents + result.coupon_shipping_discount_cents;
+  const before = result.total_cents + discount;
+  return `Review before saving: sample cart ${cartLabel} = ${formatMoney(before)}. This coupon takes -${formatMoney(discount)}, new total ${formatMoney(result.total_cents)}.`;
+}
+
 export function CouponsEditor({
   coupons,
   setCoupons,
+  products,
+  allowMultiple,
+  setAllowMultiple,
 }: {
   coupons: CouponDraft[];
   setCoupons: (c: CouponDraft[]) => void;
+  products: ProductDraft[];
+  allowMultiple: boolean;
+  setAllowMultiple: (b: boolean) => void;
 }) {
   function update(idx: number, patch: Partial<CouponDraft>) {
     setCoupons(coupons.map((c, i) => (i === idx ? { ...c, ...patch } : c)));
   }
+  function addFromTemplate(key: string) {
+    const template = COUPON_TEMPLATES.find((t) => t.key === key);
+    if (!template) return;
+    setCoupons([
+      ...coupons,
+      blankCouponDraft({ ...template.fields, name: template.label }),
+    ]);
+  }
+  function duplicate(idx: number) {
+    const c = coupons[idx];
+    const copy: CouponDraft = {
+      ...c,
+      code: generateCouponCode(),
+      name: c.name ? `${c.name} (copy)` : null,
+      uses: 0,
+      budget_used_cents: 0,
+    };
+    delete copy.id;
+    setCoupons([...coupons.slice(0, idx + 1), copy, ...coupons.slice(idx + 1)]);
+  }
+  function toggleProduct(idx: number, productId: string, checked: boolean) {
+    const c = coupons[idx];
+    const current = c.product_ids ?? [];
+    update(idx, {
+      product_ids: checked
+        ? [...current, productId]
+        : current.filter((id) => id !== productId),
+    });
+  }
   return (
     <section className={sectionCls}>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Coupons</h2>
-        <button
-          onClick={() => setCoupons([...coupons, { code: "", kind: "percent", value: 10, min_subtotal_cents: null, max_uses: null, expires_at: null, is_active: true }])}
-          className={addBtnCls}
-        >
-          Add coupon
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value=""
+            onChange={(e) => addFromTemplate(e.target.value)}
+            className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-sm"
+            aria-label="Add coupon from template"
+          >
+            <option value="" disabled>
+              Add from template…
+            </option>
+            {COUPON_TEMPLATES.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => setCoupons([...coupons, blankCouponDraft()])}
+            className={addBtnCls}
+          >
+            Add coupon
+          </button>
+        </div>
       </div>
+      <label className="mt-4 flex items-start gap-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          checked={allowMultiple}
+          onChange={(e) => setAllowMultiple(e.target.checked)}
+          className="mt-0.5 h-4 w-4"
+        />
+        <span>
+          Allow multiple coupon codes
+          <span className="mt-0.5 block text-xs font-normal text-neutral-500">
+            When off, applying a new coupon replaces the current one.
+            {allowMultiple ? " Buyers can apply up to 5 codes per order." : ""}
+          </span>
+        </span>
+      </label>
       <div className="mt-4 space-y-3">
-        {coupons.map((c, idx) => (
-          <div key={idx} className="rounded-lg border border-neutral-200 p-3">
-            <div className="grid gap-3 sm:grid-cols-4">
-              <label className={labelCls}>
-                Code
-                <input value={c.code} onChange={(e) => update(idx, { code: e.target.value.toUpperCase() })} className={inputCls} placeholder="GROUP10" />
-              </label>
-              <label className={labelCls}>
-                Type
-                <select value={c.kind} onChange={(e) => update(idx, { kind: e.target.value as "percent" | "fixed" })} className={inputCls}>
-                  <option value="percent">Percent off</option>
-                  <option value="fixed">Fixed amount off</option>
-                </select>
-              </label>
-              <label className={labelCls}>
-                {c.kind === "percent" ? "Percent (1-100)" : "Amount (USD)"}
-                {c.kind === "percent" ? (
-                  <input type="number" min="1" max="100" value={c.value} onChange={(e) => update(idx, { value: Number(e.target.value) })} className={inputCls} />
-                ) : (
-                  <MoneyInput cents={c.value} onChange={(v) => update(idx, { value: v ?? 0 })} />
-                )}
-              </label>
-              <label className={labelCls}>
-                Min subtotal (USD, optional)
-                <MoneyInput cents={c.min_subtotal_cents} onChange={(v) => update(idx, { min_subtotal_cents: v })} placeholder="None" />
-              </label>
-            </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <label className={labelCls}>
-                Max uses (optional)
-                <input type="number" min="1" value={c.max_uses ?? ""} onChange={(e) => update(idx, { max_uses: e.target.value === "" ? null : Number(e.target.value) })} className={inputCls} />
-              </label>
-              <label className={labelCls}>
-                Expires (optional)
-                <input type="datetime-local" value={c.expires_at ? c.expires_at.slice(0, 16) : ""} onChange={(e) => update(idx, { expires_at: e.target.value ? new Date(e.target.value).toISOString() : null })} className={inputCls} />
-              </label>
-              <div className="flex items-end justify-between pb-1">
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={c.is_active} onChange={(e) => update(idx, { is_active: e.target.checked })} className="h-4 w-4" />
-                  Active
+        {coupons.map((c, idx) => {
+          const coupon = draftToCoupon(c, idx);
+          const scoped =
+            c.kind === "percent_products" ||
+            c.kind === "fixed_products" ||
+            c.kind === "buy_x_get_y";
+          const percentValue =
+            c.kind === "percent" ||
+            c.kind === "percent_products" ||
+            c.kind === "percent_highest";
+          return (
+            <div key={idx} className="rounded-lg border border-neutral-200 p-3">
+              <p className="text-sm">
+                <span className="font-semibold">{c.name || c.code || "Untitled coupon"}</span>{" "}
+                <span className="text-neutral-500">
+                  ({c.code || "no code"}) — {describeCoupon(coupon)} (
+                  {c.max_uses
+                    ? `${c.uses ?? 0}/${c.max_uses} used`
+                    : "unlimited"}
+                  )
+                  {c.is_active ? "" : " — paused"}
+                </span>
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-4">
+                <label className={labelCls}>
+                  Name (optional)
+                  <input
+                    value={c.name ?? ""}
+                    onChange={(e) => update(idx, { name: e.target.value || null })}
+                    className={inputCls}
+                    placeholder="Audit 10"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-neutral-500">
+                    Seller-facing only. The name and code will not be shown to buyers.
+                  </span>
                 </label>
-                <button onClick={() => setCoupons(coupons.filter((_, i) => i !== idx))} className="text-sm font-medium text-red-600">Remove</button>
+                <label className={labelCls}>
+                  Code
+                  <input
+                    value={c.code}
+                    onChange={(e) => update(idx, { code: e.target.value.toUpperCase() })}
+                    className={inputCls}
+                    placeholder="GROUP10"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-neutral-500">
+                    One code per coupon. Duplicate the coupon for another code.
+                  </span>
+                </label>
+                <label className={labelCls}>
+                  Campaign (optional)
+                  <input
+                    value={c.campaign_name ?? ""}
+                    onChange={(e) => update(idx, { campaign_name: e.target.value || null })}
+                    className={inputCls}
+                    placeholder="Holiday drive"
+                  />
+                </label>
+                <label className={labelCls}>
+                  Type
+                  <select
+                    value={c.kind}
+                    onChange={(e) => update(idx, { kind: e.target.value as CouponKind })}
+                    className={inputCls}
+                  >
+                    {COUPON_KIND_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
+
+              {c.kind === "buy_x_get_y" ? (
+                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                  <label className={labelCls}>
+                    Buy quantity
+                    <input
+                      type="number"
+                      min="1"
+                      value={c.buy_qty ?? ""}
+                      onChange={(e) =>
+                        update(idx, { buy_qty: e.target.value === "" ? null : Number(e.target.value) })
+                      }
+                      className={inputCls}
+                    />
+                  </label>
+                  <label className={labelCls}>
+                    Get quantity
+                    <input
+                      type="number"
+                      min="1"
+                      value={c.get_qty ?? ""}
+                      onChange={(e) =>
+                        update(idx, { get_qty: e.target.value === "" ? null : Number(e.target.value) })
+                      }
+                      className={inputCls}
+                    />
+                  </label>
+                  <label className={labelCls}>
+                    Get percent off (100 = free)
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      value={c.get_percent ?? 100}
+                      onChange={(e) =>
+                        update(idx, { get_percent: e.target.value === "" ? null : Number(e.target.value) })
+                      }
+                      className={inputCls}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <div className="mt-3 grid gap-3 sm:grid-cols-4">
+                  <label className={labelCls}>
+                    {percentValue ? "Percent off (1-100)" : "Amount off (USD)"}
+                    {percentValue ? (
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={c.value}
+                        onChange={(e) => update(idx, { value: Number(e.target.value) })}
+                        className={inputCls}
+                      />
+                    ) : (
+                      <MoneyInput cents={c.value} onChange={(v) => update(idx, { value: v ?? 0 })} />
+                    )}
+                  </label>
+                  <label className={labelCls}>
+                    Shipping discount
+                    <select
+                      value={c.shipping_discount_kind ?? "none"}
+                      onChange={(e) =>
+                        update(idx, {
+                          shipping_discount_kind: e.target.value as CouponShippingDiscountKind,
+                        })
+                      }
+                      className={inputCls}
+                    >
+                      <option value="none">None</option>
+                      <option value="percent">Percent off shipping</option>
+                      <option value="fixed">Fixed amount off shipping</option>
+                      <option value="free">Free shipping</option>
+                    </select>
+                  </label>
+                  {(c.shipping_discount_kind === "percent" ||
+                    c.shipping_discount_kind === "fixed") && (
+                    <label className={labelCls}>
+                      {c.shipping_discount_kind === "percent"
+                        ? "Shipping percent off (1-100)"
+                        : "Shipping amount off (USD)"}
+                      {c.shipping_discount_kind === "percent" ? (
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={c.shipping_discount_value ?? 0}
+                          onChange={(e) =>
+                            update(idx, { shipping_discount_value: Number(e.target.value) })
+                          }
+                          className={inputCls}
+                        />
+                      ) : (
+                        <MoneyInput
+                          cents={c.shipping_discount_value ?? 0}
+                          onChange={(v) => update(idx, { shipping_discount_value: v ?? 0 })}
+                        />
+                      )}
+                    </label>
+                  )}
+                </div>
+              )}
+              {c.kind !== "buy_x_get_y" &&
+                (c.shipping_discount_kind === "none" || c.shipping_discount_kind === "free") && null}
+
+              {scoped && (
+                <div className="mt-3 rounded-lg border border-neutral-200 p-3">
+                  <p className="text-sm font-medium">Applies to these products</p>
+                  <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                    {products.map((p) =>
+                      p.id ? (
+                        <label key={p.id} className="flex items-center gap-2 text-sm font-normal">
+                          <input
+                            type="checkbox"
+                            checked={(c.product_ids ?? []).includes(p.id)}
+                            onChange={(e) => toggleProduct(idx, p.id as string, e.target.checked)}
+                            className="h-4 w-4"
+                          />
+                          {p.name || "Untitled product"}
+                        </label>
+                      ) : (
+                        <p key={p.name || "new"} className="text-sm font-normal text-neutral-500">
+                          {p.name || "Untitled product"} (save the form first to select it)
+                        </p>
+                      ),
+                    )}
+                    {products.length === 0 && (
+                      <p className="text-sm font-normal text-neutral-500">
+                        No products yet. Add products, save, then pick them here.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-3 grid gap-3 sm:grid-cols-4">
+                <label className={labelCls}>
+                  Min purchase (USD, optional)
+                  <MoneyInput
+                    cents={c.min_subtotal_cents}
+                    onChange={(v) => update(idx, { min_subtotal_cents: v })}
+                    placeholder="None"
+                  />
+                </label>
+                <label className={labelCls}>
+                  Min eligible items (optional)
+                  <input
+                    type="number"
+                    min="1"
+                    value={c.min_items ?? ""}
+                    onChange={(e) =>
+                      update(idx, { min_items: e.target.value === "" ? null : Number(e.target.value) })
+                    }
+                    className={inputCls}
+                  />
+                </label>
+                <label className={labelCls}>
+                  Max uses (optional)
+                  <input
+                    type="number"
+                    min="1"
+                    value={c.max_uses ?? ""}
+                    onChange={(e) =>
+                      update(idx, { max_uses: e.target.value === "" ? null : Number(e.target.value) })
+                    }
+                    className={inputCls}
+                  />
+                </label>
+                <label className={labelCls}>
+                  Per-customer limit (optional)
+                  <input
+                    type="number"
+                    min="1"
+                    value={c.per_customer_limit ?? ""}
+                    onChange={(e) =>
+                      update(idx, {
+                        per_customer_limit: e.target.value === "" ? null : Number(e.target.value),
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </label>
+                <label className={labelCls}>
+                  Max discount per order (USD, optional)
+                  <MoneyInput
+                    cents={c.max_discount_cents}
+                    onChange={(v) => update(idx, { max_discount_cents: v })}
+                    placeholder="None"
+                  />
+                </label>
+                <label className={labelCls}>
+                  Total discount budget (USD, optional)
+                  <MoneyInput
+                    cents={c.discount_budget_cents}
+                    onChange={(v) => update(idx, { discount_budget_cents: v })}
+                    placeholder="None"
+                  />
+                  {c.discount_budget_cents != null && (
+                    <span className="mt-1 block text-xs font-normal text-neutral-500">
+                      Used {formatMoney(c.budget_used_cents ?? 0)} of{" "}
+                      {formatMoney(c.discount_budget_cents)}.
+                    </span>
+                  )}
+                </label>
+                <label className={labelCls}>
+                  Stacking
+                  <select
+                    value={c.stacking_mode ?? "stackable"}
+                    onChange={(e) =>
+                      update(idx, {
+                        stacking_mode: e.target.value as "stackable" | "exclusive",
+                      })
+                    }
+                    className={inputCls}
+                  >
+                    <option value="stackable">Can combine with other codes</option>
+                    <option value="exclusive">Exclusive: cannot combine</option>
+                  </select>
+                </label>
+                <label className={labelCls}>
+                  Expires (optional)
+                  <input
+                    type="datetime-local"
+                    value={c.expires_at ? c.expires_at.slice(0, 16) : ""}
+                    onChange={(e) =>
+                      update(idx, {
+                        expires_at: e.target.value ? new Date(e.target.value).toISOString() : null,
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </label>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={c.is_active}
+                    onChange={(e) => update(idx, { is_active: e.target.checked })}
+                    className="h-4 w-4"
+                  />
+                  Active (uncheck to pause)
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={c.first_order_only ?? false}
+                    onChange={(e) => update(idx, { first_order_only: e.target.checked })}
+                    className="h-4 w-4"
+                  />
+                  First order only
+                </label>
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => duplicate(idx)}
+                    className="text-sm font-medium text-neutral-700 underline"
+                  >
+                    Duplicate
+                  </button>
+                  <button
+                    onClick={() => setCoupons(coupons.filter((_, i) => i !== idx))}
+                    className="text-sm font-medium text-red-600"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+              <p className="mt-3 rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-600">
+                {couponReviewLine(c, idx, products)}
+              </p>
             </div>
-          </div>
-        ))}
+          );
+        })}
         {coupons.length === 0 && <p className="text-sm text-neutral-500">No coupons.</p>}
       </div>
     </section>

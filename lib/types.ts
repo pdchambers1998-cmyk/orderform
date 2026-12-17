@@ -221,6 +221,7 @@ export interface FormSettings {
   store_layout?: StoreLayout; // storefront catalog layout; absent = "stacked"
   cover_step?: boolean; // true = public form opens on a cover screen (Step 1 of 2)
   sale?: FormSale; // form-wide sale (P0-5); absent = no sale configured
+  allow_multiple_coupons?: boolean; // buyers may stack up to 5 codes (P0-6); absent/false = a new code replaces the current one
 }
 
 export const DEFAULT_SETTINGS: FormSettings = {
@@ -360,15 +361,47 @@ export interface ShippingOption {
   is_active: boolean;
 }
 
+/**
+ * Coupon kinds (P0-6, EZFormz's 11 templates collapse into these engines):
+ * the discount target differs per kind; every kind may ALSO carry a
+ * shipping discount (EZFormz puts "Shipping discount None/%/Fixed/Free"
+ * on every coupon), and Buy X Get Y / Spend X / Buy more / Gift / Bundle
+ * templates are presets over these kinds plus the min fields below.
+ */
+export type CouponKind =
+  | "percent" // percent off the entire order
+  | "fixed" // fixed amount off the entire order
+  | "percent_products" // percent off selected products only
+  | "fixed_products" // fixed amount off EACH selected item
+  | "percent_highest" // percent off the highest-priced item (one unit)
+  | "buy_x_get_y"; // buy X of a selected product, get Y at get_percent off
+
+export type CouponShippingDiscountKind = "none" | "percent" | "fixed" | "free";
+
 export interface Coupon {
   id: string;
   form_id: string;
   code: string;
-  kind: "percent" | "fixed";
-  value: number; // percent 1-100 or fixed cents
-  min_subtotal_cents: number | null;
-  max_uses: number | null;
+  name: string | null; // seller-facing label ("Audit 10"); never shown to buyers
+  campaign_name: string | null; // seller grouping label (list/search only)
+  kind: CouponKind;
+  value: number; // percent 1-100 or fixed cents (per selected item for fixed_products)
+  product_ids: string[]; // scope for percent_products / fixed_products / buy_x_get_y
+  buy_qty: number | null; // buy_x_get_y: units the buyer must buy
+  get_qty: number | null; // buy_x_get_y: units discounted per set
+  get_percent: number | null; // buy_x_get_y: percent off the "get" units (100 = free)
+  shipping_discount_kind: CouponShippingDiscountKind;
+  shipping_discount_value: number; // percent 1-100 or fixed cents; ignored for none/free
+  min_subtotal_cents: number | null; // checked against the eligible base (scoped kinds: eligible items only)
+  min_items: number | null; // eligible item count (scoped kinds: eligible items only)
+  max_uses: number | null; // total redemptions across all buyers
   uses: number;
+  per_customer_limit: number | null; // redemptions per buyer contact
+  first_order_only: boolean;
+  max_discount_cents: number | null; // per-order cap on this coupon's total discount
+  discount_budget_cents: number | null; // lifetime cap on discount given by this coupon
+  budget_used_cents: number;
+  stacking_mode: "stackable" | "exclusive"; // exclusive = cannot combine with other codes
   expires_at: string | null;
   is_active: boolean;
 }
@@ -488,7 +521,12 @@ export interface Submission {
   payment_proof_url: string | null;
   payment_method: string | null; // chosen structured payment method label
   payment_verification: string | null; // buyer's TXID / cashtag for that method
-  coupon_code: string | null;
+  coupon_code: string | null; // first applied code (legacy single-code field)
+  coupon_codes: string[]; // every code applied to the order (P0-6)
+  // True while this order's coupon redemptions are counted against the
+  // coupons' uses/budget (set by the set_order_coupon_state RPC; see
+  // lib/coupons.ts). Mirrors stock_applied's exactly-once discipline.
+  coupons_applied: boolean;
   subtotal_cents: number;
   discount_cents: number;
   // Form-wide sale breakdown (P0-5): the sale's name and the discount it
@@ -528,6 +566,25 @@ export function generateOrderNumber(): string {
 
 export function formatOrderNumber(orderNumber: string | null | undefined): string {
   return orderNumber ? `#${orderNumber}` : "";
+}
+
+/** Every coupon code recorded on an order (P0-6), legacy fallback included. */
+export function couponDisplayCodes(
+  s: Pick<Submission, "coupon_codes" | "coupon_code">,
+): string[] {
+  if (s.coupon_codes && s.coupon_codes.length) return s.coupon_codes;
+  return s.coupon_code ? [s.coupon_code] : [];
+}
+
+/** "coupon SAVE10" / "coupons SAVE10, EXTRA5" suffix for order displays. */
+export function couponDisplayLabel(
+  s: Pick<Submission, "coupon_codes" | "coupon_code">,
+): string {
+  const codes = couponDisplayCodes(s);
+  if (codes.length === 0) return "";
+  return codes.length === 1
+    ? ` (coupon ${codes[0]})`
+    : ` (coupons ${codes.join(", ")})`;
 }
 
 export function formatMoney(cents: number): string {

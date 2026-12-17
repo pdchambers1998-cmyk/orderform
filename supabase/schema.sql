@@ -216,15 +216,36 @@ create policy "shipping: public read for published forms" on public.shipping_opt
   );
 
 -- ----------------------------------------------------------------- coupons
+-- Coupon engine v2 (P0-6): kinds percent/fixed (entire order),
+-- percent_products/fixed_products (selected products), percent_highest
+-- (highest-priced item), buy_x_get_y; an optional shipping discount on
+-- any coupon; limits: max_uses, per_customer_limit, first_order_only,
+-- max_discount_cents (per order), discount_budget_cents (lifetime).
+-- NO scheduling columns: EZFormz's live editor has none (audit section 7).
 create table if not exists public.coupons (
   id uuid primary key default gen_random_uuid(),
   form_id uuid not null references public.forms (id) on delete cascade,
   code text not null,
-  kind text not null default 'percent' check (kind in ('percent', 'fixed')),
-  value integer not null default 0,  -- percent (1-100) or fixed cents
-  min_subtotal_cents integer,
+  name text,                            -- seller-facing label, never shown to buyers
+  campaign_name text,                   -- seller grouping label (list/search only)
+  kind text not null default 'percent' check (kind in ('percent', 'fixed', 'percent_products', 'fixed_products', 'percent_highest', 'buy_x_get_y')),
+  value integer not null default 0,     -- percent (1-100) or fixed cents (per selected item for fixed_products)
+  product_ids text[] not null default '{}',  -- scope for the selected-products / buy_x_get_y kinds
+  buy_qty integer,                      -- buy_x_get_y: units the buyer must buy
+  get_qty integer,                      -- buy_x_get_y: units discounted per set
+  get_percent integer,                  -- buy_x_get_y: percent off the "get" units (100 = free)
+  shipping_discount_kind text not null default 'none' check (shipping_discount_kind in ('none', 'percent', 'fixed', 'free')),
+  shipping_discount_value integer not null default 0,  -- percent or fixed cents
+  min_subtotal_cents integer,           -- checked against the eligible base
+  min_items integer,                    -- eligible item count
   max_uses integer,
   uses integer not null default 0,
+  per_customer_limit integer,           -- redemptions per buyer contact
+  first_order_only boolean not null default false,
+  max_discount_cents integer,           -- per-order cap on this coupon's total discount
+  discount_budget_cents integer,        -- lifetime cap on discount granted
+  budget_used_cents integer not null default 0,
+  stacking_mode text not null default 'stackable' check (stacking_mode in ('stackable', 'exclusive')),
   expires_at timestamptz,
   is_active boolean not null default true,
   unique (form_id, code)
@@ -235,6 +256,9 @@ alter table public.coupons enable row level security;
 create policy "coupons: access via form" on public.coupons
   for all using (public.can_access_form(form_id)) with check (public.can_access_form(form_id));
 -- No public read: coupon validation happens server-side at order time.
+
+-- coupon_redemptions (one row per coupon/order) is defined after
+-- submissions below, since it references both tables.
 
 -- -------------------------------------------------------------- promotions
 -- kind: 'product_percent'  config { product_id, percent }
@@ -279,7 +303,9 @@ create table if not exists public.submissions (
   payment_proof_url text,
   payment_method text,                  -- chosen structured payment method label
   payment_verification text,            -- buyer's TXID / cashtag for that method
-  coupon_code text,
+  coupon_code text,                     -- first applied code (legacy single-code field)
+  coupon_codes text[] not null default '{}',  -- every code applied to the order (P0-6)
+  coupons_applied boolean not null default false,  -- true while this order's coupon redemptions count against uses/budget
   subtotal_cents integer not null default 0,
   discount_cents integer not null default 0,
   sale_name text,                       -- form-wide sale that discounted this order (P0-5)
@@ -335,6 +361,32 @@ create policy "items: public insert for published forms" on public.submission_it
       where s.id = submission_id and f.status = 'published'
     )
   );
+
+-- ------------------------------------------------------- coupon_redemptions
+-- One row per (coupon, order): the discount it granted and whether a
+-- cancel has given the use back. Written only by set_order_coupon_state.
+create table if not exists public.coupon_redemptions (
+  id uuid primary key default gen_random_uuid(),
+  coupon_id uuid not null references public.coupons (id) on delete cascade,
+  submission_id uuid not null references public.submissions (id) on delete cascade,
+  discount_cents integer not null default 0,
+  released boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (coupon_id, submission_id)
+);
+
+alter table public.coupon_redemptions enable row level security;
+
+create policy "coupon_redemptions: access via form" on public.coupon_redemptions
+  for all
+  using (exists (
+    select 1 from public.coupons c
+    where c.id = coupon_id and public.can_access_form(c.form_id)
+  ))
+  with check (exists (
+    select 1 from public.coupons c
+    where c.id = coupon_id and public.can_access_form(c.form_id)
+  ));
 
 -- ------------------------------------------------------------ form_reports
 create table if not exists public.form_reports (
@@ -574,6 +626,191 @@ $$;
 revoke all on function public.set_order_stock_state(uuid, jsonb, boolean)
   from public;
 grant execute on function public.set_order_stock_state(uuid, jsonb, boolean)
+  to service_role;
+
+-- set_order_coupon_state moves coupon uses/budget for one order
+-- (P0-6): applies or releases the order's redemptions atomically.
+create or replace function public.set_order_coupon_state(
+  p_submission_id uuid,
+  p_redemptions jsonb,
+  p_applied boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_current boolean;
+  v_form uuid;
+  v_contact text;
+  v_legacy_code text;
+  v_rec record;
+  v_coupon record;
+  v_discount int;
+  v_count int;
+begin
+  -- Lock the submission row first: concurrent transitions of the same
+  -- order serialize here, which makes the coupons_applied check below
+  -- atomic with the flip at the end.
+  select coupons_applied, form_id, buyer_contact, coupon_code
+  into v_current, v_form, v_contact, v_legacy_code
+  from public.submissions
+  where id = p_submission_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'order_not_found');
+  end if;
+
+  -- Idempotent: already in the requested state, nothing to do.
+  if v_current = p_applied then
+    return jsonb_build_object('ok', true, 'changed', false);
+  end if;
+
+  if p_applied then
+    -- Lock every affected coupon row up front, in id order
+    -- (deadlock-safe), so checks and counter updates see one snapshot.
+    perform 1
+    from public.coupons
+    where id in (
+      select distinct (e ->> 'coupon_id')::uuid
+      from jsonb_array_elements(coalesce(p_redemptions, '[]'::jsonb)) e
+      where e ->> 'coupon_id' is not null
+    )
+    order by id
+    for update;
+
+    -- Phase 1: verify every limit BEFORE mutating any counter. Duplicate
+    -- entries for one coupon are aggregated: one use per coupon per
+    -- order, discounts summed.
+    for v_rec in
+      select (e ->> 'coupon_id')::uuid as coupon_id,
+             sum(coalesce((e ->> 'discount_cents')::int, 0)) as discount
+      from jsonb_array_elements(coalesce(p_redemptions, '[]'::jsonb)) e
+      where e ->> 'coupon_id' is not null
+      group by 1
+    loop
+      select * into v_coupon from public.coupons where id = v_rec.coupon_id;
+      if not found then
+        return jsonb_build_object('ok', false, 'failure', jsonb_build_object(
+          'code', 'not_found', 'coupon_id', v_rec.coupon_id,
+          'message', 'That coupon code is not valid.'));
+      end if;
+
+      if v_coupon.max_uses is not null and v_coupon.uses + 1 > v_coupon.max_uses then
+        return jsonb_build_object('ok', false, 'failure', jsonb_build_object(
+          'code', 'max_uses', 'coupon_id', v_coupon.id, 'coupon_code', v_coupon.code,
+          'message', 'That code has reached its usage limit.'));
+      end if;
+
+      if v_coupon.discount_budget_cents is not null
+        and v_coupon.budget_used_cents + v_rec.discount > v_coupon.discount_budget_cents then
+        return jsonb_build_object('ok', false, 'failure', jsonb_build_object(
+          'code', 'budget', 'coupon_id', v_coupon.id, 'coupon_code', v_coupon.code,
+          'message', 'That code has reached its discount budget.'));
+      end if;
+
+      if v_coupon.per_customer_limit is not null then
+        select count(*) into v_count
+        from public.coupon_redemptions r
+        join public.submissions s on s.id = r.submission_id
+        where r.coupon_id = v_coupon.id
+          and s.buyer_contact = v_contact
+          and not r.released
+          and s.status <> 'cancelled'
+          and s.id <> p_submission_id;
+        if v_count >= v_coupon.per_customer_limit then
+          return jsonb_build_object('ok', false, 'failure', jsonb_build_object(
+            'code', 'per_customer', 'coupon_id', v_coupon.id, 'coupon_code', v_coupon.code,
+            'limit', v_coupon.per_customer_limit,
+            'message', 'That code has reached its per-customer limit.'));
+        end if;
+      end if;
+
+      if v_coupon.first_order_only then
+        select count(*) into v_count
+        from public.submissions s
+        where s.form_id = v_form
+          and s.buyer_contact = v_contact
+          and s.status <> 'cancelled'
+          and s.id <> p_submission_id;
+        if v_count > 0 then
+          return jsonb_build_object('ok', false, 'failure', jsonb_build_object(
+            'code', 'first_order', 'coupon_id', v_coupon.id, 'coupon_code', v_coupon.code,
+            'message', 'That code is for first orders only.'));
+        end if;
+      end if;
+    end loop;
+
+    -- Phase 2: record the redemptions and move the counters.
+    for v_rec in
+      select (e ->> 'coupon_id')::uuid as coupon_id,
+             sum(coalesce((e ->> 'discount_cents')::int, 0)) as discount
+      from jsonb_array_elements(coalesce(p_redemptions, '[]'::jsonb)) e
+      where e ->> 'coupon_id' is not null
+      group by 1
+    loop
+      insert into public.coupon_redemptions (coupon_id, submission_id, discount_cents, released)
+      values (v_rec.coupon_id, p_submission_id, v_rec.discount, false)
+      on conflict (coupon_id, submission_id)
+      do update set discount_cents = excluded.discount_cents, released = false;
+      update public.coupons
+      set uses = uses + 1,
+          budget_used_cents = budget_used_cents + v_rec.discount
+      where id = v_rec.coupon_id;
+    end loop;
+  else
+    -- Release: give back exactly what this order's unreleased redemption
+    -- rows took, then mark them released so a second release is a no-op
+    -- (the coupons_applied flip below also guards it).
+    perform 1
+    from public.coupons
+    where id in (
+      select coupon_id from public.coupon_redemptions
+      where submission_id = p_submission_id and not released
+    )
+    order by id
+    for update;
+
+    for v_rec in
+      select coupon_id, discount_cents
+      from public.coupon_redemptions
+      where submission_id = p_submission_id and not released
+    loop
+      update public.coupons
+      set uses = greatest(0, uses - 1),
+          budget_used_cents = greatest(0, budget_used_cents - v_rec.discount_cents)
+      where id = v_rec.coupon_id;
+      update public.coupon_redemptions
+      set released = true
+      where submission_id = p_submission_id and coupon_id = v_rec.coupon_id;
+    end loop;
+
+    -- Legacy fallback: orders placed before coupon_redemptions existed
+    -- were marked applied with only the single coupon_code recorded.
+    -- Release that one use (their budget share was never tracked).
+    if not exists (
+      select 1 from public.coupon_redemptions where submission_id = p_submission_id
+    ) and v_legacy_code is not null then
+      update public.coupons
+      set uses = greatest(0, uses - 1)
+      where form_id = v_form and code = v_legacy_code;
+    end if;
+  end if;
+
+  update public.submissions
+  set coupons_applied = p_applied
+  where id = p_submission_id;
+
+  return jsonb_build_object('ok', true, 'changed', true);
+end;
+$$;
+
+-- Coupon counters may only move through the API routes' service-role client.
+revoke all on function public.set_order_coupon_state(uuid, jsonb, boolean)
+  from public;
+grant execute on function public.set_order_coupon_state(uuid, jsonb, boolean)
   to service_role;
 
 -- ------------------------------------------------------------------- grants

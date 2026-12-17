@@ -1,4 +1,4 @@
-import type { Submission } from "./types";
+import { couponDisplayCodes, type Submission } from "./types";
 
 function esc(value: string | number | null | undefined): string {
   const s = value == null ? "" : String(value);
@@ -70,7 +70,7 @@ export function submissionsToCsv(submissions: Submission[]): string {
       (sub.discount_cents / 100).toFixed(2),
       sub.sale_name ?? "",
       ((sub.sale_discount_cents ?? 0) / 100).toFixed(2),
-      sub.coupon_code ?? "",
+      couponDisplayCodes(sub).join(", "),
       sub.promo_summary ?? "",
       sub.shipping_name ?? "",
       (sub.shipping_cents / 100).toFixed(2),

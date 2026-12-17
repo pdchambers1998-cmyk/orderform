@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
 import OrderDetailControls from "@/components/OrderDetailControls";
 import {
+  couponDisplayLabel,
   formatMoney,
   formatOrderNumber,
   SUBMISSION_STATUS_LABELS,
@@ -90,7 +91,7 @@ export default async function OrderDetailPage({
             {order.discount_cents > 0 && (
               <div className="flex justify-between">
                 <dt className="text-neutral-500">
-                  Discounts{order.coupon_code ? ` (coupon ${order.coupon_code})` : ""}
+                  Discounts{couponDisplayLabel(order)}
                 </dt>
                 <dd>-{formatMoney(order.discount_cents)}</dd>
               </div>

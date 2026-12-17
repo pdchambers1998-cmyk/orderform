@@ -132,15 +132,39 @@ export async function POST(req: Request) {
 
   const coupons = Array.isArray(body.coupons) ? body.coupons : [];
   if (coupons.length) {
+    const KINDS = [
+      "percent", "fixed", "percent_products", "fixed_products",
+      "percent_highest", "buy_x_get_y",
+    ];
     const rows = coupons.map((c) => {
       const r = c as Record<string, unknown>;
       return {
         form_id: formId,
         code: String(r.code ?? "").toUpperCase(),
-        kind: r.kind === "fixed" ? "fixed" : "percent",
+        name: (r.name as string) ?? null,
+        campaign_name: (r.campaign_name as string) ?? null,
+        kind: KINDS.includes(r.kind as string) ? (r.kind as string) : "percent",
         value: Number(r.value ?? 0),
+        product_ids: Array.isArray(r.product_ids)
+          ? (r.product_ids as unknown[]).map(String)
+          : [],
+        buy_qty: (r.buy_qty as number) ?? null,
+        get_qty: (r.get_qty as number) ?? null,
+        get_percent: (r.get_percent as number) ?? null,
+        shipping_discount_kind: ["percent", "fixed", "free"].includes(
+          r.shipping_discount_kind as string,
+        )
+          ? (r.shipping_discount_kind as string)
+          : "none",
+        shipping_discount_value: Number(r.shipping_discount_value ?? 0),
         min_subtotal_cents: (r.min_subtotal_cents as number) ?? null,
+        min_items: (r.min_items as number) ?? null,
         max_uses: (r.max_uses as number) ?? null,
+        per_customer_limit: (r.per_customer_limit as number) ?? null,
+        first_order_only: r.first_order_only === true,
+        max_discount_cents: (r.max_discount_cents as number) ?? null,
+        discount_budget_cents: (r.discount_budget_cents as number) ?? null,
+        stacking_mode: r.stacking_mode === "exclusive" ? "exclusive" : "stackable",
         expires_at: (r.expires_at as string) ?? null,
         is_active: r.is_active !== false,
       };

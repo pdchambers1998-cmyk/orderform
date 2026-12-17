@@ -276,7 +276,7 @@ export default function FormBuilder({
     // problems in the alert area, EZFormz style. This replaces the old
     // behavior of silently dropping blank-named rows and clamping
     // negative prices to 0.
-    const issues = validateFormSave({ title, slug: finalSlug, blocks, products, shipping, sale: settings.sale });
+    const issues = validateFormSave({ title, slug: finalSlug, blocks, products, shipping, sale: settings.sale, coupons });
     setSaveIssues(issues);
     if (issues.length) return;
     setBusy(true);
@@ -358,10 +358,24 @@ export default function FormBuilder({
         (c, fid) => ({
           form_id: fid,
           code: c.code.trim().toUpperCase(),
+          name: c.name?.trim() || null,
+          campaign_name: c.campaign_name?.trim() || null,
           kind: c.kind,
           value: c.value,
+          product_ids: c.product_ids ?? [],
+          buy_qty: c.buy_qty ?? null,
+          get_qty: c.get_qty ?? null,
+          get_percent: c.get_percent ?? null,
+          shipping_discount_kind: c.shipping_discount_kind ?? "none",
+          shipping_discount_value: c.shipping_discount_value ?? 0,
           min_subtotal_cents: c.min_subtotal_cents,
+          min_items: c.min_items ?? null,
           max_uses: c.max_uses,
+          per_customer_limit: c.per_customer_limit ?? null,
+          first_order_only: c.first_order_only ?? false,
+          max_discount_cents: c.max_discount_cents ?? null,
+          discount_budget_cents: c.discount_budget_cents ?? null,
+          stacking_mode: c.stacking_mode ?? "stackable",
           expires_at: c.expires_at,
           is_active: c.is_active,
         }),
@@ -522,7 +536,11 @@ export default function FormBuilder({
       await copyRows("shipping_options", (s.data ?? []) as Record<string, unknown>[]);
       await copyRows(
         "coupons",
-        ((c.data ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, uses: 0 })),
+        ((c.data ?? []) as Record<string, unknown>[]).map((r) => ({
+          ...r,
+          uses: 0,
+          budget_used_cents: 0,
+        })),
       );
       await copyRows("promotions", (pr.data ?? []) as Record<string, unknown>[]);
       router.push(`/dashboard/forms/${newId}`);
@@ -761,7 +779,15 @@ export default function FormBuilder({
       <div id="builder-shipping" className="scroll-mt-28">
         <ShippingEditor options={shipping} setOptions={setShippingTracked} />
       </div>
-      <CouponsEditor coupons={coupons} setCoupons={setCouponsTracked} />
+      <div id="builder-coupons" className="scroll-mt-28">
+        <CouponsEditor
+          coupons={coupons}
+          setCoupons={setCouponsTracked}
+          products={products}
+          allowMultiple={Boolean(settings.allow_multiple_coupons)}
+          setAllowMultiple={(b) => setSettings({ ...settings, allow_multiple_coupons: b })}
+        />
+      </div>
       <PromotionsEditor promotions={promotions} setPromotions={setPromotionsTracked} products={products} />
       <div id="builder-sales" className="scroll-mt-28">
         <SalesEditor sale={settings.sale} setSale={(sale) => setSettings({ ...settings, sale })} />

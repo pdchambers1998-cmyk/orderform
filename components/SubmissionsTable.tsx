@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { downloadCsv, submissionsToCsv } from "@/lib/csv";
 import {
+  couponDisplayLabel,
   formatMoney,
   SUBMISSION_STATUSES,
   SUBMISSION_STATUS_LABELS,
@@ -311,7 +312,7 @@ export default function SubmissionsTable({
                     {sub.discount_cents > 0 && (
                       <div className="flex justify-between">
                         <dt>
-                          Discounts{sub.coupon_code ? ` (coupon ${sub.coupon_code})` : ""}
+                          Discounts{couponDisplayLabel(sub)}
                           {sub.promo_summary ? `: ${sub.promo_summary}` : ""}
                         </dt>
                         <dd>-{formatMoney(sub.discount_cents)}</dd>

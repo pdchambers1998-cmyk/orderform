@@ -1,4 +1,4 @@
-import type { Block, FormSale } from "@/lib/types";
+import type { Block, Coupon, FormSale } from "@/lib/types";
 
 /**
  * Save validation for the form builder (P0-2, BACKEND-PARITY.md).
@@ -39,6 +39,26 @@ export interface SaveValidationShipping {
   price_cents: number;
 }
 
+/** The coupon fields save validation reads (P0-6); drafts may predate the v2 columns, so every check tolerates undefined. */
+export type SaveValidationCoupon = Pick<
+  Coupon,
+  | "code"
+  | "kind"
+  | "value"
+  | "product_ids"
+  | "buy_qty"
+  | "get_qty"
+  | "get_percent"
+  | "shipping_discount_kind"
+  | "shipping_discount_value"
+  | "min_subtotal_cents"
+  | "min_items"
+  | "max_uses"
+  | "per_customer_limit"
+  | "max_discount_cents"
+  | "discount_budget_cents"
+>;
+
 export interface SaveValidationInput {
   title: string;
   /** The final slug the save would write (slugify(slug || title)). */
@@ -48,6 +68,8 @@ export interface SaveValidationInput {
   shipping: SaveValidationShipping[];
   /** The form-wide sale from settings (P0-5); absent/null = not configured. */
   sale?: FormSale | null;
+  /** Coupons (P0-6); absent = no coupon validation. */
+  coupons?: SaveValidationCoupon[];
 }
 
 function isNegative(v: number | null | undefined): boolean {
@@ -162,6 +184,80 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
       saleMessages.push("The sale ends before it starts. Check the sale dates.");
   }
   group("sale", "Review the form-wide sale.", "builder-sales", saleMessages);
+
+  // ---------------------------------------------------------- coupons
+  const couponMessages: string[] = [];
+  const seenCodes = new Map<string, number>();
+  for (const c of input.coupons ?? []) {
+    const code = c.code?.trim().toUpperCase() ?? "";
+    if (!code) continue; // blank-code rows are dropped at save, as before
+    seenCodes.set(code, (seenCodes.get(code) ?? 0) + 1);
+    const who = `Coupon "${code}"`;
+    const percentKind =
+      c.kind === "percent" ||
+      c.kind === "percent_products" ||
+      c.kind === "percent_highest";
+    if (isNegative(c.value))
+      couponMessages.push(`${who} has a negative discount. Amounts can't be negative.`);
+    if (percentKind && typeof c.value === "number" && c.value > 100)
+      couponMessages.push(`${who} takes more than 100% off. Percent off can't pass 100.`);
+    if (
+      percentKind &&
+      c.value === 0 &&
+      (c.shipping_discount_kind ?? "none") === "none"
+    )
+      couponMessages.push(`${who} takes 0% off. Give it a percent or a shipping discount.`);
+    if (c.kind === "buy_x_get_y") {
+      if (!(c.buy_qty && c.buy_qty >= 1) || !(c.get_qty && c.get_qty >= 1))
+        couponMessages.push(`${who} needs a Buy quantity and a Get quantity of at least 1.`);
+      if (
+        typeof c.get_percent === "number" &&
+        (c.get_percent < 1 || c.get_percent > 100)
+      )
+        couponMessages.push(`${who} has a Get percent outside 1-100.`);
+    }
+    const scoped =
+      c.kind === "percent_products" ||
+      c.kind === "fixed_products" ||
+      c.kind === "buy_x_get_y";
+    if (scoped && (c.product_ids ?? []).length === 0)
+      couponMessages.push(`${who} applies to selected products, but none are selected.`);
+    if (isNegative(c.shipping_discount_value))
+      couponMessages.push(`${who} has a negative shipping discount. Amounts can't be negative.`);
+    if (
+      c.shipping_discount_kind === "percent" &&
+      typeof c.shipping_discount_value === "number" &&
+      c.shipping_discount_value > 100
+    )
+      couponMessages.push(`${who} takes more than 100% off shipping. Percent off can't pass 100.`);
+    const limitFields: [number | null | undefined, string][] = [
+      [c.min_subtotal_cents, "minimum purchase"],
+      [c.max_discount_cents, "max discount per order"],
+      [c.discount_budget_cents, "discount budget"],
+    ];
+    for (const [v, label] of limitFields) {
+      if (isNegative(v))
+        couponMessages.push(`${who} has a negative ${label}. Amounts can't be negative.`);
+    }
+    const countFields: [number | null | undefined, string][] = [
+      [c.min_items, "minimum items"],
+      [c.max_uses, "max uses"],
+      [c.per_customer_limit, "per-customer limit"],
+    ];
+    for (const [v, label] of countFields) {
+      if (isNegative(v))
+        couponMessages.push(`${who} has a negative ${label}. Counts can't be negative.`);
+      if (typeof v === "number" && v === 0)
+        couponMessages.push(`${who} has a ${label} of 0, which blocks every order. Clear it or raise it.`);
+    }
+  }
+  for (const [code, n] of seenCodes) {
+    if (n > 1)
+      couponMessages.push(
+        `${n} coupons use the code "${code}". Codes must be unique on a form.`,
+      );
+  }
+  group("coupons", "Review the coupons.", "builder-coupons", couponMessages);
 
   return groups;
 }

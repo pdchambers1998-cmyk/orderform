@@ -1,4 +1,5 @@
 import {
+  couponDisplayCodes,
   formatMoney,
   formatOrderNumber,
   type PaymentMethod,
@@ -60,7 +61,8 @@ function orderText(payload: NotifyPayload): string {
     ...itemLines,
     `Total: ${formatMoney(submission.total_cents)}`,
   ];
-  if (submission.coupon_code) lines.push(`Coupon: ${submission.coupon_code}`);
+  const couponCodes = couponDisplayCodes(submission);
+  if (couponCodes.length) lines.push(`Coupon: ${couponCodes.join(", ")}`);
   if (submission.promo_summary) lines.push(`Promos: ${submission.promo_summary}`);
   if (submission.shipping_name)
     lines.push(`Shipping: ${submission.shipping_name} (${formatMoney(submission.shipping_cents)})`);
