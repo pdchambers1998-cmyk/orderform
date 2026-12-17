@@ -2,7 +2,8 @@
 -- Run this whole file once in the Supabase SQL Editor after creating a project.
 -- Creates: profiles, api_keys, passkey_credentials, forms, form_collaborators,
 -- products, shipping_options, coupons, promotions, submissions,
--- submission_items, form_reports, the storage buckets, and all RLS policies.
+-- submission_items, form_reports, the storage buckets, all RLS policies, and
+-- the table/sequence GRANTs the API roles need to reach the tables.
 
 create extension if not exists pgcrypto;
 
@@ -86,7 +87,10 @@ create policy "passkeys: owner delete" on public.passkey_credentials
 --   email, phone  (each: { id, type, label, required, options, placeholder, help_text })
 -- `theme` JSONB: { preset, primary_color, font, background: {kind, value, value2},
 --   block_border_style, block_radius, header_image_url, powered_by }
--- `settings` JSONB: { moq: number, currency: string, seller_email_notify: bool }
+-- `settings` JSONB: { moq: number, currency: string, seller_email_notify: bool,
+--   success_message?: string, mode?: "group_buy" | "storefront" }
+--   (mode absent = "group_buy"; storefront renders /f/<slug> as a store with
+--   categories, search, and a cart, and ignores the MOQ)
 create table if not exists public.forms (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
@@ -161,6 +165,7 @@ create table if not exists public.products (
   description text,
   image_url text,
   label text,                       -- custom product label/badge, e.g. "Best seller"
+  category text,                    -- storefront shelf/category name, null = uncategorized
   price_cents integer not null default 0 check (price_cents >= 0),
   compare_at_cents integer,
   sale_price_cents integer,
@@ -364,3 +369,16 @@ create index if not exists idx_submissions_form on public.submissions (form_id, 
 create index if not exists idx_items_submission on public.submission_items (submission_id);
 create index if not exists idx_collab_user on public.form_collaborators (user_id);
 create index if not exists idx_api_keys_hash on public.api_keys (key_hash);
+
+-- ------------------------------------------------------------------- grants
+-- RLS policies above decide WHICH rows a role can touch, but the roles still
+-- need base table privileges to reach the tables at all. Without these grants
+-- every PostgREST query fails with "permission denied for table ...".
+grant select, insert, update, delete on all tables in schema public
+  to anon, authenticated, service_role;
+grant usage, select on all sequences in schema public
+  to anon, authenticated, service_role;
+alter default privileges in schema public
+  grant select, insert, update, delete on tables to anon, authenticated, service_role;
+alter default privileges in schema public
+  grant usage, select on sequences to anon, authenticated, service_role;

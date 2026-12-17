@@ -96,6 +96,7 @@ export async function POST(req: Request) {
         description: (r.description as string) ?? null,
         image_url: (r.image_url as string) ?? null,
         label: (r.label as string) ?? null,
+        category: (r.category as string) ?? null,
         price_cents: Number(r.price_cents ?? 0),
         compare_at_cents: (r.compare_at_cents as number) ?? null,
         sale_price_cents: (r.sale_price_cents as number) ?? null,

@@ -25,6 +25,28 @@ Storage), Tailwind CSS. Repo is GitHub-ready.
   SHA-256 hash is stored, and a key powers the developer API (including
   connected AI/agent access) with its owner's permissions.
 
+**Form modes: group buy and storefront**
+- Every form has a mode, picked in the builder (Form details): **Group buy**
+  (the default, the original behavior) or **Storefront**. The mode is stored
+  in the form's `settings` JSONB as `settings.mode`; absent means group buy.
+- Group buy: `/f/<slug>` is one order sheet (quantity steppers, MOQ progress
+  bar, place one order).
+- Storefront: `/f/<slug>` renders a store with the same theme and branding:
+  a product grid with photos, prices/sale prices, and stock badges; category
+  filter chips (products get a free-text **Category** in the product editor;
+  products sharing a name share a shelf) plus a search box; a product detail
+  view (full description, variant picker, quantity, bulk-tier notes); and a
+  cart drawer that persists while browsing (React state + `localStorage`
+  keyed `orderform-cart:<slug>`). Stores are always open: the MOQ and the
+  MOQ progress block do not apply. Checkout from the cart renders the form's
+  other blocks (customer info, address, payment instructions, payment proof,
+  coupon, custom questions) and submits through the **same** pipeline as
+  group buy: the same `lib/pricing.ts` engine, `/api/coupon`,
+  `/api/upload-proof`, and `/api/submit` (server re-prices authoritatively).
+- Seller store index: `/store/<owner-id>` (the owner's Supabase user id;
+  the builder shows the link on published storefronts) lists all of that
+  seller's published storefront forms with covers and product counts.
+
 **Forms**
 - A form is an ordered list of **blocks** (drag to reorder in the builder):
   singleton blocks `form_header`, `products`, `moq_progress`, `customer_info`,
@@ -152,7 +174,14 @@ builds and boots anywhere before setup.
 1. Go to [supabase.com](https://supabase.com) and create a free project.
 2. **SQL Editor**: paste the entire contents of `supabase/schema.sql` and run
    it. This creates all tables, both storage buckets, the signup trigger, the
-   `can_access_form()` helper, and every RLS policy.
+   `can_access_form()` helper, every RLS policy, and the table GRANTs the
+   anon/authenticated/service_role roles need (RLS alone is not enough: the
+   roles need base privileges to reach the tables at all).
+   **Upgrading an existing project** (created before storefront mode): run
+   `supabase/migration-2026-12-17-storefront.sql` once in the SQL Editor
+   instead. It adds `products.category`, re-applies the GRANT block, and is
+   idempotent. The form mode itself lives in the `settings` JSONB, so it
+   needs no SQL.
 3. **Project Settings -> API**: note the Project URL, the anon public key, and
    the service_role key.
 4. **Authentication -> Providers -> Email**: leave email confirmation on for

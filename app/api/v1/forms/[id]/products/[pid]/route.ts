@@ -6,6 +6,7 @@ const crud = childCollection("products", (b, formId) => ({
   ...(b.description !== undefined ? { description: b.description as string } : {}),
   ...(b.image_url !== undefined ? { image_url: b.image_url as string } : {}),
   ...(b.label !== undefined ? { label: b.label as string } : {}),
+  ...(b.category !== undefined ? { category: b.category as string } : {}),
   ...(b.price_cents !== undefined ? { price_cents: Number(b.price_cents) } : {}),
   ...(b.compare_at_cents !== undefined ? { compare_at_cents: b.compare_at_cents as number } : {}),
   ...(b.sale_price_cents !== undefined ? { sale_price_cents: b.sale_price_cents as number } : {}),
