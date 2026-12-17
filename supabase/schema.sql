@@ -1,0 +1,366 @@
+-- OrderForm schema for Supabase (Postgres). Full EZFormz-parity data model.
+-- Run this whole file once in the Supabase SQL Editor after creating a project.
+-- Creates: profiles, api_keys, passkey_credentials, forms, form_collaborators,
+-- products, shipping_options, coupons, promotions, submissions,
+-- submission_items, form_reports, the storage buckets, and all RLS policies.
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------- profiles
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  email text,
+  display_name text,
+  telegram_chat_id text,           -- seller's own Telegram chat for order pings
+  created_at timestamptz not null default now()
+);
+
+alter table public.profiles enable row level security;
+
+create policy "profiles: read own" on public.profiles
+  for select using (auth.uid() = id);
+create policy "profiles: update own" on public.profiles
+  for update using (auth.uid() = id);
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email) values (new.id, new.email)
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- ---------------------------------------------------------------- api_keys
+-- Keys look like: of_live_<random>. Only the SHA-256 hash is stored.
+create table if not exists public.api_keys (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  name text not null default 'API key',
+  key_prefix text not null,        -- first chars shown in the UI, e.g. of_live_ab12
+  key_hash text not null unique,
+  last_used_at timestamptz,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+alter table public.api_keys enable row level security;
+
+create policy "api_keys: owner manage" on public.api_keys
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- ------------------------------------------------------- passkey_credentials
+create table if not exists public.passkey_credentials (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  credential_id text not null unique,  -- base64url
+  public_key text not null,            -- base64url COSE public key
+  counter bigint not null default 0,
+  transports text,
+  device_label text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.passkey_credentials enable row level security;
+
+create policy "passkeys: owner read/delete" on public.passkey_credentials
+  for select using (auth.uid() = user_id);
+create policy "passkeys: owner delete" on public.passkey_credentials
+  for delete using (auth.uid() = user_id);
+-- Inserts happen server-side via the service role after WebAuthn verification.
+
+-- ------------------------------------------------------------------- forms
+-- A form is an ordered list of BLOCKS stored as JSONB in `blocks`. Block types:
+-- singleton blocks: form_header, products, moq_progress, customer_info,
+--   address, payment_instructions, payment_proof, coupon
+-- field blocks: short_text, long_text, dropdown, checkboxes, radio, number,
+--   email, phone  (each: { id, type, label, required, options, placeholder, help_text })
+-- `theme` JSONB: { preset, primary_color, font, background: {kind, value, value2},
+--   block_border_style, block_radius, header_image_url, powered_by }
+-- `settings` JSONB: { moq: number, currency: string, seller_email_notify: bool }
+create table if not exists public.forms (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  slug text not null unique,
+  title text not null,
+  description text,
+  status text not null default 'draft' check (status in ('draft', 'published')),
+  blocks jsonb not null default '[]'::jsonb,
+  theme jsonb not null default '{}'::jsonb,
+  settings jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.forms enable row level security;
+
+-- ------------------------------------------------------- form_collaborators
+create table if not exists public.form_collaborators (
+  id uuid primary key default gen_random_uuid(),
+  form_id uuid not null references public.forms (id) on delete cascade,
+  user_id uuid references auth.users (id) on delete cascade,
+  invited_email text not null,
+  role text not null default 'collaborator' check (role in ('owner', 'collaborator')),
+  created_at timestamptz not null default now(),
+  unique (form_id, invited_email)
+);
+
+alter table public.form_collaborators enable row level security;
+
+create policy "collaborators: owner manage" on public.form_collaborators
+  for all using (
+    exists (select 1 from public.forms f where f.id = form_id and f.owner_id = auth.uid())
+  ) with check (
+    exists (select 1 from public.forms f where f.id = form_id and f.owner_id = auth.uid())
+  );
+create policy "collaborators: self read" on public.form_collaborators
+  for select using (auth.uid() = user_id);
+
+-- Helper: can the current user access this form (owner or collaborator)?
+create or replace function public.can_access_form(fid uuid)
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select exists (select 1 from public.forms f where f.id = fid and f.owner_id = auth.uid())
+      or exists (select 1 from public.form_collaborators c
+                 where c.form_id = fid and c.user_id = auth.uid());
+$$;
+
+create policy "forms: owner full access" on public.forms
+  for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+create policy "forms: collaborator read/update" on public.forms
+  for select using (public.can_access_form(id));
+create policy "forms: collaborator update" on public.forms
+  for update using (public.can_access_form(id)) with check (public.can_access_form(id));
+create policy "forms: public read published" on public.forms
+  for select using (status = 'published');
+
+-- ---------------------------------------------------------------- products
+-- variants JSONB: [{ id, name, price_cents }]
+-- pricing_tiers JSONB: [{ min_qty, price_cents }] bulk pricing: when the line
+-- quantity reaches min_qty, that tier's unit price applies (highest matching
+-- tier wins). Sale pricing: sale_price_cents overrides the base price while
+-- now < sale_ends_at (or sale_ends_at is null). compare_at_cents is the
+-- struck-through "was" price shown next to a sale price.
+create table if not exists public.products (
+  id uuid primary key default gen_random_uuid(),
+  form_id uuid not null references public.forms (id) on delete cascade,
+  name text not null,
+  description text,
+  image_url text,
+  label text,                       -- custom product label/badge, e.g. "Best seller"
+  price_cents integer not null default 0 check (price_cents >= 0),
+  compare_at_cents integer,
+  sale_price_cents integer,
+  sale_ends_at timestamptz,
+  variants jsonb not null default '[]'::jsonb,
+  pricing_tiers jsonb not null default '[]'::jsonb,
+  stock_quantity integer check (stock_quantity is null or stock_quantity >= 0),
+  sort_order integer not null default 0,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+alter table public.products enable row level security;
+
+create policy "products: access via form" on public.products
+  for all using (public.can_access_form(form_id)) with check (public.can_access_form(form_id));
+create policy "products: public read for published forms" on public.products
+  for select using (
+    exists (select 1 from public.forms f where f.id = form_id and f.status = 'published')
+  );
+
+-- ---------------------------------------------------------- shipping_options
+create table if not exists public.shipping_options (
+  id uuid primary key default gen_random_uuid(),
+  form_id uuid not null references public.forms (id) on delete cascade,
+  name text not null,
+  description text,
+  price_cents integer not null default 0 check (price_cents >= 0),
+  sort_order integer not null default 0,
+  is_active boolean not null default true
+);
+
+alter table public.shipping_options enable row level security;
+
+create policy "shipping: access via form" on public.shipping_options
+  for all using (public.can_access_form(form_id)) with check (public.can_access_form(form_id));
+create policy "shipping: public read for published forms" on public.shipping_options
+  for select using (
+    exists (select 1 from public.forms f where f.id = form_id and f.status = 'published')
+  );
+
+-- ----------------------------------------------------------------- coupons
+create table if not exists public.coupons (
+  id uuid primary key default gen_random_uuid(),
+  form_id uuid not null references public.forms (id) on delete cascade,
+  code text not null,
+  kind text not null default 'percent' check (kind in ('percent', 'fixed')),
+  value integer not null default 0,  -- percent (1-100) or fixed cents
+  min_subtotal_cents integer,
+  max_uses integer,
+  uses integer not null default 0,
+  expires_at timestamptz,
+  is_active boolean not null default true,
+  unique (form_id, code)
+);
+
+alter table public.coupons enable row level security;
+
+create policy "coupons: access via form" on public.coupons
+  for all using (public.can_access_form(form_id)) with check (public.can_access_form(form_id));
+-- No public read: coupon validation happens server-side at order time.
+
+-- -------------------------------------------------------------- promotions
+-- kind: 'product_percent'  config { product_id, percent }
+--       'bundle'           config { product_ids: [], bundle_price_cents }
+--       'buy_x_get_y'      config { product_id, buy_qty, get_qty, get_percent (100 = free) }
+-- excluded_product_ids: products the promo never applies to.
+create table if not exists public.promotions (
+  id uuid primary key default gen_random_uuid(),
+  form_id uuid not null references public.forms (id) on delete cascade,
+  name text not null,
+  kind text not null check (kind in ('product_percent', 'bundle', 'buy_x_get_y')),
+  config jsonb not null default '{}'::jsonb,
+  excluded_product_ids jsonb not null default '[]'::jsonb,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+alter table public.promotions enable row level security;
+
+create policy "promotions: access via form" on public.promotions
+  for all using (public.can_access_form(form_id)) with check (public.can_access_form(form_id));
+create policy "promotions: public read for published forms" on public.promotions
+  for select using (
+    exists (select 1 from public.forms f where f.id = form_id and f.status = 'published')
+  );
+
+-- ------------------------------------------------------------- submissions
+create table if not exists public.submissions (
+  id uuid primary key default gen_random_uuid(),
+  form_id uuid not null references public.forms (id) on delete cascade,
+  buyer_name text not null,
+  buyer_contact text not null,          -- email, Telegram handle, or phone
+  buyer_notes text,
+  address jsonb,                        -- shipping address block answers
+  answers jsonb not null default '{}'::jsonb,  -- field block answers, keyed by block id
+  shipping_option_id uuid references public.shipping_options (id) on delete set null,
+  shipping_name text,
+  payment_proof_url text,
+  coupon_code text,
+  subtotal_cents integer not null default 0,
+  discount_cents integer not null default 0,
+  shipping_cents integer not null default 0,
+  total_cents integer not null default 0,
+  promo_summary text,                   -- human-readable promos applied
+  status text not null default 'new' check (status in ('new', 'paid', 'shipped', 'done', 'cancelled')),
+  created_at timestamptz not null default now()
+);
+
+alter table public.submissions enable row level security;
+
+create policy "submissions: access via form" on public.submissions
+  for select using (public.can_access_form(form_id));
+create policy "submissions: update via form" on public.submissions
+  for update using (public.can_access_form(form_id)) with check (public.can_access_form(form_id));
+create policy "submissions: public insert into published forms" on public.submissions
+  for insert with check (
+    exists (select 1 from public.forms f where f.id = form_id and f.status = 'published')
+  );
+
+-- --------------------------------------------------------- submission_items
+create table if not exists public.submission_items (
+  id uuid primary key default gen_random_uuid(),
+  submission_id uuid not null references public.submissions (id) on delete cascade,
+  product_id uuid references public.products (id) on delete set null,
+  product_name text not null,
+  variant_name text,
+  unit_price_cents integer not null,
+  quantity integer not null check (quantity > 0),
+  line_total_cents integer not null
+);
+
+alter table public.submission_items enable row level security;
+
+create policy "items: access via form" on public.submission_items
+  for select using (
+    exists (
+      select 1 from public.submissions s
+      where s.id = submission_id and public.can_access_form(s.form_id)
+    )
+  );
+create policy "items: public insert for published forms" on public.submission_items
+  for insert with check (
+    exists (
+      select 1 from public.submissions s
+      join public.forms f on f.id = s.form_id
+      where s.id = submission_id and f.status = 'published'
+    )
+  );
+
+-- ------------------------------------------------------------ form_reports
+create table if not exists public.form_reports (
+  id uuid primary key default gen_random_uuid(),
+  form_id uuid not null references public.forms (id) on delete cascade,
+  reason text not null,
+  details text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.form_reports enable row level security;
+
+create policy "reports: public insert" on public.form_reports
+  for insert with check (true);
+create policy "reports: owner read" on public.form_reports
+  for select using (
+    exists (select 1 from public.forms f where f.id = form_id and f.owner_id = auth.uid())
+  );
+
+-- ------------------------------------------------------------------ storage
+insert into storage.buckets (id, name, public)
+values ('product-images', 'product-images', true)
+on conflict (id) do nothing;
+
+-- Payment proofs are private: buyers upload through the server (service
+-- role), sellers read them through signed URLs generated server-side.
+insert into storage.buckets (id, name, public)
+values ('payment-proofs', 'payment-proofs', false)
+on conflict (id) do nothing;
+
+create policy "product-images: public read" on storage.objects
+  for select using (bucket_id = 'product-images');
+create policy "product-images: owner upload" on storage.objects
+  for insert with check (
+    bucket_id = 'product-images'
+    and auth.uid() is not null
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+create policy "product-images: owner update" on storage.objects
+  for update using (
+    bucket_id = 'product-images' and (storage.foldername(name))[1] = auth.uid()::text
+  );
+create policy "product-images: owner delete" on storage.objects
+  for delete using (
+    bucket_id = 'product-images' and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+-- ------------------------------------------------------------------ indexes
+create index if not exists idx_products_form on public.products (form_id, sort_order);
+create index if not exists idx_shipping_form on public.shipping_options (form_id, sort_order);
+create index if not exists idx_submissions_form on public.submissions (form_id, created_at desc);
+create index if not exists idx_items_submission on public.submission_items (submission_id);
+create index if not exists idx_collab_user on public.form_collaborators (user_id);
+create index if not exists idx_api_keys_hash on public.api_keys (key_hash);
