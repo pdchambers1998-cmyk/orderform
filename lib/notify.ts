@@ -1,4 +1,10 @@
-import { formatMoney, type Submission } from "./types";
+import {
+  formatMoney,
+  formatOrderNumber,
+  type PaymentMethod,
+  type Submission,
+  type SubmissionStatus,
+} from "./types";
 
 /**
  * Order notifications. All channels are env/setting driven and no-op cleanly
@@ -19,14 +25,38 @@ interface NotifyPayload {
   formSlug: string;
   submission: Submission;
   itemLines: string[];
+  /** The structured payment method the buyer chose, when the form uses them. */
+  paymentMethod?: PaymentMethod | null;
   sellerEmail?: string | null;
   sellerTelegramChatId?: string | null;
 }
 
-function orderText({ formTitle, submission, itemLines }: NotifyPayload): string {
+function paymentLines(payload: NotifyPayload): string[] {
+  const m = payload.paymentMethod;
+  if (!m) return [];
+  const lines = [
+    "",
+    `Pay with ${m.label}${m.network ? ` (${m.network})` : ""}:`,
+    `Address: ${m.address}`,
+    `Amount to pay: ${formatMoney(payload.submission.total_cents)}`,
+  ];
+  if (payload.submission.payment_verification) {
+    lines.push(
+      `${m.verification_label?.trim() || "Verification"}: ${payload.submission.payment_verification}`,
+    );
+  }
+  return lines;
+}
+
+function orderText(payload: NotifyPayload): string {
+  const { formTitle, submission, itemLines } = payload;
   const lines = [
     `New order on "${formTitle}"`,
+    ...(submission.order_number
+      ? [`Order number: ${formatOrderNumber(submission.order_number)}`]
+      : []),
     `Buyer: ${submission.buyer_name} (${submission.buyer_contact})`,
+    ...(submission.buyer_username ? [`Username: @${submission.buyer_username}`] : []),
     ...itemLines,
     `Total: ${formatMoney(submission.total_cents)}`,
   ];
@@ -34,6 +64,11 @@ function orderText({ formTitle, submission, itemLines }: NotifyPayload): string 
   if (submission.promo_summary) lines.push(`Promos: ${submission.promo_summary}`);
   if (submission.shipping_name)
     lines.push(`Shipping: ${submission.shipping_name} (${formatMoney(submission.shipping_cents)})`);
+  if (submission.payment_method) {
+    lines.push(`Payment method: ${submission.payment_method}`);
+    if (submission.payment_verification)
+      lines.push(`Payment verification: ${submission.payment_verification}`);
+  }
   if (submission.buyer_notes) lines.push(`Notes: ${submission.buyer_notes}`);
   return lines.join("\n");
 }
@@ -90,10 +125,15 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
   const chatId = payload.sellerTelegramChatId ?? process.env.TELEGRAM_CHAT_ID;
   if (chatId) jobs.push(telegramSend(chatId, text));
 
-  // Buyer confirmation, only when the contact is an email address.
+  // Buyer confirmation, only when the contact is an email address. Includes
+  // the order number and, when a structured payment method was chosen, the
+  // payment details so the email itself is payable-from (items 15-17).
   if (EMAIL_RE.test(payload.submission.buyer_contact)) {
     const buyerText = [
       `Thanks for your order on "${payload.formTitle}".`,
+      ...(payload.submission.order_number
+        ? [`Your order number is ${formatOrderNumber(payload.submission.order_number)}.`]
+        : []),
       "",
       ...payload.itemLines,
       ...(payload.submission.shipping_name
@@ -103,17 +143,58 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
         ? [`Discounts: -${formatMoney(payload.submission.discount_cents)}`]
         : []),
       `Total due: ${formatMoney(payload.submission.total_cents)}`,
+      ...paymentLines(payload),
       "",
-      "The seller will reach out with payment and delivery details.",
+      payload.paymentMethod
+        ? "Send your payment using the details above, and keep your order number handy."
+        : "The seller will reach out with payment and delivery details.",
     ].join("\n");
     jobs.push(
       resendSend(
         payload.submission.buyer_contact,
-        `Order confirmed: ${payload.formTitle}`,
+        payload.submission.order_number
+          ? `Order confirmed ${formatOrderNumber(payload.submission.order_number)}: ${payload.formTitle}`
+          : `Order confirmed: ${payload.formTitle}`,
         buyerText,
       ),
     );
   }
 
   await Promise.allSettled(jobs);
+}
+
+/**
+ * Item 18: buyer emails when the seller marks an order paid or shipped.
+ * No-ops when email is unconfigured or the buyer's contact is not an email.
+ */
+export async function notifyStatusChange(payload: {
+  formTitle: string;
+  submission: Submission;
+  status: Extract<SubmissionStatus, "paid" | "shipped">;
+}): Promise<void> {
+  const { formTitle, submission, status } = payload;
+  if (!EMAIL_RE.test(submission.buyer_contact)) return;
+  const num = submission.order_number
+    ? formatOrderNumber(submission.order_number)
+    : "order";
+  const subject =
+    status === "paid"
+      ? `Payment confirmed for order ${num}: ${formTitle}`
+      : `Your order ${num} has shipped: ${formTitle}`;
+  const text =
+    status === "paid"
+      ? [
+          `Good news: your payment for order ${num} on "${formTitle}" has been confirmed.`,
+          "",
+          `Total: ${formatMoney(submission.total_cents)}`,
+          "",
+          "The seller will follow up with delivery details.",
+        ].join("\n")
+      : [
+          `Your order ${num} from "${formTitle}" has shipped.`,
+          "",
+          ...(submission.shipping_name ? [`Shipping: ${submission.shipping_name}`] : []),
+          "Watch for it soon, and reach out to the seller with any questions.",
+        ].join("\n");
+  await resendSend(submission.buyer_contact, subject, text);
 }

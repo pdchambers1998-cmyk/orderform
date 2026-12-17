@@ -21,7 +21,21 @@ export type FieldBlockType =
   | "email"
   | "phone";
 
-export type BlockType = SingletonBlockType | FieldBlockType;
+/** Non-singleton content blocks: consent checkboxes and read-only panels. */
+export type ContentBlockType = "confirmation" | "text_panel";
+
+export type BlockType = SingletonBlockType | FieldBlockType | ContentBlockType;
+
+/** One structured payment method a seller offers (Cash App, USDC ETH, ...). */
+export interface PaymentMethod {
+  id: string;
+  label: string; // "Cash App", "Bitcoin"
+  network?: string; // "Ethereum", "TRON" (optional)
+  address: string; // the address / handle buyers pay to
+  instructions?: string; // seller notes shown in the panel
+  verification_label?: string; // e.g. "Transaction hash / TXID"
+  verification_help?: string; // helper text under the verification field
+}
 
 export interface Block {
   id: string;
@@ -38,8 +52,13 @@ export interface Block {
   image_url?: string;
   // payment_instructions
   text?: string;
+  methods?: PaymentMethod[]; // structured payment methods (item 1)
   // payment_proof
   instructions?: string;
+  // customer_info
+  username_label?: string; // label for the required username field
+  // confirmation: label = short label (errors + dashboard), text = full text
+  // text_panel: heading + text
 }
 
 export const SINGLETON_BLOCKS: SingletonBlockType[] = [
@@ -64,12 +83,16 @@ export const FIELD_BLOCK_TYPES: FieldBlockType[] = [
   "phone",
 ];
 
+export const CONTENT_BLOCK_TYPES: ContentBlockType[] = ["confirmation", "text_panel"];
+
+export const DEFAULT_USERNAME_LABEL = "Username (Telegram / Discord / WhatsApp)";
+
 // ------------------------------------------------------------------- theme
 export interface FormTheme {
   preset: string;
   primary_color: string;
   font: string; // 'sans' | 'serif' | 'rounded' | 'mono' | 'manifest'
-  background: { kind: "solid" | "gradient" | "pattern" | "texture"; value: string; value2?: string };
+  background: { kind: "solid" | "gradient" | "pattern" | "texture" | "image"; value: string; value2?: string };
   block_border_style: "solid" | "dashed" | "none" | "shadow";
   block_radius: number; // px
   header_image_url?: string;
@@ -100,6 +123,7 @@ export interface FormSettings {
   seller_email_notify: boolean;
   success_message?: string;
   mode?: FormMode; // absent = "group_buy" (the original behavior)
+  cover_step?: boolean; // true = public form opens on a cover screen (Step 1 of 2)
 }
 
 export const DEFAULT_SETTINGS: FormSettings = {
@@ -149,7 +173,8 @@ export interface Product {
   form_id: string;
   name: string;
   description: string | null;
-  image_url: string | null;
+  image_url: string | null; // cover image (kept in sync with image_urls[0])
+  image_urls: string[]; // all gallery images; first entry is the cover
   label: string | null;
   category: string | null; // storefront shelf/category name, null = uncategorized
   price_cents: number;
@@ -161,6 +186,13 @@ export interface Product {
   stock_quantity: number | null; // null = unlimited
   sort_order: number;
   is_active: boolean;
+}
+
+/** Every image for a product: the gallery list, falling back to the cover. */
+export function productImages(p: Product): string[] {
+  const list = (p.image_urls ?? []).filter((u) => typeof u === "string" && u.trim());
+  if (list.length) return list;
+  return p.image_url ? [p.image_url] : [];
 }
 
 /** The unit price a buyer pays right now, before tiers/variants. */
@@ -254,7 +286,11 @@ export interface SubmissionItem {
 export interface Submission {
   id: string;
   form_id: string;
+  order_number: string | null; // short human-readable code, shown as #A1B2C3
   buyer_name: string;
+  buyer_first_name: string | null;
+  buyer_last_name: string | null;
+  buyer_username: string | null;
   buyer_contact: string;
   buyer_notes: string | null;
   address: Record<string, string> | null;
@@ -262,6 +298,8 @@ export interface Submission {
   shipping_option_id: string | null;
   shipping_name: string | null;
   payment_proof_url: string | null;
+  payment_method: string | null; // chosen structured payment method label
+  payment_verification: string | null; // buyer's TXID / cashtag for that method
   coupon_code: string | null;
   subtotal_cents: number;
   discount_cents: number;
@@ -274,6 +312,21 @@ export interface Submission {
 }
 
 // ------------------------------------------------------------------ helpers
+const ORDER_NUMBER_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O/1/I/L
+
+/** A short human-readable order number, e.g. "A1B2C3" (shown as #A1B2C3). */
+export function generateOrderNumber(): string {
+  let out = "";
+  for (let i = 0; i < 6; i++) {
+    out += ORDER_NUMBER_ALPHABET[Math.floor(Math.random() * ORDER_NUMBER_ALPHABET.length)];
+  }
+  return out;
+}
+
+export function formatOrderNumber(orderNumber: string | null | undefined): string {
+  return orderNumber ? `#${orderNumber}` : "";
+}
+
 export function formatMoney(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }

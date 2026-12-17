@@ -153,6 +153,9 @@ export function backgroundCss(theme: FormTheme): string {
       return `radial-gradient(circle, rgba(0,0,0,0.08) 1.5px, transparent 1.5px) 0 0 / 22px 22px, ${bg.value}`;
     case "texture":
       return `repeating-linear-gradient(0deg, rgba(0,0,0,0.025) 0 2px, transparent 2px 4px), ${bg.value}`;
+    case "image":
+      // Full-bleed cover photo behind the form card (value is the image URL).
+      return `url("${bg.value.replace(/"/g, "%22")}") center / cover no-repeat fixed, #181410`;
     default:
       return bg.value;
   }

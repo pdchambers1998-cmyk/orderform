@@ -163,7 +163,8 @@ create table if not exists public.products (
   form_id uuid not null references public.forms (id) on delete cascade,
   name text not null,
   description text,
-  image_url text,
+  image_url text,                   -- cover image (synced with image_urls[0])
+  image_urls jsonb not null default '[]'::jsonb, -- gallery images, first = cover
   label text,                       -- custom product label/badge, e.g. "Best seller"
   category text,                    -- storefront shelf/category name, null = uncategorized
   price_cents integer not null default 0 check (price_cents >= 0),
@@ -257,7 +258,11 @@ create policy "promotions: public read for published forms" on public.promotions
 create table if not exists public.submissions (
   id uuid primary key default gen_random_uuid(),
   form_id uuid not null references public.forms (id) on delete cascade,
+  order_number text,                    -- short human-readable code, #A1B2C3
   buyer_name text not null,
+  buyer_first_name text,
+  buyer_last_name text,
+  buyer_username text,                  -- @handle from the customer info block
   buyer_contact text not null,          -- email, Telegram handle, or phone
   buyer_notes text,
   address jsonb,                        -- shipping address block answers
@@ -265,6 +270,8 @@ create table if not exists public.submissions (
   shipping_option_id uuid references public.shipping_options (id) on delete set null,
   shipping_name text,
   payment_proof_url text,
+  payment_method text,                  -- chosen structured payment method label
+  payment_verification text,            -- buyer's TXID / cashtag for that method
   coupon_code text,
   subtotal_cents integer not null default 0,
   discount_cents integer not null default 0,
@@ -366,6 +373,7 @@ create policy "product-images: owner delete" on storage.objects
 create index if not exists idx_products_form on public.products (form_id, sort_order);
 create index if not exists idx_shipping_form on public.shipping_options (form_id, sort_order);
 create index if not exists idx_submissions_form on public.submissions (form_id, created_at desc);
+create unique index if not exists idx_submissions_form_order_number on public.submissions (form_id, order_number);
 create index if not exists idx_items_submission on public.submission_items (submission_id);
 create index if not exists idx_collab_user on public.form_collaborators (user_id);
 create index if not exists idx_api_keys_hash on public.api_keys (key_hash);

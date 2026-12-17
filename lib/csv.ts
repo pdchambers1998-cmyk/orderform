@@ -12,9 +12,13 @@ function esc(value: string | number | null | undefined): string {
 export function submissionsToCsv(submissions: Submission[]): string {
   const header = [
     "order_id",
+    "order_number",
     "created_at",
     "status",
     "buyer_name",
+    "buyer_first_name",
+    "buyer_last_name",
+    "buyer_username",
     "buyer_contact",
     "buyer_notes",
     "address",
@@ -30,6 +34,8 @@ export function submissionsToCsv(submissions: Submission[]): string {
     "shipping_method",
     "shipping",
     "order_total",
+    "payment_method",
+    "payment_verification",
     "payment_proof",
     "answers",
   ];
@@ -44,7 +50,19 @@ export function submissionsToCsv(submissions: Submission[]): string {
           .map(([k, v]) => `${k}: ${v}`)
           .join(", ")
       : "";
-    const base = [sub.id, sub.created_at, sub.status, sub.buyer_name, sub.buyer_contact, sub.buyer_notes ?? "", address];
+    const base = [
+      sub.id,
+      sub.order_number ?? "",
+      sub.created_at,
+      sub.status,
+      sub.buyer_name,
+      sub.buyer_first_name ?? "",
+      sub.buyer_last_name ?? "",
+      sub.buyer_username ?? "",
+      sub.buyer_contact,
+      sub.buyer_notes ?? "",
+      address,
+    ];
     const tail = [
       (sub.subtotal_cents / 100).toFixed(2),
       (sub.discount_cents / 100).toFixed(2),
@@ -53,6 +71,8 @@ export function submissionsToCsv(submissions: Submission[]): string {
       sub.shipping_name ?? "",
       (sub.shipping_cents / 100).toFixed(2),
       (sub.total_cents / 100).toFixed(2),
+      sub.payment_method ?? "",
+      sub.payment_verification ?? "",
       sub.payment_proof_url ?? "",
       answers,
     ];
