@@ -174,6 +174,7 @@ export default function FormBuilder({
           description: p.description?.trim() || null,
           image_url: p.image_url?.trim() || null,
           label: p.label?.trim() || null,
+          category: p.category?.trim() || null,
           price_cents: Math.max(0, p.price_cents),
           compare_at_cents: p.compare_at_cents,
           sale_price_cents: p.sale_price_cents,
@@ -382,6 +383,39 @@ export default function FormBuilder({
             />
           </label>
         </div>
+        <div className="mt-4">
+          <p className={labelCls}>Form mode</p>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, mode: "group_buy" })}
+              className={`rounded-lg border p-3 text-left ${
+                settings.mode !== "storefront"
+                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                  : "border-neutral-300 hover:bg-neutral-50"
+              }`}
+            >
+              <span className="block text-sm font-semibold">Group buy</span>
+              <span className="mt-0.5 block text-xs text-neutral-500">
+                One order sheet: buyers step quantities up and down and place one order. Supports the MOQ progress bar.
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, mode: "storefront" })}
+              className={`rounded-lg border p-3 text-left ${
+                settings.mode === "storefront"
+                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                  : "border-neutral-300 hover:bg-neutral-50"
+              }`}
+            >
+              <span className="block text-sm font-semibold">Storefront</span>
+              <span className="mt-0.5 block text-xs text-neutral-500">
+                A store: category filters, search, product pages, and a cart buyers fill while browsing. Always open, no MOQ.
+              </span>
+            </button>
+          </div>
+        </div>
         <label className={`${labelCls} mt-4`}>
           Description (shown under the header)
           <textarea
@@ -398,6 +432,15 @@ export default function FormBuilder({
             <a href={publicUrl} target="_blank" rel="noreferrer" className="font-medium text-emerald-700 underline">
               {publicUrl}
             </a>
+          </p>
+        )}
+        {initialForm && settings.mode === "storefront" && status === "published" && (
+          <p className="mt-1 text-sm text-neutral-600">
+            This store also appears on your store index at{" "}
+            <a href={`/store/${initialForm.owner_id}`} target="_blank" rel="noreferrer" className="font-medium text-emerald-700 underline">
+              /store/{initialForm.owner_id}
+            </a>{" "}
+            (lists all your published storefronts).
           </p>
         )}
         <div className="mt-4 flex flex-wrap gap-2">
@@ -432,6 +475,11 @@ export default function FormBuilder({
               onChange={(e) => setSettings({ ...settings, moq: Number(e.target.value) })}
               className={inputCls}
             />
+            {settings.mode === "storefront" && (
+              <span className="mt-1 block text-xs font-normal text-neutral-500">
+                Ignored in storefront mode: stores stay open with no minimum, and the MOQ progress block is not shown.
+              </span>
+            )}
           </label>
           <label className={labelCls}>
             Order success message

@@ -319,7 +319,7 @@ export function ProductsEditor({
             setProducts([
               ...products,
               {
-                name: "", description: "", image_url: "", label: "",
+                name: "", description: "", image_url: "", label: "", category: "",
                 price_cents: 0, compare_at_cents: null, sale_price_cents: null,
                 sale_ends_at: null, variants: [], pricing_tiers: [],
                 stock_quantity: null, sort_order: products.length, is_active: true,
@@ -347,6 +347,13 @@ export function ProductsEditor({
                 <input value={p.label ?? ""} onChange={(e) => update(idx, { label: e.target.value })} className={inputCls} placeholder="Best seller" />
               </label>
             </div>
+            <label className={`${labelCls} mt-3`}>
+              Category (storefront mode only)
+              <input value={p.category ?? ""} onChange={(e) => update(idx, { category: e.target.value })} className={inputCls} placeholder="e.g. Peptides, Apparel, Gift cards" />
+              <span className="mt-1 block text-xs font-normal text-neutral-500">
+                In storefront mode, buyers filter and search by category. Products sharing a category name sit on the same shelf.
+              </span>
+            </label>
             <label className={`${labelCls} mt-3`}>
               Description
               <input value={p.description ?? ""} onChange={(e) => update(idx, { description: e.target.value })} className={inputCls} />

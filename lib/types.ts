@@ -86,18 +86,27 @@ export const DEFAULT_THEME: FormTheme = {
   powered_by: true,
 };
 
+export type FormMode = "group_buy" | "storefront";
+
 export interface FormSettings {
-  moq: number; // minimum total item quantity, 0 = none
+  moq: number; // minimum total item quantity, 0 = none (ignored in storefront mode)
   currency: string;
   seller_email_notify: boolean;
   success_message?: string;
+  mode?: FormMode; // absent = "group_buy" (the original behavior)
 }
 
 export const DEFAULT_SETTINGS: FormSettings = {
   moq: 0,
   currency: "USD",
   seller_email_notify: true,
+  mode: "group_buy",
 };
+
+/** The form's mode; anything unset or unknown is a group buy. */
+export function formMode(form: { settings?: FormSettings | null }): FormMode {
+  return form.settings?.mode === "storefront" ? "storefront" : "group_buy";
+}
 
 // -------------------------------------------------------------------- form
 export type FormStatus = "draft" | "published";
@@ -136,6 +145,7 @@ export interface Product {
   description: string | null;
   image_url: string | null;
   label: string | null;
+  category: string | null; // storefront shelf/category name, null = uncategorized
   price_cents: number;
   compare_at_cents: number | null;
   sale_price_cents: number | null;
