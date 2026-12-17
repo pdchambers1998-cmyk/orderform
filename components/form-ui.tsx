@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { formatMoney, type PaymentMethod } from "@/lib/types";
 
 /**
@@ -372,7 +373,8 @@ export function ProductGallery({
           </div>
         </>
       )}
-      {lightbox && (
+      {lightbox &&
+        createPortal(
         <div
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-4"
           role="dialog"
@@ -446,7 +448,8 @@ export function ProductGallery({
           >
             × Close
           </button>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

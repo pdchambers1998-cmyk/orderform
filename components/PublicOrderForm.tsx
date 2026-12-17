@@ -1374,7 +1374,7 @@ function ProductCard({
                 {formatMoney(product.compare_at_cents!)}
               </span>
             )}
-            {onSale && !hasVariants && (
+            {onSale && !hasVariants && !((product.compare_at_cents ?? 0) > base) && (
               <span className="ml-2 font-normal text-neutral-400 line-through">
                 {formatMoney(product.price_cents)}
               </span>
