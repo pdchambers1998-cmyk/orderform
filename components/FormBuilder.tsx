@@ -1,0 +1,523 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { getBrowserSupabase } from "@/lib/supabase/client";
+import {
+  BlocksEditor,
+  CouponsEditor,
+  ProductsEditor,
+  PromotionsEditor,
+  ShippingEditor,
+  ThemeEditor,
+  addBtnCls,
+  inputCls,
+  labelCls,
+  sectionCls,
+  type CouponDraft,
+  type ProductDraft,
+  type PromoDraft,
+  type ShippingDraft,
+} from "@/components/builder-editors";
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_THEME,
+  defaultBlocks,
+  slugify,
+  type Block,
+  type Coupon,
+  type EzForm,
+  type FormSettings,
+  type FormTheme,
+  type Product,
+  type Promotion,
+  type ShippingOption,
+} from "@/lib/types";
+
+interface CollaboratorRow {
+  id: string;
+  invited_email: string;
+  user_id: string | null;
+  role: string;
+}
+
+interface Props {
+  userId: string;
+  initialForm?: EzForm | null;
+  initialProducts?: Product[];
+  initialShipping?: ShippingOption[];
+  initialCoupons?: Coupon[];
+  initialPromotions?: Promotion[];
+}
+
+export default function FormBuilder({
+  userId,
+  initialForm,
+  initialProducts,
+  initialShipping,
+  initialCoupons,
+  initialPromotions,
+}: Props) {
+  const router = useRouter();
+  const isOwner = !initialForm || initialForm.owner_id === userId;
+  const [title, setTitle] = useState(initialForm?.title ?? "");
+  const [slug, setSlug] = useState(initialForm?.slug ?? "");
+  const [slugTouched, setSlugTouched] = useState(Boolean(initialForm));
+  const [description, setDescription] = useState(initialForm?.description ?? "");
+  const [status, setStatus] = useState(initialForm?.status ?? "draft");
+  const [blocks, setBlocks] = useState<Block[]>(initialForm?.blocks ?? defaultBlocks());
+  const [theme, setTheme] = useState<FormTheme>({ ...DEFAULT_THEME, ...(initialForm?.theme ?? {}) });
+  const [settings, setSettings] = useState<FormSettings>({
+    ...DEFAULT_SETTINGS,
+    ...(initialForm?.settings ?? {}),
+  });
+  const [products, setProducts] = useState<ProductDraft[]>(
+    (initialProducts ?? []).map((p) => ({ ...p })),
+  );
+  const [shipping, setShipping] = useState<ShippingDraft[]>(
+    (initialShipping ?? []).map((s) => ({ ...s })),
+  );
+  const [coupons, setCoupons] = useState<CouponDraft[]>(
+    (initialCoupons ?? []).map((c) => ({ ...c })),
+  );
+  const [promotions, setPromotions] = useState<PromoDraft[]>(
+    (initialPromotions ?? []).map((p) => ({ ...p })),
+  );
+  const [collaborators, setCollaborators] = useState<CollaboratorRow[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialForm) return;
+    fetch(`/api/share?form_id=${initialForm.id}`)
+      .then((r) => r.json())
+      .then((d: { data?: CollaboratorRow[] }) => setCollaborators(d.data ?? []))
+      .catch(() => undefined);
+  }, [initialForm]);
+
+  // ------------------------------------------------------------- collection sync
+  async function syncCollection<T extends { id?: string }>(
+    table: string,
+    formId: string,
+    drafts: T[],
+    toRow: (d: T, formId: string, idx: number) => Record<string, unknown>,
+    initial: { id: string }[],
+  ) {
+    const supabase = getBrowserSupabase()!;
+    const keep: string[] = [];
+    for (let i = 0; i < drafts.length; i++) {
+      const row = toRow(drafts[i], formId, i);
+      if (drafts[i].id) {
+        const { error } = await supabase.from(table).update(row).eq("id", drafts[i].id);
+        if (error) throw error;
+        keep.push(drafts[i].id!);
+      } else {
+        const { data, error } = await supabase.from(table).insert(row).select("id").single();
+        if (error) throw error;
+        keep.push(data.id as string);
+      }
+    }
+    const removed = initial.map((x) => x.id).filter((id) => !keep.includes(id));
+    if (removed.length) {
+      const { error } = await supabase.from(table).delete().in("id", removed);
+      if (error) throw error;
+    }
+    return keep;
+  }
+
+  async function onSave(newStatus?: "draft" | "published") {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    setError(null);
+    setSavedNote(null);
+    const finalSlug = slugify(slug || title);
+    if (!title.trim()) return setError("Give the form a title.");
+    if (!finalSlug) return setError("The form needs a valid link slug.");
+    if (!blocks.some((b) => b.type === "products"))
+      return setError("Add a Product list block so buyers can order.");
+    if (!blocks.some((b) => b.type === "customer_info"))
+      return setError("Add a Customer info block so you know who ordered.");
+    setBusy(true);
+    try {
+      const targetStatus = newStatus ?? status;
+      let formId = initialForm?.id;
+      const payload = {
+        owner_id: initialForm?.owner_id ?? userId,
+        slug: finalSlug,
+        title: title.trim(),
+        description: description.trim() || null,
+        status: targetStatus,
+        blocks,
+        theme,
+        settings,
+        updated_at: new Date().toISOString(),
+      };
+      if (formId) {
+        const { error } = await supabase.from("forms").update(payload).eq("id", formId);
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase.from("forms").insert(payload).select("id").single();
+        if (error) throw error;
+        formId = data.id as string;
+      }
+      setStatus(targetStatus);
+
+      const productIds = await syncCollection(
+        "products",
+        formId,
+        products.filter((p) => p.name.trim()),
+        (p, fid, i) => ({
+          form_id: fid,
+          name: p.name.trim(),
+          description: p.description?.trim() || null,
+          image_url: p.image_url?.trim() || null,
+          label: p.label?.trim() || null,
+          price_cents: Math.max(0, p.price_cents),
+          compare_at_cents: p.compare_at_cents,
+          sale_price_cents: p.sale_price_cents,
+          sale_ends_at: p.sale_ends_at,
+          variants: p.variants.filter((v) => v.name.trim()),
+          pricing_tiers: p.pricing_tiers,
+          stock_quantity: p.stock_quantity,
+          sort_order: i,
+          is_active: p.is_active,
+        }),
+        initialProducts ?? [],
+      );
+      // Point any new-product references in promos at real ids by position is
+      // not possible; promos keep the ids they already had.
+      void productIds;
+
+      await syncCollection(
+        "shipping_options",
+        formId,
+        shipping.filter((s) => s.name.trim()),
+        (s, fid, i) => ({
+          form_id: fid,
+          name: s.name.trim(),
+          description: s.description?.trim() || null,
+          price_cents: Math.max(0, s.price_cents),
+          sort_order: i,
+          is_active: s.is_active,
+        }),
+        initialShipping ?? [],
+      );
+
+      await syncCollection(
+        "coupons",
+        formId,
+        coupons.filter((c) => c.code.trim()),
+        (c, fid) => ({
+          form_id: fid,
+          code: c.code.trim().toUpperCase(),
+          kind: c.kind,
+          value: c.value,
+          min_subtotal_cents: c.min_subtotal_cents,
+          max_uses: c.max_uses,
+          expires_at: c.expires_at,
+          is_active: c.is_active,
+        }),
+        initialCoupons ?? [],
+      );
+
+      await syncCollection(
+        "promotions",
+        formId,
+        promotions.filter((p) => p.name.trim()),
+        (p, fid) => ({
+          form_id: fid,
+          name: p.name.trim(),
+          kind: p.kind,
+          config: p.config,
+          excluded_product_ids: p.excluded_product_ids,
+          is_active: p.is_active,
+        }),
+        initialPromotions ?? [],
+      );
+
+      if (initialForm) {
+        setSavedNote("Saved.");
+        setBusy(false);
+        router.refresh();
+      } else {
+        router.push(`/dashboard/forms/${formId}`);
+        router.refresh();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save failed.");
+      setBusy(false);
+    }
+  }
+
+  async function onDelete() {
+    if (!initialForm) return;
+    if (!window.confirm("Delete this form and all its products and orders?")) return;
+    const supabase = getBrowserSupabase();
+    await supabase?.from("forms").delete().eq("id", initialForm.id);
+    router.push("/dashboard");
+    router.refresh();
+  }
+
+  async function onDuplicate() {
+    if (!initialForm) return;
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    setBusy(true);
+    try {
+      const newSlug = slugify(`${initialForm.slug}-copy`);
+      const { data: form, error } = await supabase
+        .from("forms")
+        .insert({
+          owner_id: userId,
+          slug: newSlug,
+          title: `${initialForm.title} (copy)`,
+          description: initialForm.description,
+          status: "draft",
+          blocks: initialForm.blocks,
+          theme: initialForm.theme,
+          settings: initialForm.settings,
+        })
+        .select("id")
+        .single();
+      if (error) throw error;
+      const newId = form.id as string;
+      const copyRows = async (table: string, rows: Record<string, unknown>[]) => {
+        if (!rows.length) return;
+        const cleaned = rows.map((r) => {
+          const { id: _id, created_at: _c, ...rest } = r;
+          return { ...rest, form_id: newId };
+        });
+        const { error } = await supabase.from(table).insert(cleaned);
+        if (error) throw error;
+      };
+      const [p, s, c, pr] = await Promise.all([
+        supabase.from("products").select("*").eq("form_id", initialForm.id),
+        supabase.from("shipping_options").select("*").eq("form_id", initialForm.id),
+        supabase.from("coupons").select("*").eq("form_id", initialForm.id),
+        supabase.from("promotions").select("*").eq("form_id", initialForm.id),
+      ]);
+      await copyRows("products", (p.data ?? []) as Record<string, unknown>[]);
+      await copyRows("shipping_options", (s.data ?? []) as Record<string, unknown>[]);
+      await copyRows(
+        "coupons",
+        ((c.data ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, uses: 0 })),
+      );
+      await copyRows("promotions", (pr.data ?? []) as Record<string, unknown>[]);
+      router.push(`/dashboard/forms/${newId}`);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Duplicate failed.");
+      setBusy(false);
+    }
+  }
+
+  async function invite() {
+    if (!initialForm || !inviteEmail.includes("@")) return;
+    const res = await fetch("/api/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ form_id: initialForm.id, email: inviteEmail }),
+    });
+    const data = (await res.json()) as CollaboratorRow & { error?: string };
+    if (!res.ok) {
+      setError(data.error ?? "Invite failed.");
+      return;
+    }
+    setCollaborators((cs) => [...cs.filter((c) => c.invited_email !== data.invited_email), data]);
+    setInviteEmail("");
+  }
+
+  async function uninvite(email: string) {
+    if (!initialForm) return;
+    await fetch("/api/share", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ form_id: initialForm.id, email }),
+    });
+    setCollaborators((cs) => cs.filter((c) => c.invited_email !== email));
+  }
+
+  const publicUrl = initialForm ? `/f/${slug}` : null;
+
+  return (
+    <div className="space-y-8">
+      <section className={sectionCls}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-semibold">Form details</h2>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              status === "published"
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            {status === "published" ? "Published" : "Draft"}
+          </span>
+        </div>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <label className={labelCls}>
+            Title
+            <input
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (!slugTouched) setSlug(slugify(e.target.value));
+              }}
+              className={inputCls}
+              placeholder="December group buy"
+            />
+          </label>
+          <label className={labelCls}>
+            Link slug (your form lives at /f/&lt;slug&gt;)
+            <input
+              value={slug}
+              onChange={(e) => {
+                setSlug(e.target.value);
+                setSlugTouched(true);
+              }}
+              className={inputCls}
+              placeholder="december-group-buy"
+            />
+          </label>
+        </div>
+        <label className={`${labelCls} mt-4`}>
+          Description (shown under the header)
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={2}
+            className={inputCls}
+            placeholder="Closes Friday at midnight."
+          />
+        </label>
+        {publicUrl && status === "published" && (
+          <p className="mt-3 text-sm text-neutral-600">
+            Live at{" "}
+            <a href={publicUrl} target="_blank" rel="noreferrer" className="font-medium text-emerald-700 underline">
+              {publicUrl}
+            </a>
+          </p>
+        )}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {status === "draft" ? (
+            <button onClick={() => onSave("published")} disabled={busy} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+              Save and publish
+            </button>
+          ) : (
+            <button onClick={() => onSave("draft")} disabled={busy} className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50">
+              Unpublish (back to draft)
+            </button>
+          )}
+        </div>
+      </section>
+
+      <BlocksEditor blocks={blocks} setBlocks={setBlocks} />
+      <ProductsEditor userId={userId} products={products} setProducts={setProducts} onError={setError} />
+      <ShippingEditor options={shipping} setOptions={setShipping} />
+      <CouponsEditor coupons={coupons} setCoupons={setCoupons} />
+      <PromotionsEditor promotions={promotions} setPromotions={setPromotions} products={products} />
+      <ThemeEditor theme={theme} setTheme={setTheme} />
+
+      <section className={sectionCls}>
+        <h2 className="font-semibold">Settings</h2>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <label className={labelCls}>
+            Minimum order quantity (MOQ, 0 = none)
+            <input
+              type="number"
+              min="0"
+              value={settings.moq}
+              onChange={(e) => setSettings({ ...settings, moq: Number(e.target.value) })}
+              className={inputCls}
+            />
+          </label>
+          <label className={labelCls}>
+            Order success message
+            <input
+              value={settings.success_message ?? ""}
+              onChange={(e) => setSettings({ ...settings, success_message: e.target.value })}
+              className={inputCls}
+              placeholder="Thanks! The organizer will reach out about payment."
+            />
+          </label>
+        </div>
+        <label className="mt-4 flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={settings.seller_email_notify}
+            onChange={(e) => setSettings({ ...settings, seller_email_notify: e.target.checked })}
+            className="h-4 w-4"
+          />
+          Email me on every new order (Telegram pings still apply if connected)
+        </label>
+      </section>
+
+      {initialForm && isOwner && (
+        <section className={sectionCls}>
+          <h2 className="font-semibold">Share with collaborators</h2>
+          <p className="mt-1 text-sm text-neutral-500">
+            Collaborators can edit this form and manage its orders. You stay the owner.
+          </p>
+          <div className="mt-3 flex gap-2">
+            <input
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              className={inputCls}
+              placeholder="teammate@email.com"
+              type="email"
+            />
+            <button onClick={invite} className={`${addBtnCls} shrink-0`}>
+              Invite
+            </button>
+          </div>
+          <ul className="mt-3 divide-y divide-neutral-100">
+            {collaborators.map((c) => (
+              <li key={c.id} className="flex items-center justify-between py-2 text-sm">
+                <span>
+                  {c.invited_email}{" "}
+                  <span className="text-neutral-500">
+                    ({c.role}
+                    {c.user_id ? ", account linked" : ", invite pending signup"})
+                  </span>
+                </span>
+                <button onClick={() => uninvite(c.invited_email)} className="font-medium text-red-600">
+                  Remove
+                </button>
+              </li>
+            ))}
+            {collaborators.length === 0 && (
+              <li className="py-2 text-sm text-neutral-500">Not shared with anyone.</li>
+            )}
+          </ul>
+        </section>
+      )}
+
+      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {savedNote && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{savedNote}</p>}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          onClick={() => onSave()}
+          disabled={busy}
+          className="rounded-xl bg-emerald-600 px-5 py-2.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+        >
+          {busy ? "Saving..." : initialForm ? "Save changes" : "Create form (draft)"}
+        </button>
+        {initialForm && (
+          <>
+            <button onClick={onDuplicate} disabled={busy} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50">
+              Duplicate form
+            </button>
+            {isOwner && (
+              <button onClick={onDelete} className="text-sm font-medium text-red-600">
+                Delete form
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

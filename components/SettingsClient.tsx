@@ -1,0 +1,270 @@
+"use client";
+
+import { useState } from "react";
+import { getBrowserSupabase } from "@/lib/supabase/client";
+
+interface ApiKeyRow {
+  id: string;
+  name: string;
+  key_prefix: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+interface PasskeyRow {
+  id: string;
+  device_label: string | null;
+  created_at: string;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export default function SettingsClient({
+  userId,
+  email,
+  initialDisplayName,
+  initialTelegram,
+  initialKeys,
+  initialPasskeys,
+}: {
+  userId: string;
+  email: string;
+  initialDisplayName: string;
+  initialTelegram: string;
+  initialKeys: ApiKeyRow[];
+  initialPasskeys: PasskeyRow[];
+}) {
+  const [displayName, setDisplayName] = useState(initialDisplayName);
+  const [telegram, setTelegram] = useState(initialTelegram);
+  const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [keys, setKeys] = useState(initialKeys);
+  const [newKeyName, setNewKeyName] = useState("My API key");
+  const [freshKey, setFreshKey] = useState<string | null>(null);
+  const [passkeys, setPasskeys] = useState(initialPasskeys);
+  const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordMsg, setPasswordMsg] = useState<string | null>(null);
+
+  const inputCls = "mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm";
+  const sectionCls = "rounded-xl bg-white p-5 shadow-sm";
+  const h2Cls = "font-semibold";
+
+  async function saveProfile() {
+    const supabase = getBrowserSupabase();
+    const { error } = await supabase!
+      .from("profiles")
+      .update({ display_name: displayName || null, telegram_chat_id: telegram || null })
+      .eq("id", userId);
+    setProfileMsg(error ? error.message : "Saved.");
+  }
+
+  async function createKey() {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    const random = Array.from(crypto.getRandomValues(new Uint8Array(20)))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const key = `of_live_${random}`;
+    const hash = await sha256Hex(key);
+    const { data, error } = await supabase
+      .from("api_keys")
+      .insert({
+        user_id: userId,
+        name: newKeyName || "API key",
+        key_prefix: key.slice(0, 12),
+        key_hash: hash,
+      })
+      .select("id, name, key_prefix, last_used_at, revoked_at, created_at")
+      .single();
+    if (error) {
+      setFreshKey(`Error: ${error.message}`);
+      return;
+    }
+    setKeys((k) => [data as ApiKeyRow, ...k]);
+    setFreshKey(key);
+  }
+
+  async function revokeKey(id: string) {
+    const supabase = getBrowserSupabase();
+    await supabase!
+      .from("api_keys")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("id", id);
+    setKeys((k) =>
+      k.map((x) => (x.id === id ? { ...x, revoked_at: new Date().toISOString() } : x)),
+    );
+  }
+
+  async function addPasskey() {
+    setPasskeyMsg(null);
+    try {
+      const { startRegistration } = await import("@simplewebauthn/browser");
+      const optRes = await fetch("/api/passkeys/register/options", { method: "POST" });
+      if (!optRes.ok) throw new Error("Could not start passkey setup.");
+      const options = await optRes.json();
+      const response = await startRegistration({ optionsJSON: options });
+      const verifyRes = await fetch("/api/passkeys/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          response,
+          label: window.navigator.platform || "Passkey",
+        }),
+      });
+      const data = (await verifyRes.json()) as { error?: string };
+      if (!verifyRes.ok) throw new Error(data.error ?? "Passkey setup failed.");
+      setPasskeyMsg("Passkey added. Reload to see it in the list.");
+    } catch (err) {
+      setPasskeyMsg(err instanceof Error ? err.message : "Passkey setup failed.");
+    }
+  }
+
+  async function deletePasskey(id: string) {
+    const supabase = getBrowserSupabase();
+    await supabase!.from("passkey_credentials").delete().eq("id", id);
+    setPasskeys((p) => p.filter((x) => x.id !== id));
+  }
+
+  async function changePassword() {
+    const supabase = getBrowserSupabase();
+    const { error } = await supabase!.auth.updateUser({ password: newPassword });
+    setPasswordMsg(error ? error.message : "Password updated.");
+    if (!error) setNewPassword("");
+  }
+
+  return (
+    <div className="space-y-6">
+      <section className={sectionCls}>
+        <h2 className={h2Cls}>Profile</h2>
+        <p className="mt-1 text-sm text-neutral-500">{email}</p>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <label className="block text-sm font-medium">
+            Display name
+            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} className={inputCls} />
+          </label>
+          <label className="block text-sm font-medium">
+            Telegram chat ID (order pings go here)
+            <input
+              value={telegram}
+              onChange={(e) => setTelegram(e.target.value)}
+              className={inputCls}
+              placeholder="e.g. 123456789"
+            />
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-neutral-500">
+          To connect Telegram: create a bot with @BotFather, set TELEGRAM_BOT_TOKEN on the
+          server, message your bot once, then paste your chat ID from the bot&apos;s
+          getUpdates page.
+        </p>
+        <button onClick={saveProfile} className="mt-3 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700">
+          Save profile
+        </button>
+        {profileMsg && <span className="ml-3 text-sm text-neutral-600">{profileMsg}</span>}
+      </section>
+
+      <section className={sectionCls}>
+        <h2 className={h2Cls}>API keys</h2>
+        <p className="mt-1 text-sm text-neutral-500">
+          Use a key as a Bearer token against /api/v1 to let your own tools and AI agents
+          manage your forms and orders. See the <a className="underline" href="/developers">API docs</a>.
+          Treat keys like passwords: anyone with a key acts as you.
+        </p>
+        <div className="mt-4 flex gap-2">
+          <input
+            value={newKeyName}
+            onChange={(e) => setNewKeyName(e.target.value)}
+            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
+            placeholder="Key name"
+          />
+          <button onClick={createKey} className="shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+            Generate key
+          </button>
+        </div>
+        {freshKey && (
+          <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm">
+            <p className="font-medium">Copy this key now. It will not be shown again:</p>
+            <code className="mt-1 block break-all font-mono text-xs">{freshKey}</code>
+          </div>
+        )}
+        <ul className="mt-4 divide-y divide-neutral-100">
+          {keys.map((k) => (
+            <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <span>
+                <span className="font-medium">{k.name}</span>{" "}
+                <code className="font-mono text-xs text-neutral-500">{k.key_prefix}...</code>{" "}
+                <span className="text-neutral-500">
+                  created {new Date(k.created_at).toLocaleDateString()}
+                  {k.last_used_at ? `, last used ${new Date(k.last_used_at).toLocaleDateString()}` : ", never used"}
+                </span>
+              </span>
+              {k.revoked_at ? (
+                <span className="text-red-600">Revoked</span>
+              ) : (
+                <button onClick={() => revokeKey(k.id)} className="font-medium text-red-600">
+                  Revoke
+                </button>
+              )}
+            </li>
+          ))}
+          {keys.length === 0 && <li className="py-2 text-sm text-neutral-500">No API keys yet.</li>}
+        </ul>
+      </section>
+
+      <section className={sectionCls}>
+        <h2 className={h2Cls}>Passkeys</h2>
+        <p className="mt-1 text-sm text-neutral-500">
+          Sign in with Face ID, Touch ID, or a security key instead of a password.
+        </p>
+        <button onClick={addPasskey} className="mt-3 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700">
+          Add a passkey
+        </button>
+        {passkeyMsg && <p className="mt-2 text-sm text-neutral-600">{passkeyMsg}</p>}
+        <ul className="mt-3 divide-y divide-neutral-100">
+          {passkeys.map((p) => (
+            <li key={p.id} className="flex items-center justify-between py-2 text-sm">
+              <span>
+                {p.device_label ?? "Passkey"}{" "}
+                <span className="text-neutral-500">
+                  added {new Date(p.created_at).toLocaleDateString()}
+                </span>
+              </span>
+              <button onClick={() => deletePasskey(p.id)} className="font-medium text-red-600">
+                Remove
+              </button>
+            </li>
+          ))}
+          {passkeys.length === 0 && <li className="py-2 text-sm text-neutral-500">No passkeys yet.</li>}
+        </ul>
+      </section>
+
+      <section className={sectionCls}>
+        <h2 className={h2Cls}>Password</h2>
+        <div className="mt-3 flex gap-2">
+          <input
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
+            placeholder="New password"
+            minLength={6}
+          />
+          <button
+            onClick={changePassword}
+            disabled={newPassword.length < 6}
+            className="shrink-0 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700 disabled:opacity-50"
+          >
+            Change password
+          </button>
+        </div>
+        {passwordMsg && <p className="mt-2 text-sm text-neutral-600">{passwordMsg}</p>}
+      </section>
+    </div>
+  );
+}
