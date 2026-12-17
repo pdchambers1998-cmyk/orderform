@@ -5,7 +5,7 @@ import { getAdminSupabase } from "@/lib/supabase/server";
 import { notifyNewSubmission } from "@/lib/notify";
 import { isRateLimited } from "@/lib/rate-limit";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
-import { formatMoney, generateOrderNumber, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
+import { formatMoney, generateOrderNumber, methodConfirmation, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 
 interface SubmitBody {
   slug?: string;
@@ -130,17 +130,14 @@ export async function POST(req: Request) {
       }
     }
   }
-  const proofBlock = typedForm.blocks.find((b) => b.type === "payment_proof");
-  if (proofBlock?.required && !body.payment_proof_url) {
-    return NextResponse.json(
-      { error: "Please upload your payment proof." },
-      { status: 400 },
-    );
-  }
-
   // Structured payment methods (item 1): when the payment block defines
-  // methods, the buyer must pick a valid one and supply its verification
-  // value when the method asks for one.
+  // methods, the buyer must pick a valid one, and the confirmation follows
+  // the method (methodConfirmation): "hash" methods require their TXID
+  // verification value and make the proof upload optional; "screenshot"
+  // methods require the payment proof upload and make the verification
+  // value optional. With no structured methods, the proof block's own
+  // required flag rules, exactly as before.
+  const proofBlock = typedForm.blocks.find((b) => b.type === "payment_proof");
   const paymentBlock = typedForm.blocks.find((b) => b.type === "payment_instructions");
   const paymentMethods: PaymentMethod[] = paymentBlock?.methods ?? [];
   let chosenMethod: PaymentMethod | null = null;
@@ -154,12 +151,24 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
-    if (chosenMethod.verification_label?.trim() && !paymentVerification) {
+    if (methodConfirmation(chosenMethod) === "hash") {
+      if (chosenMethod.verification_label?.trim() && !paymentVerification) {
+        return NextResponse.json(
+          { error: `${chosenMethod.verification_label.trim()} is required.` },
+          { status: 400 },
+        );
+      }
+    } else if (!body.payment_proof_url) {
       return NextResponse.json(
-        { error: `${chosenMethod.verification_label.trim()} is required.` },
+        { error: "Please upload your payment proof." },
         { status: 400 },
       );
     }
+  } else if (proofBlock?.required && !body.payment_proof_url) {
+    return NextResponse.json(
+      { error: "Please upload your payment proof." },
+      { status: 400 },
+    );
   }
 
   // Load everything the pricing engine needs. Coupons and exact stock counts

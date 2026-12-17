@@ -115,6 +115,7 @@ export function PaymentMethodsPanel({
   inputCls,
   methodError,
   verificationError,
+  verificationRequired = true,
 }: {
   methods: PaymentMethod[];
   selectedId: string | null;
@@ -126,6 +127,12 @@ export function PaymentMethodsPanel({
   inputCls: string;
   methodError?: string | null;
   verificationError?: string | null;
+  /**
+   * Whether the selected method's verification field is required. False for
+   * screenshot-confirmation methods, where the proof upload carries the
+   * requirement instead.
+   */
+  verificationRequired?: boolean;
 }) {
   if (methods.length === 0) return null;
   const selected = methods.find((m) => m.id === selectedId) ?? null;
@@ -178,7 +185,8 @@ export function PaymentMethodsPanel({
           {selected.verification_label && (
             <div className="mt-3" data-err="payment_verification">
               <label className="block text-sm font-medium">
-                {selected.verification_label} <span className="text-red-600">*</span>
+                {selected.verification_label}{" "}
+                {verificationRequired && <span className="text-red-600">*</span>}
                 <input
                   value={verification}
                   onChange={(e) => onVerification(e.target.value)}

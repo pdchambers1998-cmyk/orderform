@@ -7,6 +7,7 @@ import {
   CONTENT_BLOCK_TYPES,
   FIELD_BLOCK_TYPES,
   SINGLETON_BLOCKS,
+  methodConfirmation,
   uid,
   type Block,
   type BlockType,
@@ -373,8 +374,9 @@ export function PaymentMethodsEditor({
       </div>
       <p className="mt-1 text-xs text-neutral-500">
         Buyers pick one by radio; the form then shows its address in a copyable box, your
-        instructions, the live amount to pay, and a required verification field (TXID,
-        cashtag...). Leave empty to use only the free-text instructions above.
+        instructions, and the live amount to pay. The confirmation follows the method:
+        crypto confirms by transaction hash, Cash App / Venmo style methods by screenshot
+        upload. Leave empty to use only the free-text instructions above.
       </p>
       <div className="mt-2 space-y-3">
         {methods.map((m, idx) => (
@@ -407,6 +409,22 @@ export function PaymentMethodsEditor({
                 <input value={m.verification_help ?? ""} onChange={(e) => update(idx, { verification_help: e.target.value })} className={inputCls} placeholder="Found in your wallet under the transaction details." />
               </label>
             </div>
+            <label className={`${labelCls} mt-3`}>
+              Confirmation
+              <select
+                value={methodConfirmation(m)}
+                onChange={(e) => update(idx, { confirmation: e.target.value as PaymentMethod["confirmation"] })}
+                className={inputCls}
+              >
+                <option value="hash">Transaction hash / TXID</option>
+                <option value="screenshot">Screenshot upload</option>
+              </select>
+              <span className="mt-1 block text-xs font-normal text-neutral-500">
+                {methodConfirmation(m) === "hash"
+                  ? "The verification field above is required; the payment proof upload becomes optional for this method."
+                  : "A payment proof screenshot becomes required (the upload card names this method); the verification field above becomes optional."}
+              </span>
+            </label>
             <div className="mt-2 text-right">
               <button type="button" onClick={() => onChange(methods.filter((_, i) => i !== idx))} className="text-sm font-medium text-red-600">
                 Remove method
@@ -923,15 +941,46 @@ export function PromotionsEditor({
 }
 
 // -------------------------------------------------------------------- theme
+function ThemeImageUploadButton({ onFile }: { onFile: (f: File) => void }) {
+  return (
+    <label className="mt-2 inline-block cursor-pointer rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium hover:bg-neutral-50">
+      Upload image
+      <input
+        type="file" accept="image/*" className="hidden"
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }}
+      />
+    </label>
+  );
+}
+
 export function ThemeEditor({
   theme,
   setTheme,
+  userId,
+  onError,
 }: {
   theme: FormTheme;
   setTheme: (t: FormTheme) => void;
+  userId?: string;
+  onError?: (msg: string) => void;
 }) {
   function update(patch: Partial<FormTheme>) {
     setTheme({ ...theme, ...patch });
+  }
+  // Same upload path as product photos (product-images bucket), filed under
+  // the owner's theme/ folder; the bucket policy keys on the uid segment.
+  async function uploadThemeImage(file: File, apply: (url: string) => void) {
+    if (!userId) return;
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    const path = `${userId}/theme/${uid()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const { error } = await supabase.storage.from("product-images").upload(path, file);
+    if (error) {
+      onError?.(`Image upload failed: ${error.message}`);
+      return;
+    }
+    const { data } = supabase.storage.from("product-images").getPublicUrl(path);
+    apply(data.publicUrl);
   }
   return (
     <section className={sectionCls}>
@@ -989,15 +1038,24 @@ export function ThemeEditor({
           </select>
         </label>
         {theme.background.kind === "image" ? (
-          <label className={labelCls}>
-            Background image URL
+          <div>
+            <span className={labelCls}>Background image URL</span>
             <input
               value={theme.background.value}
               onChange={(e) => update({ background: { ...theme.background, value: e.target.value } })}
               className={inputCls}
               placeholder="https://... (fills the whole page behind the form)"
             />
-          </label>
+            {userId && (
+              <ThemeImageUploadButton
+                onFile={(f) =>
+                  void uploadThemeImage(f, (url) =>
+                    update({ background: { ...theme.background, value: url } }),
+                  )
+                }
+              />
+            )}
+          </div>
         ) : (
           <label className={labelCls}>
             Background color
@@ -1021,10 +1079,17 @@ export function ThemeEditor({
         </label>
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <label className={labelCls}>
-          Header image URL (top banner)
+        <div>
+          <span className={labelCls}>Header image URL (top banner)</span>
           <input value={theme.header_image_url ?? ""} onChange={(e) => update({ header_image_url: e.target.value })} className={inputCls} placeholder="https://..." />
-        </label>
+          {userId && (
+            <ThemeImageUploadButton
+              onFile={(f) =>
+                void uploadThemeImage(f, (url) => update({ header_image_url: url }))
+              }
+            />
+          )}
+        </div>
         <label className="flex items-end gap-2 pb-2 text-sm font-medium">
           <input type="checkbox" checked={theme.powered_by} onChange={(e) => update({ powered_by: e.target.checked })} className="h-4 w-4" />
           Show the &quot;Powered by OrderForm&quot; footer badge

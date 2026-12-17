@@ -162,7 +162,13 @@ export function backgroundCss(theme: FormTheme): string {
 }
 
 export function isDarkBackground(theme: FormTheme): boolean {
-  return theme.preset === "midnight" || theme.preset === "holiday-halloween";
+  // Image backgrounds count as dark: a photo sits behind the floating card,
+  // so any page-level text outside the card needs the light treatment.
+  return (
+    theme.preset === "midnight" ||
+    theme.preset === "holiday-halloween" ||
+    theme.background.kind === "image"
+  );
 }
 
 // ---------------------------------------------------------------------

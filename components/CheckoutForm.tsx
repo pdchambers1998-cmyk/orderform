@@ -12,6 +12,7 @@ import {
 import {
   DEFAULT_USERNAME_LABEL,
   formatMoney,
+  methodConfirmation,
   type Block,
   type EzForm,
   type PaymentMethod,
@@ -117,6 +118,10 @@ export default function CheckoutForm({
   const paymentBlock = form.blocks.find((b) => b.type === "payment_instructions");
   const methods: PaymentMethod[] = paymentBlock?.methods ?? [];
   const selectedMethod = methods.find((m) => m.id === selectedMethodId) ?? null;
+  // Confirmation follows the selected method: "hash" = TXID required, proof
+  // upload optional; "screenshot" = proof upload required, TXID optional.
+  // No method selected (or none defined): the proof block's own flag rules.
+  const selectedConfirmation = selectedMethod ? methodConfirmation(selectedMethod) : null;
   const customerBlock = form.blocks.find((b) => b.type === "customer_info");
   const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
   const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
@@ -233,7 +238,11 @@ export default function CheckoutForm({
           if (methods.length > 0) {
             if (!selectedMethod)
               push("payment_method", "Payment method", "Please choose a payment method.");
-            else if (selectedMethod.verification_label && !verification.trim())
+            else if (
+              selectedConfirmation === "hash" &&
+              selectedMethod.verification_label &&
+              !verification.trim()
+            )
               push(
                 "payment_verification",
                 selectedMethod.verification_label,
@@ -241,10 +250,14 @@ export default function CheckoutForm({
               );
           }
           break;
-        case "payment_proof":
-          if (block.required && !proofPath)
+        case "payment_proof": {
+          const proofRequired = selectedMethod
+            ? selectedConfirmation === "screenshot"
+            : block.required;
+          if (proofRequired && !proofPath)
             push("payment_proof", "Payment proof", "Please upload your payment proof.");
           break;
+        }
         case "confirmation":
           if (answers[block.id] !== "yes")
             push(block.id, block.label || "Confirmation", `Please confirm: ${block.label || "this statement"}`);
@@ -590,6 +603,7 @@ export default function CheckoutForm({
               selectedId={selectedMethodId}
               onSelect={(id) => {
                 clearError("payment_method");
+                clearError("payment_proof");
                 setSelectedMethodId(id);
                 setVerification("");
               }}
@@ -603,18 +617,24 @@ export default function CheckoutForm({
               inputCls={inputCls}
               methodError={fieldErrors.payment_method}
               verificationError={fieldErrors.payment_verification}
+              verificationRequired={selectedConfirmation === "hash"}
             />
           </section>
         );
-      case "payment_proof":
+      case "payment_proof": {
+        const proofRequired = selectedMethod
+          ? selectedConfirmation === "screenshot"
+          : block.required;
+        const proofCopy =
+          selectedMethod && selectedConfirmation === "screenshot"
+            ? `Upload a screenshot of your ${selectedMethod.label} confirmation.`
+            : block.instructions || "Upload a screenshot or receipt of your payment.";
         return (
           <section key={block.id} className={cardCls} style={cardStyle} data-err="payment_proof">
             <h2 className="font-semibold">
-              Payment proof {block.required && <span className="text-red-600">*</span>}
+              Payment proof {proofRequired && <span className="text-red-600">*</span>}
             </h2>
-            <p className="mt-1 text-sm text-neutral-600">
-              {block.instructions || "Upload a screenshot or receipt of your payment."}
-            </p>
+            <p className="mt-1 text-sm text-neutral-600">{proofCopy}</p>
             <ProofUpload
               fileName={proofName}
               uploading={proofMsg === "Uploading..."}
@@ -628,6 +648,7 @@ export default function CheckoutForm({
             <FieldError message={fieldErrors.payment_proof} />
           </section>
         );
+      }
       case "coupon":
         return (
           <section key={block.id} className={cardCls} style={cardStyle}>

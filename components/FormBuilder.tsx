@@ -504,7 +504,7 @@ export default function FormBuilder({
       <ShippingEditor options={shipping} setOptions={setShipping} />
       <CouponsEditor coupons={coupons} setCoupons={setCoupons} />
       <PromotionsEditor promotions={promotions} setPromotions={setPromotions} products={products} />
-      <ThemeEditor theme={theme} setTheme={setTheme} />
+      <ThemeEditor theme={theme} setTheme={setTheme} userId={userId} onError={setError} />
 
       <section className={sectionCls}>
         <h2 className="font-semibold">Settings</h2>

@@ -18,6 +18,7 @@ import {
   effectiveBasePrice,
   formatMoney,
   formatOrderNumber,
+  methodConfirmation,
   productImages,
   unitPriceFor,
   type Block,
@@ -124,6 +125,24 @@ export default function PublicOrderForm({
   const [verification, setVerification] = useState("");
   const coverEnabled = Boolean(form.settings?.cover_step);
   const [step, setStep] = useState<1 | 2>(coverEnabled ? 1 : 2);
+  // Cover-step expand (EZFormz PTX pattern): the cover card stays mounted at
+  // the top and the order form expands underneath it, so navigation scrolls
+  // the newly revealed region into view once the transition has started.
+  const coverTopRef = useRef<HTMLDivElement>(null);
+  const orderRegionRef = useRef<HTMLDivElement>(null);
+
+  function goToOrderStep() {
+    setStep(2);
+    window.setTimeout(() => {
+      orderRegionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  }
+  function backToCover() {
+    setStep(1);
+    window.setTimeout(() => {
+      coverTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  }
 
   // ------------------------------------------------------------ draft autosave
   const draftKey = `orderform-draft:${form.slug}`;
@@ -138,6 +157,10 @@ export default function PublicOrderForm({
   const paymentBlock = form.blocks.find((b) => b.type === "payment_instructions");
   const methods: PaymentMethod[] = paymentBlock?.methods ?? [];
   const selectedMethod = methods.find((m) => m.id === selectedMethodId) ?? null;
+  // Confirmation follows the selected method: "hash" = TXID required, proof
+  // upload optional; "screenshot" = proof upload required, TXID optional.
+  // No method selected (or none defined): the proof block's own flag rules.
+  const selectedConfirmation = selectedMethod ? methodConfirmation(selectedMethod) : null;
   const customerBlock = form.blocks.find((b) => b.type === "customer_info");
   const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
   const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
@@ -373,7 +396,11 @@ export default function PublicOrderForm({
           if (methods.length > 0) {
             if (!selectedMethod)
               push("payment_method", "Payment method", "Please choose a payment method.");
-            else if (selectedMethod.verification_label && !verification.trim())
+            else if (
+              selectedConfirmation === "hash" &&
+              selectedMethod.verification_label &&
+              !verification.trim()
+            )
               push(
                 "payment_verification",
                 selectedMethod.verification_label,
@@ -381,10 +408,14 @@ export default function PublicOrderForm({
               );
           }
           break;
-        case "payment_proof":
-          if (block.required && !proofPath)
+        case "payment_proof": {
+          const proofRequired = selectedMethod
+            ? selectedConfirmation === "screenshot"
+            : block.required;
+          if (proofRequired && !proofPath)
             push("payment_proof", "Payment proof", "Please upload your payment proof.");
           break;
+        }
         case "confirmation":
           if (answers[block.id] !== "yes")
             push(block.id, block.label || "Confirmation", `Please confirm: ${block.label || "this statement"}`);
@@ -878,6 +909,7 @@ export default function PublicOrderForm({
               selectedId={selectedMethodId}
               onSelect={(id) => {
                 clearError("payment_method");
+                clearError("payment_proof");
                 setSelectedMethodId(id);
                 setVerification("");
               }}
@@ -891,18 +923,24 @@ export default function PublicOrderForm({
               inputCls={inputCls}
               methodError={fieldErrors.payment_method}
               verificationError={fieldErrors.payment_verification}
+              verificationRequired={selectedConfirmation === "hash"}
             />
           </section>
         );
-      case "payment_proof":
+      case "payment_proof": {
+        const proofRequired = selectedMethod
+          ? selectedConfirmation === "screenshot"
+          : block.required;
+        const proofCopy =
+          selectedMethod && selectedConfirmation === "screenshot"
+            ? `Upload a screenshot of your ${selectedMethod.label} confirmation.`
+            : block.instructions || "Upload a screenshot or receipt of your payment.";
         return (
           <section key={block.id} className={cardCls} style={cardStyle} data-err="payment_proof">
             <h2 className="font-semibold">
-              Payment proof {block.required && <span className="text-red-600">*</span>}
+              Payment proof {proofRequired && <span className="text-red-600">*</span>}
             </h2>
-            <p className="mt-1 text-sm text-neutral-600">
-              {block.instructions || "Upload a screenshot or receipt of your payment."}
-            </p>
+            <p className="mt-1 text-sm text-neutral-600">{proofCopy}</p>
             <ProofUpload
               fileName={proofName}
               uploading={proofMsg === "Uploading..."}
@@ -916,6 +954,7 @@ export default function PublicOrderForm({
             <FieldError message={fieldErrors.payment_proof} />
           </section>
         );
+      }
       case "coupon":
         return (
           <section key={block.id} className={cardCls} style={cardStyle}>
@@ -984,46 +1023,9 @@ export default function PublicOrderForm({
 
   const headerBlock = form.blocks.find((b) => b.type === "form_header");
 
-  if (coverEnabled && step === 1) {
-    const coverImage = headerBlock?.image_url || theme.header_image_url;
-    return (
-      <div className="space-y-5">
-        <StepProgress step={1} accent={accent} />
-        <div className={cardCls} style={cardStyle}>
-          {coverImage && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={coverImage} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
-          )}
-          {manifest ? (
-            <ManifestTitle
-              title={headerBlock?.heading || form.title}
-              description={headerBlock?.subheading || form.description}
-              size="text-3xl"
-            />
-          ) : (
-            <>
-              <h1 className="text-2xl font-bold tracking-tight">{headerBlock?.heading || form.title}</h1>
-              {(headerBlock?.subheading || form.description) && (
-                <p className="mt-2 whitespace-pre-wrap opacity-80">
-                  {headerBlock?.subheading || form.description}
-                </p>
-              )}
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => setStep(2)}
-            className={`mt-5 w-full py-3 font-semibold text-white ${manifest ? "mf-btn" : "rounded-xl"}`}
-            style={{ backgroundColor: accent }}
-          >
-            Next →
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const coverImage = headerBlock?.image_url || theme.header_image_url;
 
-  return (
+  const orderForm = (
     <form onSubmit={onSubmit} className="space-y-5">
       <input
         type="text"
@@ -1035,8 +1037,6 @@ export default function PublicOrderForm({
         className="absolute -left-[9999px] h-0 w-0 opacity-0"
         aria-hidden="true"
       />
-
-      {coverEnabled && <StepProgress step={2} accent={accent} />}
 
       {draftPhase === "offered" && pendingDraft && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
@@ -1097,7 +1097,7 @@ export default function PublicOrderForm({
           {coverEnabled && (
             <button
               type="button"
-              onClick={() => setStep(1)}
+              onClick={backToCover}
               className="shrink-0 rounded-xl border border-neutral-600 px-4 py-3 font-semibold text-white hover:bg-neutral-800"
             >
               ← Back
@@ -1159,8 +1159,72 @@ export default function PublicOrderForm({
           {reportMsg && <p className="text-sm text-neutral-600">{reportMsg}</p>}
         </div>
       )}
-      <ScrollButtons />
+      {step === 2 && <ScrollButtons />}
     </form>
+  );
+
+  if (!coverEnabled) return orderForm;
+
+  // Cover step (EZFormz PTX pattern): the cover card stays in place at the
+  // top and the order form expands open underneath it; Back collapses it.
+  return (
+    <div className="space-y-5" ref={coverTopRef}>
+      <StepProgress step={step} accent={accent} />
+      <div className={cardCls} style={cardStyle}>
+        {coverImage && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={coverImage} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
+        )}
+        {manifest ? (
+          <ManifestTitle
+            title={headerBlock?.heading || form.title}
+            description={headerBlock?.subheading || form.description}
+            size="text-3xl"
+          />
+        ) : (
+          <>
+            <h1 className="text-2xl font-bold tracking-tight">{headerBlock?.heading || form.title}</h1>
+            {(headerBlock?.subheading || form.description) && (
+              <p className="mt-2 whitespace-pre-wrap opacity-80">
+                {headerBlock?.subheading || form.description}
+              </p>
+            )}
+          </>
+        )}
+        {step === 1 && (
+          <button
+            type="button"
+            onClick={goToOrderStep}
+            className={`mt-5 w-full py-3 font-semibold text-white ${manifest ? "mf-btn" : "rounded-xl"}`}
+            style={{ backgroundColor: accent }}
+          >
+            Next →
+          </button>
+        )}
+      </div>
+      <div
+        ref={orderRegionRef}
+        className="grid scroll-mt-4"
+        style={{
+          gridTemplateRows: step === 2 ? "1fr" : "0fr",
+          transition: "grid-template-rows 500ms ease-in-out",
+        }}
+      >
+        <div className="min-h-0 overflow-hidden">
+          <div
+            inert={step === 1}
+            style={{
+              opacity: step === 2 ? 1 : 0,
+              transform: step === 2 ? "translateY(0px)" : "translateY(12px)",
+              transition: "opacity 500ms ease-in-out, transform 500ms ease-in-out",
+              pointerEvents: step === 2 ? undefined : "none",
+            }}
+          >
+            {orderForm}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 

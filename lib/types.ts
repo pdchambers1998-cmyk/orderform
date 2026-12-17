@@ -35,6 +35,36 @@ export interface PaymentMethod {
   instructions?: string; // seller notes shown in the panel
   verification_label?: string; // e.g. "Transaction hash / TXID"
   verification_help?: string; // helper text under the verification field
+  /**
+   * How the buyer confirms payment for this method: "hash" = a transaction
+   * hash / TXID is the required proof (crypto style); "screenshot" = a
+   * payment-proof screenshot upload is required instead and the verification
+   * field becomes optional (Cash App / Venmo style). Unset = smart default
+   * from methodConfirmation().
+   */
+  confirmation?: "hash" | "screenshot";
+}
+
+const CRYPTO_METHOD_LABEL =
+  /\b(usdc|usdt|btc|bitcoin|eth|ethereum|sol|solana|ltc|litecoin|xrp|doge|bnb|trx|tron|crypto)\b/i;
+const SCREENSHOT_METHOD_LABEL = /\b(cash\s?app|venmo|zelle|paypal|apple\s?pay|cash)\b/i;
+
+/**
+ * The confirmation a method requires, resolving the seller's explicit choice
+ * first and falling back to a smart default: a method with a network, or a
+ * crypto-sounding label, confirms by transaction hash; Cash App / Venmo /
+ * Zelle / PayPal style labels (and anything unrecognized) confirm by
+ * screenshot upload. Use this everywhere instead of reading
+ * method.confirmation directly.
+ */
+export function methodConfirmation(m: PaymentMethod): "hash" | "screenshot" {
+  if (m.confirmation === "hash" || m.confirmation === "screenshot")
+    return m.confirmation;
+  if (m.network?.trim()) return "hash";
+  const label = m.label ?? "";
+  if (CRYPTO_METHOD_LABEL.test(label)) return "hash";
+  if (SCREENSHOT_METHOD_LABEL.test(label)) return "screenshot";
+  return "screenshot";
 }
 
 export interface Block {
