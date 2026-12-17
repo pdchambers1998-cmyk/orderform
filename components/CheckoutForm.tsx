@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import { isManifestTheme, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
   formatMoney,
   type Block,
@@ -50,6 +51,7 @@ export default function CheckoutForm({
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
+  const manifest = isManifestTheme(theme);
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
   const [buyerName, setBuyerName] = useState("");
   const [buyerContact, setBuyerContact] = useState("");
@@ -193,18 +195,22 @@ export default function CheckoutForm({
     }
   }
 
-  const cardStyle: React.CSSProperties = {
-    borderRadius: theme.block_radius,
-    ...(theme.block_border_style === "shadow"
-      ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
-      : theme.block_border_style === "solid"
-        ? { border: "1px solid rgba(0,0,0,0.15)" }
-        : theme.block_border_style === "dashed"
-          ? { border: "1.5px dashed rgba(0,0,0,0.30)" }
-          : {}),
-  };
-  const cardCls = "bg-white text-neutral-900 p-5";
-  const inputCls = "mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
+  const cardStyle: React.CSSProperties = manifest
+    ? MANIFEST_CARD_STYLE
+    : {
+        borderRadius: theme.block_radius,
+        ...(theme.block_border_style === "shadow"
+          ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
+          : theme.block_border_style === "solid"
+            ? { border: "1px solid rgba(0,0,0,0.15)" }
+            : theme.block_border_style === "dashed"
+              ? { border: "1.5px dashed rgba(0,0,0,0.30)" }
+              : {}),
+      };
+  const cardCls = manifest ? "text-neutral-900 p-5" : "bg-white text-neutral-900 p-5";
+  const inputCls = manifest
+    ? "mt-1 w-full rounded-xl border-2 border-[#12263A] px-3 py-2 bg-[#FFF6E8] text-neutral-900"
+    : "mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
 
   function renderFieldBlock(block: Block) {
     const value = answers[block.id];
@@ -404,7 +410,7 @@ export default function CheckoutForm({
               <button
                 type="button"
                 onClick={applyCoupon}
-                className="shrink-0 rounded-lg px-4 py-2 font-semibold text-white"
+                className={`shrink-0 px-4 py-2 font-semibold text-white ${manifest ? "mf-btn" : "rounded-lg"}`}
                 style={{ backgroundColor: accent }}
               >
                 Apply
@@ -495,7 +501,7 @@ export default function CheckoutForm({
         <button
           type="submit"
           disabled={busy}
-          className="mt-3 w-full rounded-xl py-3 font-semibold text-white disabled:opacity-50"
+          className={`mt-3 w-full py-3 font-semibold text-white disabled:opacity-50 ${manifest ? "mf-btn" : "rounded-xl"}`}
           style={{ backgroundColor: accent }}
         >
           {busy ? "Placing order..." : "Place order"}

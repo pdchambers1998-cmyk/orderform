@@ -4,7 +4,8 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/sup
 import PublicOrderForm from "@/components/PublicOrderForm";
 import Storefront from "@/components/Storefront";
 import SetupNotice from "@/components/SetupNotice";
-import { backgroundCss, FONT_STACKS, isDarkBackground } from "@/lib/themes";
+import { backgroundCss, FONT_STACKS, isDarkBackground, isManifestTheme } from "@/lib/themes";
+import { ManifestTitle } from "@/components/Manifest";
 import { DEFAULT_THEME, formMode, type EzForm, type Product, type Promotion, type ShippingOption } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -83,14 +84,19 @@ export default async function PublicFormPage({
         </div>
       ) : (
         <div className="mx-auto w-full max-w-xl px-4 py-8">
-          {!hasHeaderBlock && (
-            <header className="mb-6">
-              <h1 className="text-2xl font-bold tracking-tight">{typedForm.title}</h1>
-              {typedForm.description && (
-                <p className="mt-2 whitespace-pre-wrap opacity-80">{typedForm.description}</p>
-              )}
-            </header>
-          )}
+          {!hasHeaderBlock &&
+            (isManifestTheme(theme) ? (
+              <header className="mb-6">
+                <ManifestTitle title={typedForm.title} description={typedForm.description} size="text-3xl" />
+              </header>
+            ) : (
+              <header className="mb-6">
+                <h1 className="text-2xl font-bold tracking-tight">{typedForm.title}</h1>
+                {typedForm.description && (
+                  <p className="mt-2 whitespace-pre-wrap opacity-80">{typedForm.description}</p>
+                )}
+              </header>
+            ))}
           <PublicOrderForm
             form={typedForm}
             products={productRows}

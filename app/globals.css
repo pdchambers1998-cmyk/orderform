@@ -2,8 +2,88 @@
 
 @theme inline {
   --font-sans: var(--font-geist-sans);
+  /* Manifest design system (DESIGN.md): Fraunces poster serif + Nunito body. */
+  --font-display: var(--font-fraunces);
+  --font-body: var(--font-nunito);
 }
 
 body {
   font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* ------------------------------------------------------------------ */
+/* Manifest signature treatments (DESIGN.md). Only applied when a      */
+/* form's theme carries signature: "manifest".                         */
+/* ------------------------------------------------------------------ */
+
+/* Pill button with a hard offset shadow that compresses on press. */
+.mf-btn {
+  border: 2px solid #12263a;
+  border-radius: 9999px;
+  box-shadow: 3px 3px 0 #12263a;
+  transition:
+    transform 80ms ease,
+    box-shadow 80ms ease;
+}
+.mf-btn:hover:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 2px 2px 0 #12263a;
+}
+.mf-btn:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 0 0 0 #12263a;
+}
+
+/* Small pill chip (variant pickers, category filters) in Manifest style. */
+.mf-chip {
+  border: 2px solid #12263a;
+  border-radius: 9999px;
+  transition:
+    transform 80ms ease,
+    box-shadow 80ms ease;
+}
+.mf-chip-on {
+  box-shadow: 2px 2px 0 #12263a;
+}
+
+/* Rubber-stamp badge: rotated, double-ring look via outline. */
+.mf-stamp {
+  display: inline-block;
+  border: 2.5px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 7px;
+  font-family: var(--font-nunito), system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  background: rgba(255, 246, 232, 0.92);
+  box-shadow: inset 0 0 0 1px rgba(255, 246, 232, 0.9);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Dashed tear-line, like the perforated edge of a paper manifest. */
+.mf-tear {
+  border-top: 2px dashed rgba(18, 38, 58, 0.35);
+}
+
+/* Ticker marquee (landing page). */
+@keyframes mf-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.mf-marquee-track {
+  display: inline-flex;
+  white-space: nowrap;
+  animation: mf-marquee 28s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mf-marquee-track {
+    animation: none;
+  }
 }
