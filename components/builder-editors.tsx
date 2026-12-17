@@ -1,0 +1,814 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { getBrowserSupabase } from "@/lib/supabase/client";
+import { THEME_PRESETS } from "@/lib/themes";
+import {
+  FIELD_BLOCK_TYPES,
+  SINGLETON_BLOCKS,
+  uid,
+  type Block,
+  type BlockType,
+  type Coupon,
+  type FormTheme,
+  type Product,
+  type ProductVariant,
+  type PricingTier,
+  type Promotion,
+  type ShippingOption,
+} from "@/lib/types";
+
+export type ProductDraft = Omit<Product, "id" | "form_id"> & { id?: string };
+export type ShippingDraft = Omit<ShippingOption, "id" | "form_id"> & { id?: string };
+export type CouponDraft = Omit<Coupon, "id" | "form_id" | "uses"> & { id?: string };
+export type PromoDraft = Omit<Promotion, "id" | "form_id"> & { id?: string };
+
+export const inputCls = "w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm";
+export const labelCls = "block text-sm font-medium";
+export const sectionCls = "rounded-xl bg-white p-5 shadow-sm";
+export const addBtnCls =
+  "rounded-lg bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-700";
+
+export function MoneyInput({
+  cents,
+  onChange,
+  placeholder,
+}: {
+  cents: number | null;
+  onChange: (cents: number | null) => void;
+  placeholder?: string;
+}) {
+  return (
+    <input
+      type="number"
+      min="0"
+      step="0.01"
+      value={cents == null ? "" : cents / 100}
+      placeholder={placeholder}
+      onChange={(e) =>
+        onChange(e.target.value === "" ? null : Math.round(Number(e.target.value) * 100))
+      }
+      className={inputCls}
+    />
+  );
+}
+
+// ------------------------------------------------------------------- blocks
+const BLOCK_LABELS: Record<BlockType, string> = {
+  form_header: "Form header",
+  products: "Product list",
+  moq_progress: "MOQ progress bar",
+  customer_info: "Customer info",
+  address: "Shipping address",
+  payment_instructions: "Payment instructions",
+  payment_proof: "Payment proof upload",
+  coupon: "Coupon code",
+  short_text: "Short text question",
+  long_text: "Long text question",
+  dropdown: "Dropdown question",
+  checkboxes: "Checkbox question",
+  radio: "Multiple choice question",
+  number: "Number question",
+  email: "Email question",
+  phone: "Phone question",
+};
+
+export function BlocksEditor({
+  blocks,
+  setBlocks,
+}: {
+  blocks: Block[];
+  setBlocks: (b: Block[]) => void;
+}) {
+  const dragIdx = useRef<number | null>(null);
+  const [addType, setAddType] = useState<BlockType>("short_text");
+
+  function update(id: string, patch: Partial<Block>) {
+    setBlocks(blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+  }
+  function addBlock() {
+    const base: Block = { id: uid(), type: addType };
+    if ((FIELD_BLOCK_TYPES as string[]).includes(addType)) {
+      base.label = "";
+      base.required = false;
+      base.options = [];
+    }
+    if (addType === "form_header") {
+      base.heading = "";
+      base.subheading = "";
+    }
+    if (addType === "payment_instructions") base.text = "";
+    if (addType === "payment_proof") {
+      base.required = false;
+      base.instructions = "";
+    }
+    setBlocks([...blocks, base]);
+  }
+  function move(from: number, to: number) {
+    if (to < 0 || to >= blocks.length) return;
+    const copy = [...blocks];
+    const [item] = copy.splice(from, 1);
+    copy.splice(to, 0, item);
+    setBlocks(copy);
+  }
+
+  const presentSingletons = new Set(
+    blocks.filter((b) => (SINGLETON_BLOCKS as string[]).includes(b.type)).map((b) => b.type),
+  );
+
+  return (
+    <section className={sectionCls}>
+      <h2 className="font-semibold">Form blocks</h2>
+      <p className="mt-1 text-sm text-neutral-500">
+        The form is built from blocks, top to bottom. Drag a block by its handle to reorder.
+      </p>
+      <div className="mt-4 space-y-3">
+        {blocks.map((block, idx) => (
+          <div
+            key={block.id}
+            draggable
+            onDragStart={() => (dragIdx.current = idx)}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (dragIdx.current != null && dragIdx.current !== idx) {
+                move(dragIdx.current, idx);
+                dragIdx.current = idx;
+              }
+            }}
+            onDragEnd={() => (dragIdx.current = null)}
+            className="rounded-lg border border-neutral-200 bg-neutral-50 p-4"
+          >
+            <div className="flex items-center gap-2">
+              <span className="cursor-grab select-none text-neutral-400" title="Drag to reorder">
+                ⠿
+              </span>
+              <span className="rounded bg-neutral-900 px-2 py-0.5 text-xs font-semibold text-white">
+                {BLOCK_LABELS[block.type]}
+              </span>
+              <span className="flex-1" />
+              <button onClick={() => move(idx, idx - 1)} className="px-1 text-sm">↑</button>
+              <button onClick={() => move(idx, idx + 1)} className="px-1 text-sm">↓</button>
+              <button
+                onClick={() => setBlocks(blocks.filter((b) => b.id !== block.id))}
+                className="px-1 text-sm font-medium text-red-600"
+              >
+                Remove
+              </button>
+            </div>
+
+            {block.type === "form_header" && (
+              <div className="mt-3 grid gap-3">
+                <label className={labelCls}>
+                  Heading (blank = form title)
+                  <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} />
+                </label>
+                <label className={labelCls}>
+                  Subheading
+                  <input value={block.subheading ?? ""} onChange={(e) => update(block.id, { subheading: e.target.value })} className={inputCls} />
+                </label>
+                <label className={labelCls}>
+                  Header image URL
+                  <input value={block.image_url ?? ""} onChange={(e) => update(block.id, { image_url: e.target.value })} className={inputCls} placeholder="https://..." />
+                </label>
+              </div>
+            )}
+
+            {block.type === "payment_instructions" && (
+              <label className={`${labelCls} mt-3`}>
+                Instructions (your Venmo, Zelle, crypto addresses, deadlines)
+                <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={4} className={inputCls} placeholder="Pay within 24 hours: Venmo @you, Zelle you@email.com..." />
+              </label>
+            )}
+
+            {block.type === "payment_proof" && (
+              <div className="mt-3 grid gap-3">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input type="checkbox" checked={Boolean(block.required)} onChange={(e) => update(block.id, { required: e.target.checked })} className="h-4 w-4" />
+                  Buyer must upload proof before ordering
+                </label>
+                <label className={labelCls}>
+                  Instructions
+                  <input value={block.instructions ?? ""} onChange={(e) => update(block.id, { instructions: e.target.value })} className={inputCls} placeholder="Upload a screenshot of your payment" />
+                </label>
+              </div>
+            )}
+
+            {(FIELD_BLOCK_TYPES as string[]).includes(block.type) && (
+              <div className="mt-3 grid gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    value={block.label ?? ""}
+                    onChange={(e) => update(block.id, { label: e.target.value })}
+                    className={`${inputCls} flex-1`}
+                    placeholder="Question label"
+                  />
+                  <label className="flex items-center gap-1 text-sm">
+                    <input type="checkbox" checked={Boolean(block.required)} onChange={(e) => update(block.id, { required: e.target.checked })} className="h-4 w-4" />
+                    Required
+                  </label>
+                </div>
+                {(block.type === "dropdown" || block.type === "checkboxes" || block.type === "radio") && (
+                  <label className={labelCls}>
+                    Options (one per line)
+                    <textarea
+                      value={(block.options ?? []).join("\n")}
+                      onChange={(e) => update(block.id, { options: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })}
+                      rows={3}
+                      className={inputCls}
+                    />
+                  </label>
+                )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className={labelCls}>
+                    Placeholder
+                    <input value={block.placeholder ?? ""} onChange={(e) => update(block.id, { placeholder: e.target.value })} className={inputCls} />
+                  </label>
+                  <label className={labelCls}>
+                    Help text
+                    <input value={block.help_text ?? ""} onChange={(e) => update(block.id, { help_text: e.target.value })} className={inputCls} />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {block.type === "products" && (
+              <p className="mt-2 text-sm text-neutral-500">Your product list (edited in the Products section below).</p>
+            )}
+            {block.type === "moq_progress" && (
+              <p className="mt-2 text-sm text-neutral-500">Shows buyers a progress bar toward the minimum order quantity set in Settings.</p>
+            )}
+            {block.type === "customer_info" && (
+              <p className="mt-2 text-sm text-neutral-500">Name, contact (Telegram, email, or phone), and an optional notes field. Always required.</p>
+            )}
+            {block.type === "address" && (
+              <p className="mt-2 text-sm text-neutral-500">Standard shipping address fields. All fields required.</p>
+            )}
+            {block.type === "coupon" && (
+              <p className="mt-2 text-sm text-neutral-500">Lets buyers enter a discount code (codes are managed in the Coupons section).</p>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <select value={addType} onChange={(e) => setAddType(e.target.value as BlockType)} className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm">
+          <optgroup label="Form sections">
+            {SINGLETON_BLOCKS.map((t) => (
+              <option key={t} value={t} disabled={presentSingletons.has(t)}>
+                {BLOCK_LABELS[t]}{presentSingletons.has(t) ? " (already added)" : ""}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Questions">
+            {FIELD_BLOCK_TYPES.map((t) => (
+              <option key={t} value={t}>{BLOCK_LABELS[t]}</option>
+            ))}
+          </optgroup>
+        </select>
+        <button onClick={addBlock} className={addBtnCls}>Add block</button>
+      </div>
+    </section>
+  );
+}
+
+// ----------------------------------------------------------------- products
+export function ProductsEditor({
+  userId,
+  products,
+  setProducts,
+  onError,
+}: {
+  userId: string;
+  products: ProductDraft[];
+  setProducts: (p: ProductDraft[]) => void;
+  onError: (msg: string) => void;
+}) {
+  function update(idx: number, patch: Partial<ProductDraft>) {
+    setProducts(products.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
+  }
+  function addVariant(idx: number) {
+    const p = products[idx];
+    update(idx, {
+      variants: [...p.variants, { id: uid(), name: "", price_cents: p.price_cents } as ProductVariant],
+    });
+  }
+  function addTier(idx: number) {
+    const p = products[idx];
+    update(idx, {
+      pricing_tiers: [...p.pricing_tiers, { min_qty: 5, price_cents: p.price_cents } as PricingTier],
+    });
+  }
+  async function uploadPhoto(idx: number, file: File) {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    const path = `${userId}/${uid()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const { error } = await supabase.storage.from("product-images").upload(path, file);
+    if (error) {
+      onError(`Photo upload failed: ${error.message}`);
+      return;
+    }
+    const { data } = supabase.storage.from("product-images").getPublicUrl(path);
+    update(idx, { image_url: data.publicUrl });
+  }
+
+  return (
+    <section className={sectionCls}>
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold">Products</h2>
+        <button
+          onClick={() =>
+            setProducts([
+              ...products,
+              {
+                name: "", description: "", image_url: "", label: "",
+                price_cents: 0, compare_at_cents: null, sale_price_cents: null,
+                sale_ends_at: null, variants: [], pricing_tiers: [],
+                stock_quantity: null, sort_order: products.length, is_active: true,
+              },
+            ])
+          }
+          className={addBtnCls}
+        >
+          Add product
+        </button>
+      </div>
+      <div className="mt-4 space-y-4">
+        {products.length === 0 && (
+          <p className="text-sm text-neutral-500">No products yet.</p>
+        )}
+        {products.map((p, idx) => (
+          <div key={idx} className="rounded-lg border border-neutral-200 p-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className={labelCls}>
+                Name
+                <input value={p.name} onChange={(e) => update(idx, { name: e.target.value })} className={inputCls} placeholder="KLOW 80 kit" />
+              </label>
+              <label className={labelCls}>
+                Label / badge (optional)
+                <input value={p.label ?? ""} onChange={(e) => update(idx, { label: e.target.value })} className={inputCls} placeholder="Best seller" />
+              </label>
+            </div>
+            <label className={`${labelCls} mt-3`}>
+              Description
+              <input value={p.description ?? ""} onChange={(e) => update(idx, { description: e.target.value })} className={inputCls} />
+            </label>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <label className={labelCls}>
+                Price (USD)
+                <MoneyInput cents={p.price_cents} onChange={(c) => update(idx, { price_cents: c ?? 0 })} />
+              </label>
+              <label className={labelCls}>
+                Sale price (optional)
+                <MoneyInput cents={p.sale_price_cents} onChange={(c) => update(idx, { sale_price_cents: c })} placeholder="No sale" />
+              </label>
+              <label className={labelCls}>
+                Compare-at price (the struck-through &quot;was&quot;)
+                <MoneyInput cents={p.compare_at_cents} onChange={(c) => update(idx, { compare_at_cents: c })} placeholder="None" />
+              </label>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <label className={labelCls}>
+                Sale ends (optional, shows a countdown)
+                <input
+                  type="datetime-local"
+                  value={p.sale_ends_at ? p.sale_ends_at.slice(0, 16) : ""}
+                  onChange={(e) =>
+                    update(idx, { sale_ends_at: e.target.value ? new Date(e.target.value).toISOString() : null })
+                  }
+                  className={inputCls}
+                />
+              </label>
+              <label className={labelCls}>
+                Stock quantity (blank = unlimited)
+                <input
+                  type="number" min="0"
+                  value={p.stock_quantity ?? ""}
+                  onChange={(e) => update(idx, { stock_quantity: e.target.value === "" ? null : Number(e.target.value) })}
+                  className={inputCls}
+                />
+              </label>
+              <label className={labelCls}>
+                Photo
+                <input
+                  type="file" accept="image/*"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadPhoto(idx, f); }}
+                  className={inputCls}
+                />
+                {p.image_url ? (
+                  <span className="mt-1 block truncate text-xs text-emerald-700">Photo set</span>
+                ) : (
+                  <span className="mt-1 block text-xs text-neutral-500">Optional. No photo shows a clean placeholder card.</span>
+                )}
+              </label>
+            </div>
+
+            <div className="mt-3 grid gap-4 lg:grid-cols-2">
+              <div>
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium">Variants / options</p>
+                  <button onClick={() => addVariant(idx)} className="text-sm font-medium text-emerald-700 underline">Add variant</button>
+                </div>
+                {p.variants.map((v, vIdx) => (
+                  <div key={v.id} className="mt-2 flex gap-2">
+                    <input value={v.name} onChange={(e) => update(idx, { variants: p.variants.map((x, j) => (j === vIdx ? { ...x, name: e.target.value } : x)) })} className={inputCls} placeholder="500 mg" />
+                    <div className="max-w-32 flex-1">
+                      <MoneyInput cents={v.price_cents} onChange={(c) => update(idx, { variants: p.variants.map((x, j) => (j === vIdx ? { ...x, price_cents: c ?? 0 } : x)) })} />
+                    </div>
+                    <button onClick={() => update(idx, { variants: p.variants.filter((_, j) => j !== vIdx) })} className="px-2 text-sm text-red-600">Remove</button>
+                  </div>
+                ))}
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium">Bulk pricing tiers</p>
+                  <button onClick={() => addTier(idx)} className="text-sm font-medium text-emerald-700 underline">Add tier</button>
+                </div>
+                {p.pricing_tiers.map((t, tIdx) => (
+                  <div key={tIdx} className="mt-2 flex items-center gap-2">
+                    <span className="text-sm text-neutral-500">Buy</span>
+                    <input type="number" min="2" value={t.min_qty} onChange={(e) => update(idx, { pricing_tiers: p.pricing_tiers.map((x, j) => (j === tIdx ? { ...x, min_qty: Number(e.target.value) } : x)) })} className={`${inputCls} max-w-20`} />
+                    <span className="text-sm text-neutral-500">+ at</span>
+                    <div className="max-w-32 flex-1">
+                      <MoneyInput cents={t.price_cents} onChange={(c) => update(idx, { pricing_tiers: p.pricing_tiers.map((x, j) => (j === tIdx ? { ...x, price_cents: c ?? 0 } : x)) })} />
+                    </div>
+                    <span className="text-sm text-neutral-500">each</span>
+                    <button onClick={() => update(idx, { pricing_tiers: p.pricing_tiers.filter((_, j) => j !== tIdx) })} className="px-2 text-sm text-red-600">Remove</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-3 flex items-center justify-between">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={p.is_active} onChange={(e) => update(idx, { is_active: e.target.checked })} className="h-4 w-4" />
+                Active (visible to buyers)
+              </label>
+              <button onClick={() => setProducts(products.filter((_, i) => i !== idx))} className="text-sm font-medium text-red-600">
+                Remove product
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ----------------------------------------------------------------- shipping
+export function ShippingEditor({
+  options,
+  setOptions,
+}: {
+  options: ShippingDraft[];
+  setOptions: (o: ShippingDraft[]) => void;
+}) {
+  function update(idx: number, patch: Partial<ShippingDraft>) {
+    setOptions(options.map((o, i) => (i === idx ? { ...o, ...patch } : o)));
+  }
+  return (
+    <section className={sectionCls}>
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold">Shipping options</h2>
+        <button
+          onClick={() => setOptions([...options, { name: "", description: "", price_cents: 0, sort_order: options.length, is_active: true }])}
+          className={addBtnCls}
+        >
+          Add option
+        </button>
+      </div>
+      <p className="mt-1 text-sm text-neutral-500">Buyers pick one at checkout. Leave empty for no shipping choice (for example, local pickup arranged by DM).</p>
+      <div className="mt-4 space-y-3">
+        {options.map((o, idx) => (
+          <div key={idx} className="flex flex-wrap items-end gap-2 rounded-lg border border-neutral-200 p-3">
+            <label className={`${labelCls} flex-1 min-w-40`}>
+              Name
+              <input value={o.name} onChange={(e) => update(idx, { name: e.target.value })} className={inputCls} placeholder="Standard shipping" />
+            </label>
+            <label className={`${labelCls} flex-1 min-w-40`}>
+              Description
+              <input value={o.description ?? ""} onChange={(e) => update(idx, { description: e.target.value })} className={inputCls} placeholder="3-5 business days" />
+            </label>
+            <label className={`${labelCls} w-32`}>
+              Price (USD)
+              <MoneyInput cents={o.price_cents} onChange={(c) => update(idx, { price_cents: c ?? 0 })} />
+            </label>
+            <button onClick={() => setOptions(options.filter((_, i) => i !== idx))} className="px-2 py-2 text-sm font-medium text-red-600">Remove</button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ coupons
+export function CouponsEditor({
+  coupons,
+  setCoupons,
+}: {
+  coupons: CouponDraft[];
+  setCoupons: (c: CouponDraft[]) => void;
+}) {
+  function update(idx: number, patch: Partial<CouponDraft>) {
+    setCoupons(coupons.map((c, i) => (i === idx ? { ...c, ...patch } : c)));
+  }
+  return (
+    <section className={sectionCls}>
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold">Coupons</h2>
+        <button
+          onClick={() => setCoupons([...coupons, { code: "", kind: "percent", value: 10, min_subtotal_cents: null, max_uses: null, expires_at: null, is_active: true }])}
+          className={addBtnCls}
+        >
+          Add coupon
+        </button>
+      </div>
+      <div className="mt-4 space-y-3">
+        {coupons.map((c, idx) => (
+          <div key={idx} className="rounded-lg border border-neutral-200 p-3">
+            <div className="grid gap-3 sm:grid-cols-4">
+              <label className={labelCls}>
+                Code
+                <input value={c.code} onChange={(e) => update(idx, { code: e.target.value.toUpperCase() })} className={inputCls} placeholder="GROUP10" />
+              </label>
+              <label className={labelCls}>
+                Type
+                <select value={c.kind} onChange={(e) => update(idx, { kind: e.target.value as "percent" | "fixed" })} className={inputCls}>
+                  <option value="percent">Percent off</option>
+                  <option value="fixed">Fixed amount off</option>
+                </select>
+              </label>
+              <label className={labelCls}>
+                {c.kind === "percent" ? "Percent (1-100)" : "Amount (USD)"}
+                {c.kind === "percent" ? (
+                  <input type="number" min="1" max="100" value={c.value} onChange={(e) => update(idx, { value: Number(e.target.value) })} className={inputCls} />
+                ) : (
+                  <MoneyInput cents={c.value} onChange={(v) => update(idx, { value: v ?? 0 })} />
+                )}
+              </label>
+              <label className={labelCls}>
+                Min subtotal (USD, optional)
+                <MoneyInput cents={c.min_subtotal_cents} onChange={(v) => update(idx, { min_subtotal_cents: v })} placeholder="None" />
+              </label>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <label className={labelCls}>
+                Max uses (optional)
+                <input type="number" min="1" value={c.max_uses ?? ""} onChange={(e) => update(idx, { max_uses: e.target.value === "" ? null : Number(e.target.value) })} className={inputCls} />
+              </label>
+              <label className={labelCls}>
+                Expires (optional)
+                <input type="datetime-local" value={c.expires_at ? c.expires_at.slice(0, 16) : ""} onChange={(e) => update(idx, { expires_at: e.target.value ? new Date(e.target.value).toISOString() : null })} className={inputCls} />
+              </label>
+              <div className="flex items-end justify-between pb-1">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={c.is_active} onChange={(e) => update(idx, { is_active: e.target.checked })} className="h-4 w-4" />
+                  Active
+                </label>
+                <button onClick={() => setCoupons(coupons.filter((_, i) => i !== idx))} className="text-sm font-medium text-red-600">Remove</button>
+              </div>
+            </div>
+          </div>
+        ))}
+        {coupons.length === 0 && <p className="text-sm text-neutral-500">No coupons.</p>}
+      </div>
+    </section>
+  );
+}
+
+// --------------------------------------------------------------- promotions
+export function PromotionsEditor({
+  promotions,
+  setPromotions,
+  products,
+}: {
+  promotions: PromoDraft[];
+  setPromotions: (p: PromoDraft[]) => void;
+  products: ProductDraft[];
+}) {
+  function update(idx: number, patch: Partial<PromoDraft>) {
+    setPromotions(promotions.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
+  }
+  function updateConfig(idx: number, patch: Partial<PromoDraft["config"]>) {
+    const p = promotions[idx];
+    update(idx, { config: { ...p.config, ...patch } });
+  }
+  const namedProducts = products.filter((p) => p.id);
+  return (
+    <section className={sectionCls}>
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold">Promotions</h2>
+        <button
+          onClick={() => setPromotions([...promotions, { name: "", kind: "product_percent", config: { percent: 10 }, excluded_product_ids: [], is_active: true }])}
+          className={addBtnCls}
+        >
+          Add promotion
+        </button>
+      </div>
+      <p className="mt-1 text-sm text-neutral-500">
+        Promotions apply automatically. Note: product targeting needs saved products, so add products and save once before targeting them here.
+      </p>
+      <div className="mt-4 space-y-3">
+        {promotions.map((p, idx) => (
+          <div key={idx} className="rounded-lg border border-neutral-200 p-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className={labelCls}>
+                Name (shown to buyers)
+                <input value={p.name} onChange={(e) => update(idx, { name: e.target.value })} className={inputCls} placeholder="Buy 2 get 1 free" />
+              </label>
+              <label className={labelCls}>
+                Type
+                <select value={p.kind} onChange={(e) => update(idx, { kind: e.target.value as PromoDraft["kind"] })} className={inputCls}>
+                  <option value="product_percent">Percent off one product</option>
+                  <option value="buy_x_get_y">Buy X get Y</option>
+                  <option value="bundle">Bundle price</option>
+                </select>
+              </label>
+              <label className={labelCls}>
+                Excluded products (never discounted by this promo)
+                <select
+                  multiple
+                  value={p.excluded_product_ids ?? []}
+                  onChange={(e) => update(idx, { excluded_product_ids: Array.from(e.target.selectedOptions).map((o) => o.value) })}
+                  className={inputCls}
+                >
+                  {namedProducts.map((prod) => (
+                    <option key={prod.id} value={prod.id}>{prod.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {p.kind === "product_percent" && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className={labelCls}>
+                  Product
+                  <select value={p.config.product_id ?? ""} onChange={(e) => updateConfig(idx, { product_id: e.target.value })} className={inputCls}>
+                    <option value="">Select a saved product...</option>
+                    {namedProducts.map((prod) => (
+                      <option key={prod.id} value={prod.id}>{prod.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className={labelCls}>
+                  Percent off
+                  <input type="number" min="1" max="100" value={p.config.percent ?? 10} onChange={(e) => updateConfig(idx, { percent: Number(e.target.value) })} className={inputCls} />
+                </label>
+              </div>
+            )}
+            {p.kind === "buy_x_get_y" && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-4">
+                <label className={labelCls}>
+                  Product
+                  <select value={p.config.product_id ?? ""} onChange={(e) => updateConfig(idx, { product_id: e.target.value })} className={inputCls}>
+                    <option value="">Select a saved product...</option>
+                    {namedProducts.map((prod) => (
+                      <option key={prod.id} value={prod.id}>{prod.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className={labelCls}>
+                  Buy quantity
+                  <input type="number" min="1" value={p.config.buy_qty ?? 2} onChange={(e) => updateConfig(idx, { buy_qty: Number(e.target.value) })} className={inputCls} />
+                </label>
+                <label className={labelCls}>
+                  Get quantity
+                  <input type="number" min="1" value={p.config.get_qty ?? 1} onChange={(e) => updateConfig(idx, { get_qty: Number(e.target.value) })} className={inputCls} />
+                </label>
+                <label className={labelCls}>
+                  Get discount % (100 = free)
+                  <input type="number" min="1" max="100" value={p.config.get_percent ?? 100} onChange={(e) => updateConfig(idx, { get_percent: Number(e.target.value) })} className={inputCls} />
+                </label>
+              </div>
+            )}
+            {p.kind === "bundle" && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className={labelCls}>
+                  Products in the bundle
+                  <select
+                    multiple
+                    value={p.config.product_ids ?? []}
+                    onChange={(e) => updateConfig(idx, { product_ids: Array.from(e.target.selectedOptions).map((o) => o.value) })}
+                    className={inputCls}
+                  >
+                    {namedProducts.map((prod) => (
+                      <option key={prod.id} value={prod.id}>{prod.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className={labelCls}>
+                  Bundle price for one of each (USD)
+                  <MoneyInput cents={p.config.bundle_price_cents ?? null} onChange={(c) => updateConfig(idx, { bundle_price_cents: c ?? undefined })} />
+                </label>
+              </div>
+            )}
+            <div className="mt-3 flex items-center justify-between">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={p.is_active} onChange={(e) => update(idx, { is_active: e.target.checked })} className="h-4 w-4" />
+                Active
+              </label>
+              <button onClick={() => setPromotions(promotions.filter((_, i) => i !== idx))} className="text-sm font-medium text-red-600">Remove</button>
+            </div>
+          </div>
+        ))}
+        {promotions.length === 0 && <p className="text-sm text-neutral-500">No promotions.</p>}
+      </div>
+    </section>
+  );
+}
+
+// -------------------------------------------------------------------- theme
+export function ThemeEditor({
+  theme,
+  setTheme,
+}: {
+  theme: FormTheme;
+  setTheme: (t: FormTheme) => void;
+}) {
+  function update(patch: Partial<FormTheme>) {
+    setTheme({ ...theme, ...patch });
+  }
+  return (
+    <section className={sectionCls}>
+      <h2 className="font-semibold">Theme and branding</h2>
+      <div className="mt-4">
+        <p className={labelCls}>Preset themes</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {THEME_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              onClick={() => setTheme({ ...preset.theme })}
+              className={`rounded-full border px-3 py-1.5 text-sm font-medium ${
+                theme.preset === preset.id
+                  ? "border-neutral-900 bg-neutral-900 text-white"
+                  : "border-neutral-300 hover:bg-neutral-100"
+              }`}
+            >
+              {preset.name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        <label className={labelCls}>
+          Accent color
+          <input type="color" value={theme.primary_color} onChange={(e) => update({ primary_color: e.target.value })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
+        </label>
+        <label className={labelCls}>
+          Font
+          <select value={theme.font} onChange={(e) => update({ font: e.target.value })} className={inputCls}>
+            <option value="sans">Sans</option>
+            <option value="serif">Serif</option>
+            <option value="rounded">Rounded</option>
+            <option value="mono">Mono</option>
+          </select>
+        </label>
+        <label className={labelCls}>
+          Card corners (px)
+          <input type="number" min="0" max="32" value={theme.block_radius} onChange={(e) => update({ block_radius: Number(e.target.value) })} className={inputCls} />
+        </label>
+      </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        <label className={labelCls}>
+          Page background
+          <select
+            value={theme.background.kind}
+            onChange={(e) => update({ background: { ...theme.background, kind: e.target.value as FormTheme["background"]["kind"] } })}
+            className={inputCls}
+          >
+            <option value="solid">Solid color</option>
+            <option value="gradient">Gradient</option>
+            <option value="pattern">Dot pattern</option>
+            <option value="texture">Texture</option>
+          </select>
+        </label>
+        <label className={labelCls}>
+          Background color
+          <input type="color" value={theme.background.value} onChange={(e) => update({ background: { ...theme.background, value: e.target.value } })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
+        </label>
+        {theme.background.kind === "gradient" && (
+          <label className={labelCls}>
+            Gradient end color
+            <input type="color" value={theme.background.value2 ?? "#ffffff"} onChange={(e) => update({ background: { ...theme.background, value2: e.target.value } })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
+          </label>
+        )}
+        <label className={labelCls}>
+          Block borders
+          <select value={theme.block_border_style} onChange={(e) => update({ block_border_style: e.target.value as FormTheme["block_border_style"] })} className={inputCls}>
+            <option value="shadow">Soft shadow</option>
+            <option value="solid">Solid border</option>
+            <option value="dashed">Dashed border</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+      </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className={labelCls}>
+          Header image URL (top banner)
+          <input value={theme.header_image_url ?? ""} onChange={(e) => update({ header_image_url: e.target.value })} className={inputCls} placeholder="https://..." />
+        </label>
+        <label className="flex items-end gap-2 pb-2 text-sm font-medium">
+          <input type="checkbox" checked={theme.powered_by} onChange={(e) => update({ powered_by: e.target.checked })} className="h-4 w-4" />
+          Show the &quot;Powered by OrderForm&quot; footer badge
+        </label>
+      </div>
+    </section>
+  );
+}
