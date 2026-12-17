@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { FormTheme } from "./types";
 
 export interface ThemePreset {
@@ -116,6 +117,20 @@ export const THEME_PRESETS: ThemePreset[] = [
       font: "rounded",
     },
   },
+  {
+    id: "manifest",
+    name: "Manifest (signature)",
+    theme: {
+      ...base,
+      preset: "manifest",
+      primary_color: "#E85D1F",
+      font: "manifest",
+      background: { kind: "solid", value: "#FFF6E8" },
+      block_border_style: "solid",
+      block_radius: 12,
+      signature: "manifest",
+    },
+  },
 ];
 
 export const FONT_STACKS: Record<string, string> = {
@@ -123,6 +138,9 @@ export const FONT_STACKS: Record<string, string> = {
   serif: "Georgia, 'Times New Roman', serif",
   rounded: "'Trebuchet MS', 'Segoe UI', system-ui, sans-serif",
   mono: "ui-monospace, 'SF Mono', Menlo, monospace",
+  // Manifest signature theme: Nunito body (Fraunces handles display text).
+  manifest: "var(--font-nunito), 'Nunito', 'Trebuchet MS', system-ui, sans-serif",
+  display: "var(--font-fraunces), 'Fraunces', Georgia, serif",
 };
 
 /** CSS background for the public page, from the theme's background setting. */
@@ -143,3 +161,35 @@ export function backgroundCss(theme: FormTheme): string {
 export function isDarkBackground(theme: FormTheme): boolean {
   return theme.preset === "midnight" || theme.preset === "holiday-halloween";
 }
+
+// ---------------------------------------------------------------------
+// Manifest: the signature design system (see DESIGN.md at project root).
+// "The loading dock, printed like a poster, organized like a card binder."
+// ---------------------------------------------------------------------
+
+export const MANIFEST = {
+  ink: "#12263A", // deep dock navy: borders, text, hard shadows
+  paper: "#FFF6E8", // warm cream: page + card surface
+  safety: "#E85D1F", // safety orange: primary action
+  gold: "#C9932B", // stamp gold: sale stamps, title rule
+  signal: "#2E9E5B", // signal green: in stock / minimum met / load fill
+  sky: "#DCEFFF", // sky wash: card art panel
+  danger: "#C22F2F", // last call red
+} as const;
+
+/**
+ * True when the theme carries the Manifest signature. The preset id is
+ * accepted as a fallback so a form that saved the preset before the
+ * `signature` field existed still gets the treatments.
+ */
+export function isManifestTheme(theme: FormTheme): boolean {
+  return theme.signature === "manifest" || theme.preset === "manifest";
+}
+
+/** Card chrome for Manifest blocks/cards: 2px ink border + hard offset shadow. */
+export const MANIFEST_CARD_STYLE: CSSProperties = {
+  backgroundColor: MANIFEST.paper,
+  border: `2px solid ${MANIFEST.ink}`,
+  borderRadius: 12,
+  boxShadow: `4px 4px 0 ${MANIFEST.ink}`,
+};

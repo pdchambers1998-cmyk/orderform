@@ -68,12 +68,18 @@ export const FIELD_BLOCK_TYPES: FieldBlockType[] = [
 export interface FormTheme {
   preset: string;
   primary_color: string;
-  font: string; // 'sans' | 'serif' | 'rounded' | 'mono'
+  font: string; // 'sans' | 'serif' | 'rounded' | 'mono' | 'manifest'
   background: { kind: "solid" | "gradient" | "pattern" | "texture"; value: string; value2?: string };
   block_border_style: "solid" | "dashed" | "none" | "shadow";
   block_radius: number; // px
   header_image_url?: string;
   powered_by: boolean;
+  /**
+   * Signature design-system flag. When set (e.g. "manifest"), public pages
+   * switch on that system's component treatments (stamps, load bars, hard
+   * shadows) on top of the plain color/font theme. Absent = no treatments.
+   */
+  signature?: string;
 }
 
 export const DEFAULT_THEME: FormTheme = {

@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import CheckoutForm from "@/components/CheckoutForm";
+import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
   effectiveBasePrice,
   formatMoney,
@@ -41,6 +43,7 @@ export default function Storefront({
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
+  const manifest = isManifestTheme(theme);
   const [lines, setLines] = useState<Record<string, CartLine>>({});
   const [hydrated, setHydrated] = useState(false);
   const [query, setQuery] = useState("");
@@ -130,16 +133,18 @@ export default function Storefront({
     return lines[`${productId}:${variantId ?? "base"}`]?.quantity ?? 0;
   }
 
-  const cardStyle: React.CSSProperties = {
-    borderRadius: theme.block_radius,
-    ...(theme.block_border_style === "shadow"
-      ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
-      : theme.block_border_style === "solid"
-        ? { border: "1px solid rgba(0,0,0,0.15)" }
-        : theme.block_border_style === "dashed"
-          ? { border: "1.5px dashed rgba(0,0,0,0.30)" }
-          : {}),
-  };
+  const cardStyle: React.CSSProperties = manifest
+    ? MANIFEST_CARD_STYLE
+    : {
+        borderRadius: theme.block_radius,
+        ...(theme.block_border_style === "shadow"
+          ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
+          : theme.block_border_style === "solid"
+            ? { border: "1px solid rgba(0,0,0,0.15)" }
+            : theme.block_border_style === "dashed"
+              ? { border: "1.5px dashed rgba(0,0,0,0.30)" }
+              : {}),
+      };
 
   const headerBlock = form.blocks.find((b) => b.type === "form_header");
 
@@ -155,7 +160,7 @@ export default function Storefront({
         <button
           type="button"
           onClick={() => setView("store")}
-          className="mt-4 rounded-lg px-4 py-2 font-semibold text-white"
+          className={`mt-4 px-4 py-2 font-semibold text-white ${manifest ? "mf-btn" : "rounded-lg"}`}
           style={{ backgroundColor: accent }}
         >
           Back to the store
@@ -197,13 +202,23 @@ export default function Storefront({
           // eslint-disable-next-line @next/next/no-img-element
           <img src={headerBlock.image_url} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
         )}
-        <h1 className="text-3xl font-bold tracking-tight">
-          {headerBlock?.heading || form.title}
-        </h1>
-        {(headerBlock?.subheading || form.description) && (
-          <p className="mt-2 whitespace-pre-wrap opacity-80">
-            {headerBlock?.subheading || form.description}
-          </p>
+        {manifest ? (
+          <ManifestTitle
+            title={headerBlock?.heading || form.title}
+            description={headerBlock?.subheading || form.description}
+            size="text-4xl"
+          />
+        ) : (
+          <>
+            <h1 className="text-3xl font-bold tracking-tight">
+              {headerBlock?.heading || form.title}
+            </h1>
+            {(headerBlock?.subheading || form.description) && (
+              <p className="mt-2 whitespace-pre-wrap opacity-80">
+                {headerBlock?.subheading || form.description}
+              </p>
+            )}
+          </>
         )}
       </header>
 
@@ -212,18 +227,24 @@ export default function Storefront({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search products..."
-          className="w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-neutral-900 shadow-sm sm:max-w-xs"
+          className={
+            manifest
+              ? "w-full rounded-full border-2 border-[#12263A] bg-[#FFF6E8] px-4 py-2.5 text-neutral-900 sm:max-w-xs"
+              : "w-full rounded-full border border-neutral-300 bg-white px-4 py-2.5 text-neutral-900 shadow-sm sm:max-w-xs"
+          }
         />
         {categories.length > 0 && (
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => setCategory(null)}
-              className="rounded-full border px-3.5 py-1.5 text-sm font-medium"
+              className={`rounded-full px-3.5 py-1.5 text-sm font-medium ${manifest ? `mf-chip bg-[#FFF6E8] ${category === null ? "mf-chip-on" : ""}` : "border"}`}
               style={
                 category === null
                   ? { backgroundColor: accent, borderColor: accent, color: "#fff" }
-                  : { backgroundColor: "#fff", borderColor: "rgba(0,0,0,0.15)", color: "#171717" }
+                  : manifest
+                    ? undefined
+                    : { backgroundColor: "#fff", borderColor: "rgba(0,0,0,0.15)", color: "#171717" }
               }
             >
               All
@@ -233,11 +254,13 @@ export default function Storefront({
                 key={c}
                 type="button"
                 onClick={() => setCategory(category === c ? null : c)}
-                className="rounded-full border px-3.5 py-1.5 text-sm font-medium"
+                className={`rounded-full px-3.5 py-1.5 text-sm font-medium ${manifest ? `mf-chip bg-[#FFF6E8] ${category === c ? "mf-chip-on" : ""}` : "border"}`}
                 style={
                   category === c
                     ? { backgroundColor: accent, borderColor: accent, color: "#fff" }
-                    : { backgroundColor: "#fff", borderColor: "rgba(0,0,0,0.15)", color: "#171717" }
+                    : manifest
+                      ? undefined
+                      : { backgroundColor: "#fff", borderColor: "rgba(0,0,0,0.15)", color: "#171717" }
                 }
               >
                 {c}
@@ -262,6 +285,7 @@ export default function Storefront({
               now={now}
               accent={accent}
               cardStyle={cardStyle}
+              manifest={manifest}
               onOpen={() => setSelected(product)}
               onQuickAdd={() =>
                 setLine(
@@ -292,7 +316,7 @@ export default function Storefront({
       <button
         type="button"
         onClick={() => setCartOpen(true)}
-        className="fixed bottom-5 right-5 z-40 flex items-center gap-2 rounded-full px-5 py-3 font-semibold text-white shadow-xl"
+        className={`fixed bottom-5 right-5 z-40 flex items-center gap-2 rounded-full px-5 py-3 font-semibold text-white ${manifest ? "mf-btn" : "shadow-xl"}`}
         style={{ backgroundColor: accent }}
       >
         🛒 Cart
@@ -309,6 +333,7 @@ export default function Storefront({
           now={now}
           accent={accent}
           cardStyle={cardStyle}
+          manifest={manifest}
           qtyFor={qtyFor}
           onClose={() => setSelected(null)}
           onAdd={(variantId, qty) => {
@@ -437,7 +462,7 @@ export default function Storefront({
                   setCartOpen(false);
                   setView("checkout");
                 }}
-                className="mt-3 w-full rounded-xl py-3 font-semibold text-white disabled:opacity-50"
+                className={`mt-3 w-full py-3 font-semibold text-white disabled:opacity-50 ${manifest ? "mf-btn" : "rounded-xl"}`}
                 style={{ backgroundColor: accent }}
               >
                 Checkout
@@ -455,6 +480,7 @@ function StoreCard({
   now,
   accent,
   cardStyle,
+  manifest,
   onOpen,
   onQuickAdd,
 }: {
@@ -462,6 +488,7 @@ function StoreCard({
   now: Date;
   accent: string;
   cardStyle: React.CSSProperties;
+  manifest: boolean;
   onOpen: () => void;
   onQuickAdd: () => void;
 }) {
@@ -477,8 +504,16 @@ function StoreCard({
       : base;
 
   return (
-    <article className="flex flex-col overflow-hidden bg-white text-neutral-900" style={cardStyle}>
-      <button type="button" onClick={onOpen} className="block text-left">
+    <article
+      className={`${manifest ? "relative" : ""} flex flex-col overflow-hidden bg-white text-neutral-900`}
+      style={cardStyle}
+    >
+      {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
+      <button
+        type="button"
+        onClick={onOpen}
+        className={`block text-left ${manifest ? "bg-[#DCEFFF]" : ""}`}
+      >
         {product.image_url ? (
           <Image
             src={product.image_url}
@@ -489,7 +524,9 @@ function StoreCard({
             unoptimized={!product.image_url.includes("supabase.co")}
           />
         ) : (
-          <div className="flex aspect-[4/3] w-full items-center justify-center bg-neutral-100 text-5xl">
+          <div
+            className={`flex aspect-[4/3] w-full items-center justify-center text-5xl ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}
+          >
             📦
           </div>
         )}
@@ -516,7 +553,7 @@ function StoreCard({
             <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
           )}
         </button>
-        <div className="mt-auto pt-2.5">
+        <div className={manifest ? "mf-tear mt-auto pt-3" : "mt-auto pt-2.5"}>
           <p className="font-semibold" style={{ color: accent }}>
             {product.variants.length > 0 && (
               <span className="mr-1 text-xs font-normal text-neutral-400">from</span>
@@ -533,7 +570,19 @@ function StoreCard({
               </span>
             )}
           </p>
-          {soldOut ? (
+          {manifest ? (
+            soldOut ? null : product.stock_quantity != null && product.stock_quantity <= 25 ? (
+              <div className="mt-1.5">
+                <LoadBar
+                  value={product.stock_quantity}
+                  max={25}
+                  label={`Left ${product.stock_quantity}`}
+                />
+              </div>
+            ) : product.stock_quantity != null ? (
+              <p className="mt-0.5 text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
+            ) : null
+          ) : soldOut ? (
             <p className="mt-0.5 text-xs font-semibold text-red-600">Sold out</p>
           ) : product.stock_quantity != null ? (
             <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
@@ -542,7 +591,7 @@ function StoreCard({
             type="button"
             disabled={soldOut}
             onClick={onQuickAdd}
-            className="mt-2.5 w-full rounded-lg py-2 text-sm font-semibold text-white disabled:opacity-40"
+            className={`mt-2.5 w-full py-2 text-sm font-semibold text-white disabled:opacity-40 ${manifest ? "mf-btn" : "rounded-lg"}`}
             style={{ backgroundColor: accent }}
           >
             {product.variants.length > 0 ? "Add (first option)" : "Add to cart"}
@@ -558,6 +607,7 @@ function ProductDetail({
   now,
   accent,
   cardStyle,
+  manifest,
   qtyFor,
   onClose,
   onAdd,
@@ -566,6 +616,7 @@ function ProductDetail({
   now: Date;
   accent: string;
   cardStyle: React.CSSProperties;
+  manifest: boolean;
   qtyFor: (pid: string, v: string | null) => number;
   onClose: () => void;
   onAdd: (variantId: string | null, qty: number) => void;
@@ -579,6 +630,11 @@ function ProductDetail({
   const unit = unitPriceFor(product, variantId, qtyFor(product.id, variantId) + qty, now);
   const soldOut = product.stock_quantity === 0;
   const maxQty = product.stock_quantity ?? 999;
+  const detailBase = effectiveBasePrice(product, now);
+  const detailOnSale =
+    product.sale_price_cents != null &&
+    detailBase === product.sale_price_cents &&
+    product.sale_price_cents < product.price_cents;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true">
@@ -592,17 +648,18 @@ function ProductDetail({
         className="relative max-h-[92vh] w-full max-w-lg overflow-y-auto bg-white text-neutral-900"
         style={cardStyle}
       >
+        {manifest && <ProductStamps onSale={detailOnSale} stock={product.stock_quantity} />}
         {product.image_url ? (
           <Image
             src={product.image_url}
             alt={product.name}
             width={800}
             height={500}
-            className="max-h-64 w-full object-cover"
+            className={`max-h-64 w-full object-cover ${manifest ? "bg-[#DCEFFF]" : ""}`}
             unoptimized={!product.image_url.includes("supabase.co")}
           />
         ) : (
-          <div className="flex h-40 w-full items-center justify-center bg-neutral-100 text-6xl">📦</div>
+          <div className={`flex h-40 w-full items-center justify-center text-6xl ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}>📦</div>
         )}
         <div className="p-5">
           <div className="flex items-start justify-between gap-3">
@@ -644,7 +701,7 @@ function ProductDetail({
                     key={v.id}
                     type="button"
                     onClick={() => setVariantId(v.id)}
-                    className="rounded-full border px-3 py-1.5 text-sm font-medium"
+                    className={`rounded-full px-3 py-1.5 text-sm font-medium ${manifest ? "mf-chip bg-[#FFF6E8]" : "border"}`}
                     style={
                       v.id === variantId
                         ? { backgroundColor: accent, borderColor: accent, color: "#fff" }
@@ -662,7 +719,19 @@ function ProductDetail({
               Bulk pricing: {product.pricing_tiers.map((t) => `${t.min_qty}+ at ${formatMoney(t.price_cents)} each`).join(" · ")}
             </p>
           )}
-          {soldOut ? (
+          {manifest ? (
+            soldOut ? null : product.stock_quantity != null && product.stock_quantity <= 25 ? (
+              <div className="mt-3 max-w-xs">
+                <LoadBar
+                  value={product.stock_quantity}
+                  max={25}
+                  label={`Left ${product.stock_quantity}`}
+                />
+              </div>
+            ) : product.stock_quantity != null ? (
+              <p className="mt-3 text-sm text-neutral-500">{product.stock_quantity} on the dock</p>
+            ) : null
+          ) : soldOut ? (
             <p className="mt-3 text-sm font-semibold text-red-600">Sold out</p>
           ) : product.stock_quantity != null ? (
             <p className="mt-3 text-sm text-neutral-500">Only {product.stock_quantity} available</p>
@@ -696,7 +765,7 @@ function ProductDetail({
             type="button"
             disabled={soldOut}
             onClick={() => onAdd(variantId, qty)}
-            className="mt-4 w-full rounded-xl py-3 font-semibold text-white disabled:opacity-40"
+            className={`mt-4 w-full py-3 font-semibold text-white disabled:opacity-40 ${manifest ? "mf-btn" : "rounded-xl"}`}
             style={{ backgroundColor: accent }}
           >
             Add to cart

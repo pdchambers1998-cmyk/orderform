@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
+import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
   effectiveBasePrice,
   formatMoney,
@@ -38,6 +40,7 @@ export default function PublicOrderForm({
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
+  const manifest = isManifestTheme(theme);
   const [lines, setLines] = useState<Record<string, CartLine>>({});
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
   const [buyerName, setBuyerName] = useState("");
@@ -217,18 +220,22 @@ export default function PublicOrderForm({
     }
   }
 
-  const cardStyle: React.CSSProperties = {
-    borderRadius: theme.block_radius,
-    ...(theme.block_border_style === "shadow"
-      ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
-      : theme.block_border_style === "solid"
-        ? { border: "1px solid rgba(0,0,0,0.15)" }
-        : theme.block_border_style === "dashed"
-          ? { border: "1.5px dashed rgba(0,0,0,0.30)" }
-          : {}),
-  };
-  const cardCls = "bg-white text-neutral-900 p-5";
-  const inputCls = "mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
+  const cardStyle: React.CSSProperties = manifest
+    ? MANIFEST_CARD_STYLE
+    : {
+        borderRadius: theme.block_radius,
+        ...(theme.block_border_style === "shadow"
+          ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
+          : theme.block_border_style === "solid"
+            ? { border: "1px solid rgba(0,0,0,0.15)" }
+            : theme.block_border_style === "dashed"
+              ? { border: "1.5px dashed rgba(0,0,0,0.30)" }
+              : {}),
+      };
+  const cardCls = manifest ? "text-neutral-900 p-5" : "bg-white text-neutral-900 p-5";
+  const inputCls = manifest
+    ? "mt-1 w-full rounded-xl border-2 border-[#12263A] px-3 py-2 bg-[#FFF6E8] text-neutral-900"
+    : "mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
 
   if (placed) {
     return (
@@ -338,11 +345,21 @@ export default function PublicOrderForm({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={block.image_url} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
             )}
-            <h1 className="text-2xl font-bold tracking-tight">{block.heading || form.title}</h1>
-            {(block.subheading || form.description) && (
-              <p className="mt-2 whitespace-pre-wrap opacity-80">
-                {block.subheading || form.description}
-              </p>
+            {manifest ? (
+              <ManifestTitle
+                title={block.heading || form.title}
+                description={block.subheading || form.description}
+                size="text-3xl"
+              />
+            ) : (
+              <>
+                <h1 className="text-2xl font-bold tracking-tight">{block.heading || form.title}</h1>
+                {(block.subheading || form.description) && (
+                  <p className="mt-2 whitespace-pre-wrap opacity-80">
+                    {block.subheading || form.description}
+                  </p>
+                )}
+              </>
             )}
           </header>
         );
@@ -356,6 +373,7 @@ export default function PublicOrderForm({
                 now={now}
                 accent={accent}
                 cardStyle={cardStyle}
+                manifest={manifest}
                 qtyFor={qtyFor}
                 setLine={setLine}
               />
@@ -368,6 +386,23 @@ export default function PublicOrderForm({
       case "moq_progress": {
         if (moq <= 0) return null;
         const pct = Math.min(100, Math.round((priced.total_quantity / moq) * 100));
+        if (manifest) {
+          return (
+            <section key={block.id} className={cardCls} style={cardStyle}>
+              <LoadBar
+                value={priced.total_quantity}
+                max={moq}
+                label={`Load ${priced.total_quantity} / ${moq}`}
+                met={priced.total_quantity >= moq}
+              />
+              <p className="mt-2 text-xs font-medium" style={{ color: MANIFEST.ink, opacity: 0.75 }}>
+                {priced.total_quantity >= moq
+                  ? "Minimum's met. This crate can ship."
+                  : `${moq - priced.total_quantity} more to load before this crate can ship.`}
+              </p>
+            </section>
+          );
+        }
         return (
           <section key={block.id} className={cardCls} style={cardStyle}>
             <div className="flex justify-between text-sm font-medium">
@@ -492,7 +527,7 @@ export default function PublicOrderForm({
               <button
                 type="button"
                 onClick={applyCoupon}
-                className="shrink-0 rounded-lg px-4 py-2 font-semibold text-white"
+                className={`shrink-0 px-4 py-2 font-semibold text-white ${manifest ? "mf-btn" : "rounded-lg"}`}
                 style={{ backgroundColor: accent }}
               >
                 Apply
@@ -556,7 +591,7 @@ export default function PublicOrderForm({
         <button
           type="submit"
           disabled={busy}
-          className="mt-3 w-full rounded-xl py-3 font-semibold text-white disabled:opacity-50"
+          className={`mt-3 w-full py-3 font-semibold text-white disabled:opacity-50 ${manifest ? "mf-btn" : "rounded-xl"}`}
           style={{ backgroundColor: accent }}
         >
           {busy ? "Placing order..." : "Place order"}
@@ -600,7 +635,7 @@ export default function PublicOrderForm({
           <button
             type="button"
             onClick={submitReport}
-            className="rounded-lg px-4 py-2 text-sm font-semibold text-white"
+            className={`px-4 py-2 text-sm font-semibold text-white ${manifest ? "mf-btn" : "rounded-lg"}`}
             style={{ backgroundColor: accent }}
           >
             Send report
@@ -617,6 +652,7 @@ function ProductCard({
   now,
   accent,
   cardStyle,
+  manifest,
   qtyFor,
   setLine,
 }: {
@@ -624,6 +660,7 @@ function ProductCard({
   now: Date;
   accent: string;
   cardStyle: React.CSSProperties;
+  manifest: boolean;
   qtyFor: (pid: string, v: string | null) => number;
   setLine: (p: Product, v: string | null, qty: number) => void;
 }) {
@@ -650,7 +687,11 @@ function ProductCard({
   }, [onSale, product.sale_ends_at, now]);
 
   return (
-    <article className="overflow-hidden bg-white text-neutral-900" style={cardStyle}>
+    <article
+      className={`${manifest ? "relative" : ""} overflow-hidden bg-white text-neutral-900`}
+      style={cardStyle}
+    >
+      {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
       <div className="flex gap-4 p-4">
         {product.image_url ? (
           <Image
@@ -658,11 +699,15 @@ function ProductCard({
             alt={product.name}
             width={96}
             height={96}
-            className="h-24 w-24 shrink-0 rounded-xl object-cover"
+            className={`h-24 w-24 shrink-0 object-cover ${manifest ? "border-2 border-[#12263A] bg-[#DCEFFF]" : "rounded-xl"}`}
+            style={manifest ? { borderRadius: 8 } : undefined}
             unoptimized={!product.image_url.includes("supabase.co")}
           />
         ) : (
-          <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-3xl">
+          <div
+            className={`flex h-24 w-24 shrink-0 items-center justify-center text-3xl ${manifest ? "border-2 border-[#12263A] bg-[#DCEFFF]" : "rounded-xl bg-neutral-100"}`}
+            style={manifest ? { borderRadius: 8 } : undefined}
+          >
             📦
           </div>
         )}
@@ -700,9 +745,26 @@ function ProductCard({
               Bulk: {product.pricing_tiers.map((t) => `${t.min_qty}+ at ${formatMoney(t.price_cents)}`).join(" · ")}
             </p>
           )}
-          {product.stock_quantity != null && (
-            <p className="text-xs text-neutral-500">Only {product.stock_quantity} available</p>
-          )}
+          {product.stock_quantity != null &&
+            (manifest ? (
+              product.stock_quantity > 0 && product.stock_quantity <= 25 ? (
+                <div className="mt-2 max-w-[220px]">
+                  <LoadBar
+                    value={product.stock_quantity}
+                    max={25}
+                    label={`Left ${product.stock_quantity}`}
+                  />
+                </div>
+              ) : product.stock_quantity === 0 ? (
+                <p className="text-xs font-bold" style={{ color: MANIFEST.ink }}>
+                  None left on the dock.
+                </p>
+              ) : (
+                <p className="text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
+              )
+            ) : (
+              <p className="text-xs text-neutral-500">Only {product.stock_quantity} available</p>
+            ))}
         </div>
       </div>
       {hasVariants && (
@@ -712,7 +774,7 @@ function ProductCard({
               key={v.id}
               type="button"
               onClick={() => setVariantId(v.id)}
-              className="rounded-full border px-3 py-1.5 text-sm font-medium"
+              className={`rounded-full px-3 py-1.5 text-sm font-medium ${manifest ? "mf-chip bg-[#FFF6E8]" : "border"}`}
               style={
                 v.id === variantId
                   ? { backgroundColor: accent, borderColor: accent, color: "#fff" }
@@ -724,14 +786,16 @@ function ProductCard({
           ))}
         </div>
       )}
-      <div className="flex items-center justify-between px-4 pb-4 pt-1">
+      <div
+        className={`flex items-center justify-between px-4 pb-4 ${manifest ? "mf-tear mx-4 px-0 pt-3" : "pt-1"}`}
+      >
         <span className="text-sm text-neutral-500">Quantity</span>
         <div className="flex items-center gap-3">
           <button
             type="button"
             aria-label="Decrease quantity"
             onClick={() => setLine(product, variantId, Math.max(0, qty - 1))}
-            className="h-9 w-9 rounded-full border border-neutral-300 text-lg font-bold hover:bg-neutral-100"
+            className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
           >
             −
           </button>
@@ -741,7 +805,7 @@ function ProductCard({
             aria-label="Increase quantity"
             disabled={qty >= maxQty}
             onClick={() => setLine(product, variantId, qty + 1)}
-            className="h-9 w-9 rounded-full border border-neutral-300 text-lg font-bold hover:bg-neutral-100 disabled:opacity-40"
+            className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 disabled:opacity-40 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
           >
             +
           </button>
