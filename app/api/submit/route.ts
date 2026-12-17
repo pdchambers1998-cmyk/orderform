@@ -111,6 +111,10 @@ export async function POST(req: Request) {
     }
     if (!block.required) continue;
     if (block.type === "customer_info" || block.type === "products") continue;
+    // Payment blocks are validated by the dedicated logic below (the proof
+    // URL and method choice travel outside `answers`), so the generic
+    // answers check must not reject them first.
+    if (block.type === "payment_proof" || block.type === "payment_instructions") continue;
     const v = answers[block.id];
     if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) {
       return NextResponse.json(
