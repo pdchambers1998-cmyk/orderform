@@ -162,7 +162,10 @@ export function PublicShell({
             ...(manifest ? { border: `2px solid ${MANIFEST.ink}` } : {}),
           }}
         >
-          {theme.header_image_url && (
+          {theme.header_image_url && (storefront || !form.settings?.cover_step) && (
+            // With a cover step, the cover renders this same image inside
+            // its own card (coverImage falls back to the theme header), so
+            // the shell banner would duplicate it.
             // eslint-disable-next-line @next/next/no-img-element
             <img src={theme.header_image_url} alt="" className="h-40 w-full object-cover sm:h-56" />
           )}
