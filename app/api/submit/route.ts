@@ -1,0 +1,265 @@
+import { NextResponse } from "next/server";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
+import { getAdminSupabase } from "@/lib/supabase/server";
+import { notifyNewSubmission } from "@/lib/notify";
+import { isRateLimited } from "@/lib/rate-limit";
+import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import { formatMoney, type Coupon, type EzForm, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
+
+interface SubmitBody {
+  slug?: string;
+  buyer_name?: string;
+  buyer_contact?: string;
+  buyer_notes?: string | null;
+  address?: Record<string, string> | null;
+  answers?: Record<string, string | string[]>;
+  items?: CartItemInput[];
+  shipping_option_id?: string | null;
+  coupon_code?: string | null;
+  payment_proof_url?: string | null;
+  website?: string; // honeypot
+}
+
+function anonClient(): SupabaseClient {
+  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession: false },
+  });
+}
+
+export async function POST(req: Request) {
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json({ error: "Server is not configured yet." }, { status: 503 });
+  }
+
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  if (isRateLimited(ip)) {
+    return NextResponse.json(
+      { error: "Too many orders in a row. Wait a minute and try again." },
+      { status: 429 },
+    );
+  }
+
+  let body: SubmitBody;
+  try {
+    body = (await req.json()) as SubmitBody;
+  } catch {
+    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+  }
+
+  // Honeypot: real buyers never fill the hidden "website" field.
+  if (body.website) return NextResponse.json({ ok: true });
+
+  const slug = body.slug ?? "";
+  const buyerName = (body.buyer_name ?? "").trim();
+  const buyerContact = (body.buyer_contact ?? "").trim();
+  if (!slug || !buyerName || !buyerContact) {
+    return NextResponse.json({ error: "Name, contact, and form are required." }, { status: 400 });
+  }
+  const items = (body.items ?? []).filter(
+    (i) => i && typeof i.product_id === "string" && Number(i.quantity) > 0,
+  );
+  if (items.length === 0) {
+    return NextResponse.json({ error: "Your order is empty." }, { status: 400 });
+  }
+
+  const reader = anonClient();
+  const { data: form } = await reader
+    .from("forms")
+    .select("*")
+    .eq("slug", slug)
+    .eq("status", "published")
+    .single();
+  if (!form) {
+    return NextResponse.json({ error: "This form is not open or does not exist." }, { status: 404 });
+  }
+  const typedForm = form as EzForm;
+  const blockTypes = new Set(typedForm.blocks.map((b) => b.type));
+
+  // Validate required field blocks and the address block.
+  const answers = body.answers ?? {};
+  for (const block of typedForm.blocks) {
+    if (!block.required) continue;
+    if (block.type === "customer_info" || block.type === "products") continue;
+    const v = answers[block.id];
+    if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) {
+      return NextResponse.json(
+        { error: `"${block.label ?? block.type}" is required.` },
+        { status: 400 },
+      );
+    }
+  }
+  if (blockTypes.has("address")) {
+    const addr = body.address ?? {};
+    for (const key of ["name", "line1", "city", "postal", "country"]) {
+      if (!String(addr[key] ?? "").trim()) {
+        return NextResponse.json(
+          { error: "Please complete the shipping address." },
+          { status: 400 },
+        );
+      }
+    }
+  }
+  const proofBlock = typedForm.blocks.find((b) => b.type === "payment_proof");
+  if (proofBlock?.required && !body.payment_proof_url) {
+    return NextResponse.json(
+      { error: "Please upload your payment proof." },
+      { status: 400 },
+    );
+  }
+
+  // Load everything the pricing engine needs. Coupons and exact stock counts
+  // need the service role (RLS hides them from anon); without it, coupon and
+  // stock enforcement degrade gracefully and the order still goes through.
+  const admin = getAdminSupabase();
+  const dataClient = admin ?? reader;
+  const [productsRes, shippingRes, promosRes] = await Promise.all([
+    reader.from("products").select("*").eq("form_id", typedForm.id).eq("is_active", true),
+    reader.from("shipping_options").select("*").eq("form_id", typedForm.id).eq("is_active", true),
+    reader.from("promotions").select("*").eq("form_id", typedForm.id).eq("is_active", true),
+  ]);
+  const products = (productsRes.data ?? []) as Product[];
+  const shippingOptions = (shippingRes.data ?? []) as ShippingOption[];
+  const promotions = (promosRes.data ?? []) as Promotion[];
+
+  const shippingOption = body.shipping_option_id
+    ? (shippingOptions.find((s) => s.id === body.shipping_option_id) ?? null)
+    : null;
+  if (body.shipping_option_id && !shippingOption) {
+    return NextResponse.json({ error: "That shipping option is no longer available." }, { status: 400 });
+  }
+  if (shippingOptions.length > 0 && !shippingOption) {
+    return NextResponse.json({ error: "Please choose a shipping option." }, { status: 400 });
+  }
+
+  let coupon: Coupon | null = null;
+  if (body.coupon_code && admin) {
+    const { data } = await admin
+      .from("coupons")
+      .select("*")
+      .eq("form_id", typedForm.id)
+      .eq("code", body.coupon_code.trim().toUpperCase())
+      .maybeSingle();
+    coupon = (data as Coupon) ?? null;
+    if (!coupon) {
+      return NextResponse.json({ error: "That coupon code is not valid." }, { status: 400 });
+    }
+  }
+
+  const priced = priceOrder({ products, items, shippingOption, coupon, promotions });
+  if (priced.coupon_error) {
+    return NextResponse.json({ error: priced.coupon_error }, { status: 400 });
+  }
+  if (priced.lines.length === 0) {
+    return NextResponse.json({ error: "Your order is empty." }, { status: 400 });
+  }
+
+  // MOQ from form settings.
+  const moq = typedForm.settings?.moq ?? 0;
+  if (moq > 0 && priced.total_quantity < moq) {
+    return NextResponse.json(
+      { error: `This form needs a minimum order of ${moq} items. You have ${priced.total_quantity}.` },
+      { status: 400 },
+    );
+  }
+
+  // Stock check (exact counts only with the service role).
+  if (admin) {
+    const { data: existingItems } = await admin
+      .from("submission_items")
+      .select("product_id, quantity, submissions!inner(form_id)")
+      .eq("submissions.form_id", typedForm.id);
+    const already = new Map<string, number>();
+    for (const row of existingItems ?? []) {
+      const pid = (row as { product_id: string | null }).product_id;
+      if (pid) already.set(pid, (already.get(pid) ?? 0) + Number((row as { quantity: number }).quantity));
+    }
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    const requested = new Map<string, number>();
+    for (const line of priced.lines)
+      requested.set(line.product_id, (requested.get(line.product_id) ?? 0) + line.quantity);
+    for (const [pid, qty] of requested) {
+      const product = productMap.get(pid);
+      if (product?.stock_quantity != null && (already.get(pid) ?? 0) + qty > product.stock_quantity) {
+        return NextResponse.json(
+          { error: `${product.name} does not have that many left.` },
+          { status: 400 },
+        );
+      }
+    }
+  }
+
+  const writer = admin ?? reader;
+  const { data: submission, error: insertError } = await writer
+    .from("submissions")
+    .insert({
+      form_id: typedForm.id,
+      buyer_name: buyerName.slice(0, 200),
+      buyer_contact: buyerContact.slice(0, 200),
+      buyer_notes: body.buyer_notes?.slice(0, 2000) ?? null,
+      address: body.address ?? null,
+      answers,
+      shipping_option_id: shippingOption?.id ?? null,
+      shipping_name: shippingOption?.name ?? null,
+      payment_proof_url: body.payment_proof_url ?? null,
+      coupon_code: priced.coupon ? priced.coupon.code : null,
+      subtotal_cents: priced.subtotal_cents,
+      discount_cents: priced.discount_cents,
+      shipping_cents: priced.shipping_cents,
+      total_cents: priced.total_cents,
+      promo_summary: priced.promo_summary.length ? priced.promo_summary.join("; ") : null,
+      status: "new",
+    })
+    .select("*")
+    .single();
+  if (insertError || !submission) {
+    console.error("submit: insert failed", insertError);
+    return NextResponse.json({ error: "Could not place the order. Try again." }, { status: 500 });
+  }
+  const typedSubmission = submission as Submission;
+
+  const { error: itemsError } = await writer.from("submission_items").insert(
+    priced.lines.map((l) => ({ ...l, submission_id: typedSubmission.id })),
+  );
+  if (itemsError) console.error("submit: items insert failed", itemsError);
+
+  if (priced.coupon && admin) {
+    await admin
+      .from("coupons")
+      .update({ uses: priced.coupon.uses + 1 })
+      .eq("id", priced.coupon.id);
+  }
+
+  // Seller profile for notification routing (email + own Telegram chat).
+  let sellerEmail: string | null = null;
+  let sellerTelegram: string | null = null;
+  if (admin) {
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("email, telegram_chat_id")
+      .eq("id", typedForm.owner_id)
+      .single();
+    sellerEmail = (profile?.email as string) ?? null;
+    sellerTelegram = (profile?.telegram_chat_id as string) ?? null;
+  }
+
+  if (typedForm.settings?.seller_email_notify !== false || sellerTelegram) {
+    await notifyNewSubmission({
+      formTitle: typedForm.title,
+      formSlug: typedForm.slug,
+      submission: typedSubmission,
+      itemLines: priced.lines.map(
+        (l) =>
+          `${l.quantity} x ${l.product_name}${l.variant_name ? ` (${l.variant_name})` : ""}: ${formatMoney(l.line_total_cents)}`,
+      ),
+      sellerEmail,
+      sellerTelegramChatId: sellerTelegram,
+    });
+  }
+
+  return NextResponse.json({
+    ok: true,
+    order_id: typedSubmission.id,
+    total_cents: priced.total_cents,
+  });
+}

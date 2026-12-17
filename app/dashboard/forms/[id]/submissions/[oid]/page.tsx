@@ -1,0 +1,168 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
+import { formatMoney, type EzForm, type Submission } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+export default async function OrderDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string; oid: string }>;
+}) {
+  const { id, oid } = await params;
+  const supabase = await getServerSupabase();
+  if (!supabase) return null;
+
+  const { data: form } = await supabase.from("forms").select("*").eq("id", id).single();
+  if (!form) notFound();
+  const typedForm = form as EzForm;
+
+  const { data: sub } = await supabase
+    .from("submissions")
+    .select("*, items:submission_items(*)")
+    .eq("id", oid)
+    .eq("form_id", id)
+    .single();
+  if (!sub) notFound();
+  const order = sub as Submission;
+
+  // Payment proofs live in a private bucket: mint a short-lived signed URL.
+  let proofUrl: string | null = null;
+  if (order.payment_proof_url) {
+    const admin = getAdminSupabase();
+    if (admin) {
+      const { data } = await admin.storage
+        .from("payment-proofs")
+        .createSignedUrl(order.payment_proof_url, 3600);
+      proofUrl = data?.signedUrl ?? null;
+    }
+  }
+
+  const fieldBlocks = typedForm.blocks.filter((b) => b.label);
+
+  return (
+    <div>
+      <p className="text-sm">
+        <Link href={`/dashboard/forms/${id}/submissions`} className="font-medium text-emerald-700 underline">
+          ← All orders
+        </Link>
+      </p>
+      <h1 className="mt-3 text-2xl font-bold">Order detail</h1>
+      <p className="text-sm text-neutral-500">
+        {new Date(order.created_at).toLocaleString()} · Status: {order.status} · Form: {typedForm.title}
+      </p>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <section className="rounded-xl bg-white p-5 shadow-sm">
+          <h2 className="font-semibold">Items</h2>
+          <ul className="mt-3 space-y-1 text-sm">
+            {(order.items ?? []).map((item) => (
+              <li key={item.id} className="flex justify-between gap-4">
+                <span>
+                  {item.quantity} × {item.product_name}
+                  {item.variant_name ? ` (${item.variant_name})` : ""} at {formatMoney(item.unit_price_cents)}
+                </span>
+                <span>{formatMoney(item.line_total_cents)}</span>
+              </li>
+            ))}
+          </ul>
+          <dl className="mt-4 space-y-1 border-t border-neutral-100 pt-3 text-sm">
+            <div className="flex justify-between">
+              <dt className="text-neutral-500">Subtotal</dt>
+              <dd>{formatMoney(order.subtotal_cents)}</dd>
+            </div>
+            {order.discount_cents > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-neutral-500">
+                  Discounts{order.coupon_code ? ` (coupon ${order.coupon_code})` : ""}
+                </dt>
+                <dd>-{formatMoney(order.discount_cents)}</dd>
+              </div>
+            )}
+            {order.promo_summary && (
+              <p className="text-xs text-neutral-500">{order.promo_summary}</p>
+            )}
+            <div className="flex justify-between">
+              <dt className="text-neutral-500">Shipping{order.shipping_name ? `: ${order.shipping_name}` : ""}</dt>
+              <dd>{formatMoney(order.shipping_cents)}</dd>
+            </div>
+            <div className="flex justify-between border-t border-neutral-100 pt-2 font-bold">
+              <dt>Total</dt>
+              <dd>{formatMoney(order.total_cents)}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <div className="space-y-6">
+          <section className="rounded-xl bg-white p-5 shadow-sm">
+            <h2 className="font-semibold">Buyer</h2>
+            <p className="mt-2 text-sm">
+              {order.buyer_name} ({order.buyer_contact})
+            </p>
+            {order.buyer_notes && <p className="mt-1 text-sm text-neutral-600">Notes: {order.buyer_notes}</p>}
+            {fieldBlocks.length > 0 && (
+              <dl className="mt-3 space-y-1 text-sm">
+                {fieldBlocks.map((b) => {
+                  const v = order.answers[b.id];
+                  if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) return null;
+                  return (
+                    <div key={b.id} className="flex gap-2">
+                      <dt className="font-medium text-neutral-500">{b.label}:</dt>
+                      <dd>{Array.isArray(v) ? v.join(", ") : v}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            )}
+          </section>
+
+          {order.address && (
+            <section className="rounded-xl bg-white p-5 shadow-sm">
+              <h2 className="font-semibold">Shipping address</h2>
+              <p className="mt-2 whitespace-pre-wrap text-sm">
+                {[
+                  order.address.name,
+                  order.address.line1,
+                  order.address.line2,
+                  [order.address.city, order.address.state, order.address.postal]
+                    .filter(Boolean)
+                    .join(", "),
+                  order.address.country,
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
+              </p>
+            </section>
+          )}
+
+          <section className="rounded-xl bg-white p-5 shadow-sm">
+            <h2 className="font-semibold">Payment proof</h2>
+            {order.payment_proof_url ? (
+              proofUrl ? (
+                <a href={proofUrl} target="_blank" rel="noreferrer" className="mt-2 block">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={proofUrl}
+                    alt="Payment proof uploaded by the buyer"
+                    className="max-h-96 w-auto rounded-lg border border-neutral-200"
+                  />
+                  <span className="mt-1 block text-sm font-medium text-emerald-700 underline">
+                    Open full size
+                  </span>
+                </a>
+              ) : (
+                <p className="mt-2 text-sm text-neutral-600">
+                  A proof was uploaded ({order.payment_proof_url}), but this server has no
+                  service-role key configured to view private files.
+                </p>
+              )
+            ) : (
+              <p className="mt-2 text-sm text-neutral-600">No proof uploaded with this order.</p>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
