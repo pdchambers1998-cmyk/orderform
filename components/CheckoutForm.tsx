@@ -33,14 +33,20 @@ import {
  * text blocks, US state dropdown, and inline validation.
  */
 
-const ADDRESS_FIELDS: { key: string; label: string; required: boolean }[] = [
-  { key: "name", label: "Full name", required: true },
-  { key: "line1", label: "Street address", required: true },
-  { key: "line2", label: "Apt / suite (optional)", required: false },
-  { key: "city", label: "City", required: true },
-  { key: "state", label: "State / region", required: false },
-  { key: "postal", label: "ZIP / postal code", required: true },
-  { key: "country", label: "Country", required: true },
+const ADDRESS_FIELDS: {
+  key: string;
+  label: string;
+  required: boolean;
+  fieldName: string;
+  autoComplete: string;
+}[] = [
+  { key: "name", label: "Full name", required: true, fieldName: "name", autoComplete: "name" },
+  { key: "line1", label: "Street address", required: true, fieldName: "address-line1", autoComplete: "address-line1" },
+  { key: "line2", label: "Apt / suite (optional)", required: false, fieldName: "address-line2", autoComplete: "address-line2" },
+  { key: "city", label: "City", required: true, fieldName: "address-level2", autoComplete: "address-level2" },
+  { key: "state", label: "State / region", required: false, fieldName: "address-level1", autoComplete: "address-level1" },
+  { key: "postal", label: "ZIP / postal code", required: true, fieldName: "postal-code", autoComplete: "postal-code" },
+  { key: "country", label: "Country", required: true, fieldName: "country", autoComplete: "country-name" },
 ];
 
 const FIELD_BLOCK_TYPE_LIST = [
@@ -472,6 +478,7 @@ export default function CheckoutForm({
                     onChange={(e) => { clearError("first_name"); setFirstName(e.target.value); }}
                     className={inputCls}
                     placeholder="First name"
+                    name="given-name"
                     autoComplete="given-name"
                   />
                 </label>
@@ -485,6 +492,7 @@ export default function CheckoutForm({
                     onChange={(e) => { clearError("last_name"); setLastName(e.target.value); }}
                     className={inputCls}
                     placeholder="Last name"
+                    name="family-name"
                     autoComplete="family-name"
                   />
                 </label>
@@ -494,7 +502,7 @@ export default function CheckoutForm({
             <div data-err="contact">
               <label className="block text-sm font-medium">
                 Contact (Telegram handle, email, or phone) <span className="text-red-600">*</span>
-                <input value={buyerContact} onChange={(e) => { clearError("contact"); setBuyerContact(e.target.value); }} className={inputCls} placeholder="@yourhandle" />
+                <input value={buyerContact} onChange={(e) => { clearError("contact"); setBuyerContact(e.target.value); }} className={inputCls} placeholder="@yourhandle" name="email" autoComplete="email" />
               </label>
               <FieldError message={fieldErrors.contact} />
             </div>
@@ -508,6 +516,8 @@ export default function CheckoutForm({
                     onChange={(e) => { clearError("username"); setUsername(e.target.value); }}
                     className={`${inputFlatCls} pl-7`}
                     placeholder="username"
+                    name="username"
+                    autoComplete="username"
                   />
                 </span>
               </label>
@@ -560,6 +570,8 @@ export default function CheckoutForm({
                     {f.key === "state" ? (
                       <select
                         value={address[f.key] ?? ""}
+                        name={f.fieldName}
+                        autoComplete={f.autoComplete}
                         onChange={(e) => {
                           clearError(`address.${f.key}`);
                           setAddress((a) => ({ ...a, [f.key]: e.target.value }));
@@ -576,6 +588,9 @@ export default function CheckoutForm({
                     ) : (
                       <input
                         value={address[f.key] ?? ""}
+                        name={f.fieldName}
+                        autoComplete={f.autoComplete}
+                        inputMode={f.key === "postal" ? "numeric" : undefined}
                         onChange={(e) => {
                           clearError(`address.${f.key}`);
                           setAddress((a) => ({ ...a, [f.key]: e.target.value }));
