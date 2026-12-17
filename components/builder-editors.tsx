@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import { THEME_PRESETS } from "@/lib/themes";
 import {
+  CONTENT_BLOCK_TYPES,
   FIELD_BLOCK_TYPES,
   SINGLETON_BLOCKS,
   uid,
@@ -11,6 +12,7 @@ import {
   type BlockType,
   type Coupon,
   type FormTheme,
+  type PaymentMethod,
   type Product,
   type ProductVariant,
   type PricingTier,
@@ -71,6 +73,8 @@ const BLOCK_LABELS: Record<BlockType, string> = {
   number: "Number question",
   email: "Email question",
   phone: "Phone question",
+  confirmation: "Confirmation (consent checkbox)",
+  text_panel: "Instructions panel",
 };
 
 export function BlocksEditor({
@@ -97,10 +101,22 @@ export function BlocksEditor({
       base.heading = "";
       base.subheading = "";
     }
-    if (addType === "payment_instructions") base.text = "";
+    if (addType === "payment_instructions") {
+      base.text = "";
+      base.methods = [];
+    }
     if (addType === "payment_proof") {
       base.required = false;
       base.instructions = "";
+    }
+    if (addType === "confirmation") {
+      base.label = "";
+      base.text = "";
+      base.required = true; // consent blocks always block submit until checked
+    }
+    if (addType === "text_panel") {
+      base.heading = "";
+      base.text = "";
     }
     setBlocks([...blocks, base]);
   }
@@ -174,10 +190,46 @@ export function BlocksEditor({
             )}
 
             {block.type === "payment_instructions" && (
-              <label className={`${labelCls} mt-3`}>
-                Instructions (your Venmo, Zelle, crypto addresses, deadlines)
-                <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={4} className={inputCls} placeholder="Pay within 24 hours: Venmo @you, Zelle you@email.com..." />
-              </label>
+              <div className="mt-3 grid gap-3">
+                <label className={labelCls}>
+                  Instructions (free text, shown above any payment methods below)
+                  <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={3} className={inputCls} placeholder="Pay within 24 hours of ordering..." />
+                </label>
+                <PaymentMethodsEditor
+                  methods={block.methods ?? []}
+                  onChange={(methods) => update(block.id, { methods })}
+                />
+              </div>
+            )}
+
+            {block.type === "confirmation" && (
+              <div className="mt-3 grid gap-3">
+                <label className={labelCls}>
+                  Short label (used in error messages and the orders dashboard)
+                  <input value={block.label ?? ""} onChange={(e) => update(block.id, { label: e.target.value })} className={inputCls} placeholder="e.g. Research use agreement" />
+                </label>
+                <label className={labelCls}>
+                  Confirmation text (shown next to the checkbox)
+                  <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={3} className={inputCls} placeholder="I confirm these products are for laboratory research use only..." />
+                </label>
+                <p className="text-xs text-neutral-500">
+                  Always required: the order cannot be submitted until the buyer checks the box.
+                  The error reads &quot;Please confirm: &lt;short label&gt;&quot;.
+                </p>
+              </div>
+            )}
+
+            {block.type === "text_panel" && (
+              <div className="mt-3 grid gap-3">
+                <label className={labelCls}>
+                  Heading (optional)
+                  <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Ordering instructions" />
+                </label>
+                <label className={labelCls}>
+                  Panel text (read-only for buyers)
+                  <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={4} className={inputCls} placeholder="Order by Friday. Payment is due within 24 hours..." />
+                </label>
+              </div>
             )}
 
             {block.type === "payment_proof" && (
@@ -238,7 +290,23 @@ export function BlocksEditor({
               <p className="mt-2 text-sm text-neutral-500">Shows buyers a progress bar toward the minimum order quantity set in Settings.</p>
             )}
             {block.type === "customer_info" && (
-              <p className="mt-2 text-sm text-neutral-500">Name, contact (Telegram, email, or phone), and an optional notes field. Always required.</p>
+              <div className="mt-3 grid gap-3">
+                <p className="text-sm text-neutral-500">
+                  First name, last name, contact, and a username field, all required, plus an optional notes field.
+                </p>
+                <label className={labelCls}>
+                  Username field label
+                  <input
+                    value={block.username_label ?? ""}
+                    onChange={(e) => update(block.id, { username_label: e.target.value })}
+                    className={inputCls}
+                    placeholder="Username (Telegram / Discord / WhatsApp)"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-neutral-500">
+                    The field always shows a fixed @ prefix. Blank uses the default label above.
+                  </span>
+                </label>
+              </div>
             )}
             {block.type === "address" && (
               <p className="mt-2 text-sm text-neutral-500">Standard shipping address fields. All fields required.</p>
@@ -263,10 +331,94 @@ export function BlocksEditor({
               <option key={t} value={t}>{BLOCK_LABELS[t]}</option>
             ))}
           </optgroup>
+          <optgroup label="Content blocks">
+            {CONTENT_BLOCK_TYPES.map((t) => (
+              <option key={t} value={t}>{BLOCK_LABELS[t]}</option>
+            ))}
+          </optgroup>
         </select>
         <button onClick={addBlock} className={addBtnCls}>Add block</button>
       </div>
     </section>
+  );
+}
+
+// ------------------------------------------------------- payment methods
+export function PaymentMethodsEditor({
+  methods,
+  onChange,
+}: {
+  methods: PaymentMethod[];
+  onChange: (m: PaymentMethod[]) => void;
+}) {
+  function update(idx: number, patch: Partial<PaymentMethod>) {
+    onChange(methods.map((m, i) => (i === idx ? { ...m, ...patch } : m)));
+  }
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium">Structured payment methods</p>
+        <button
+          type="button"
+          onClick={() =>
+            onChange([
+              ...methods,
+              { id: uid(), label: "", network: "", address: "", instructions: "", verification_label: "", verification_help: "" },
+            ])
+          }
+          className="text-sm font-medium text-emerald-700 underline"
+        >
+          Add method
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-neutral-500">
+        Buyers pick one by radio; the form then shows its address in a copyable box, your
+        instructions, the live amount to pay, and a required verification field (TXID,
+        cashtag...). Leave empty to use only the free-text instructions above.
+      </p>
+      <div className="mt-2 space-y-3">
+        {methods.map((m, idx) => (
+          <div key={m.id} className="rounded-lg border border-neutral-200 bg-white p-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className={labelCls}>
+                Label
+                <input value={m.label} onChange={(e) => update(idx, { label: e.target.value })} className={inputCls} placeholder="Cash App" />
+              </label>
+              <label className={labelCls}>
+                Network (optional)
+                <input value={m.network ?? ""} onChange={(e) => update(idx, { network: e.target.value })} className={inputCls} placeholder="Ethereum" />
+              </label>
+            </div>
+            <label className={`${labelCls} mt-3`}>
+              Payment address / handle
+              <input value={m.address} onChange={(e) => update(idx, { address: e.target.value })} className={inputCls} placeholder="$YourCashtag or 0x..." />
+            </label>
+            <label className={`${labelCls} mt-3`}>
+              Instructions (optional)
+              <textarea value={m.instructions ?? ""} onChange={(e) => update(idx, { instructions: e.target.value })} rows={2} className={inputCls} placeholder="Send as friends & family. Put your order number in the note." />
+            </label>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className={labelCls}>
+                Verification field label
+                <input value={m.verification_label ?? ""} onChange={(e) => update(idx, { verification_label: e.target.value })} className={inputCls} placeholder="Transaction hash / TXID" />
+              </label>
+              <label className={labelCls}>
+                Verification helper text
+                <input value={m.verification_help ?? ""} onChange={(e) => update(idx, { verification_help: e.target.value })} className={inputCls} placeholder="Found in your wallet under the transaction details." />
+              </label>
+            </div>
+            <div className="mt-2 text-right">
+              <button type="button" onClick={() => onChange(methods.filter((_, i) => i !== idx))} className="text-sm font-medium text-red-600">
+                Remove method
+              </button>
+            </div>
+          </div>
+        ))}
+        {methods.length === 0 && (
+          <p className="text-xs text-neutral-500">No structured methods yet.</p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -307,7 +459,9 @@ export function ProductsEditor({
       return;
     }
     const { data } = supabase.storage.from("product-images").getPublicUrl(path);
-    update(idx, { image_url: data.publicUrl });
+    const p = products[idx];
+    const urls = [...(p.image_urls ?? (p.image_url ? [p.image_url] : [])), data.publicUrl];
+    update(idx, { image_urls: urls, image_url: urls[0] });
   }
 
   return (
@@ -319,7 +473,7 @@ export function ProductsEditor({
             setProducts([
               ...products,
               {
-                name: "", description: "", image_url: "", label: "", category: "",
+                name: "", description: "", image_url: "", image_urls: [], label: "", category: "",
                 price_cents: 0, compare_at_cents: null, sale_price_cents: null,
                 sale_ends_at: null, variants: [], pricing_tiers: [],
                 stock_quantity: null, sort_order: products.length, is_active: true,
@@ -372,7 +526,7 @@ export function ProductsEditor({
                 <MoneyInput cents={p.compare_at_cents} onChange={(c) => update(idx, { compare_at_cents: c })} placeholder="None" />
               </label>
             </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className={labelCls}>
                 Sale ends (optional, shows a countdown)
                 <input
@@ -393,19 +547,66 @@ export function ProductsEditor({
                   className={inputCls}
                 />
               </label>
-              <label className={labelCls}>
-                Photo
-                <input
-                  type="file" accept="image/*"
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadPhoto(idx, f); }}
-                  className={inputCls}
-                />
-                {p.image_url ? (
-                  <span className="mt-1 block truncate text-xs text-emerald-700">Photo set</span>
-                ) : (
-                  <span className="mt-1 block text-xs text-neutral-500">Optional. No photo shows a clean placeholder card.</span>
+            </div>
+            <div className="mt-3">
+              <p className="text-sm font-medium">Photos</p>
+              <p className="mt-0.5 text-xs text-neutral-500">
+                The first photo is the cover. With 2 or more, buyers get arrows, dots, and a
+                click-to-enlarge lightbox on the form and in the store.
+              </p>
+              <div className="mt-2 space-y-2">
+                {(p.image_urls ?? (p.image_url ? [p.image_url] : [])).map((url, imgIdx, arr) => (
+                  <div key={imgIdx} className="flex items-center gap-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={url} alt="" className="h-10 w-10 shrink-0 rounded object-cover" />
+                    <input
+                      value={url}
+                      onChange={(e) => {
+                        const urls = arr.map((u, j) => (j === imgIdx ? e.target.value : u));
+                        update(idx, { image_urls: urls, image_url: urls[0] ?? null });
+                      }}
+                      className={inputCls}
+                    />
+                    {imgIdx === 0 && (
+                      <span className="shrink-0 rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
+                        Cover
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const urls = arr.filter((_, j) => j !== imgIdx);
+                        update(idx, { image_urls: urls, image_url: urls[0] ?? null });
+                      }}
+                      className="shrink-0 text-sm font-medium text-red-600"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <label className="cursor-pointer rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium hover:bg-neutral-50">
+                  Upload photo
+                  <input
+                    type="file" accept="image/*" className="hidden"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadPhoto(idx, f); e.target.value = ""; }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const arr = p.image_urls ?? (p.image_url ? [p.image_url] : []);
+                    update(idx, { image_urls: [...arr, ""], image_url: arr[0] ?? p.image_url });
+                  }}
+                  className="text-sm font-medium text-emerald-700 underline"
+                >
+                  Add image URL
+                </button>
+                {(p.image_urls ?? []).length === 0 && !p.image_url && (
+                  <span className="text-xs text-neutral-500">Optional. No photo shows a clean placeholder card.</span>
                 )}
-              </label>
+              </div>
             </div>
 
             <div className="mt-3 grid gap-4 lg:grid-cols-2">
@@ -784,12 +985,25 @@ export function ThemeEditor({
             <option value="gradient">Gradient</option>
             <option value="pattern">Dot pattern</option>
             <option value="texture">Texture</option>
+            <option value="image">Image (full-bleed)</option>
           </select>
         </label>
-        <label className={labelCls}>
-          Background color
-          <input type="color" value={theme.background.value} onChange={(e) => update({ background: { ...theme.background, value: e.target.value } })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
-        </label>
+        {theme.background.kind === "image" ? (
+          <label className={labelCls}>
+            Background image URL
+            <input
+              value={theme.background.value}
+              onChange={(e) => update({ background: { ...theme.background, value: e.target.value } })}
+              className={inputCls}
+              placeholder="https://... (fills the whole page behind the form)"
+            />
+          </label>
+        ) : (
+          <label className={labelCls}>
+            Background color
+            <input type="color" value={theme.background.value} onChange={(e) => update({ background: { ...theme.background, value: e.target.value } })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
+          </label>
+        )}
         {theme.background.kind === "gradient" && (
           <label className={labelCls}>
             Gradient end color

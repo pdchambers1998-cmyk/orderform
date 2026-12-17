@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getBrowserSupabase } from "@/lib/supabase/client";
 import { downloadCsv, submissionsToCsv } from "@/lib/csv";
 import { formatMoney, type EzForm, type Submission, type SubmissionStatus } from "@/lib/types";
 
@@ -24,10 +23,20 @@ export default function SubmissionsTable({
   const fieldBlocks = form.blocks.filter((b) => b.label);
 
   async function setStatus(id: string, status: SubmissionStatus) {
+    // Goes through /api/orders/status so paid/shipped can email the buyer.
+    const prev = submissions;
     setSubmissions((ss) => ss.map((s) => (s.id === id ? { ...s, status } : s)));
-    const supabase = getBrowserSupabase();
-    await supabase?.from("submissions").update({ status }).eq("id", id);
-    router.refresh();
+    try {
+      const res = await fetch("/api/orders/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ submission_id: id, status }),
+      });
+      if (!res.ok) throw new Error("status update failed");
+      router.refresh();
+    } catch {
+      setSubmissions(prev);
+    }
   }
 
   return (
@@ -60,6 +69,14 @@ export default function SubmissionsTable({
                   <p className="font-semibold">
                     {sub.buyer_name}{" "}
                     <span className="font-normal text-neutral-500">({sub.buyer_contact})</span>
+                    {sub.order_number && (
+                      <span className="ml-2 rounded bg-neutral-900 px-1.5 py-0.5 align-middle text-[11px] font-bold text-white">
+                        #{sub.order_number}
+                      </span>
+                    )}
+                    {sub.buyer_username && (
+                      <span className="ml-2 font-normal text-neutral-500">@{sub.buyer_username}</span>
+                    )}
                   </p>
                   <p className="text-xs text-neutral-500">
                     {new Date(sub.created_at).toLocaleString()} ·{" "}
@@ -136,6 +153,14 @@ export default function SubmissionsTable({
               )}
               {sub.buyer_notes && (
                 <p className="mt-2 text-sm text-neutral-600">Notes: {sub.buyer_notes}</p>
+              )}
+              {sub.payment_method && (
+                <p className="mt-2 text-sm text-neutral-600">
+                  Payment: <span className="font-medium">{sub.payment_method}</span>
+                  {sub.payment_verification && (
+                    <span className="text-neutral-500"> · {sub.payment_verification}</span>
+                  )}
+                </p>
               )}
             </li>
           ))}

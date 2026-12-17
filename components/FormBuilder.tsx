@@ -72,7 +72,10 @@ export default function FormBuilder({
     ...(initialForm?.settings ?? {}),
   });
   const [products, setProducts] = useState<ProductDraft[]>(
-    (initialProducts ?? []).map((p) => ({ ...p })),
+    (initialProducts ?? []).map((p) => ({
+      ...p,
+      image_urls: p.image_urls ?? (p.image_url ? [p.image_url] : []),
+    })),
   );
   const [shipping, setShipping] = useState<ShippingDraft[]>(
     (initialShipping ?? []).map((s) => ({ ...s })),
@@ -168,23 +171,28 @@ export default function FormBuilder({
         "products",
         formId,
         products.filter((p) => p.name.trim()),
-        (p, fid, i) => ({
-          form_id: fid,
-          name: p.name.trim(),
-          description: p.description?.trim() || null,
-          image_url: p.image_url?.trim() || null,
-          label: p.label?.trim() || null,
-          category: p.category?.trim() || null,
-          price_cents: Math.max(0, p.price_cents),
-          compare_at_cents: p.compare_at_cents,
-          sale_price_cents: p.sale_price_cents,
-          sale_ends_at: p.sale_ends_at,
-          variants: p.variants.filter((v) => v.name.trim()),
-          pricing_tiers: p.pricing_tiers,
-          stock_quantity: p.stock_quantity,
-          sort_order: i,
-          is_active: p.is_active,
-        }),
+        (p, fid, i) => {
+          const imgs = (p.image_urls ?? []).map((u) => u.trim()).filter(Boolean);
+          const cover = imgs[0] ?? (p.image_url?.trim() || null);
+          return {
+            form_id: fid,
+            name: p.name.trim(),
+            description: p.description?.trim() || null,
+            image_url: cover,
+            image_urls: imgs.length ? imgs : cover ? [cover] : [],
+            label: p.label?.trim() || null,
+            category: p.category?.trim() || null,
+            price_cents: Math.max(0, p.price_cents),
+            compare_at_cents: p.compare_at_cents,
+            sale_price_cents: p.sale_price_cents,
+            sale_ends_at: p.sale_ends_at,
+            variants: p.variants.filter((v) => v.name.trim()),
+            pricing_tiers: p.pricing_tiers,
+            stock_quantity: p.stock_quantity,
+            sort_order: i,
+            is_active: p.is_active,
+          };
+        },
         initialProducts ?? [],
       );
       // Point any new-product references in promos at real ids by position is
@@ -499,6 +507,22 @@ export default function FormBuilder({
             className="h-4 w-4"
           />
           Email me on every new order (Telegram pings still apply if connected)
+        </label>
+        <label className="mt-3 flex items-start gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={Boolean(settings.cover_step)}
+            onChange={(e) => setSettings({ ...settings, cover_step: e.target.checked })}
+            className="mt-0.5 h-4 w-4"
+          />
+          <span>
+            Two-step form (cover step)
+            <span className="mt-0.5 block text-xs font-normal text-neutral-500">
+              Group-buy forms open on a cover screen (header image, title, description, Next button)
+              as Step 1 of 2; the order form is Step 2 with a Back button. Off = the form opens
+              directly, as before.
+            </span>
+          </span>
         </label>
       </section>
 
