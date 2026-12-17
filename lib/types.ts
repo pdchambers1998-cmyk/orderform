@@ -1,0 +1,287 @@
+// Shared domain types for OrderForm (EZFormz-parity feature set, original design).
+
+// ------------------------------------------------------------------ blocks
+export type SingletonBlockType =
+  | "form_header"
+  | "products"
+  | "moq_progress"
+  | "customer_info"
+  | "address"
+  | "payment_instructions"
+  | "payment_proof"
+  | "coupon";
+
+export type FieldBlockType =
+  | "short_text"
+  | "long_text"
+  | "dropdown"
+  | "checkboxes"
+  | "radio"
+  | "number"
+  | "email"
+  | "phone";
+
+export type BlockType = SingletonBlockType | FieldBlockType;
+
+export interface Block {
+  id: string;
+  type: BlockType;
+  // field blocks
+  label?: string;
+  required?: boolean;
+  options?: string[];
+  placeholder?: string;
+  help_text?: string;
+  // form_header
+  heading?: string;
+  subheading?: string;
+  image_url?: string;
+  // payment_instructions
+  text?: string;
+  // payment_proof
+  instructions?: string;
+}
+
+export const SINGLETON_BLOCKS: SingletonBlockType[] = [
+  "form_header",
+  "products",
+  "moq_progress",
+  "customer_info",
+  "address",
+  "payment_instructions",
+  "payment_proof",
+  "coupon",
+];
+
+export const FIELD_BLOCK_TYPES: FieldBlockType[] = [
+  "short_text",
+  "long_text",
+  "dropdown",
+  "checkboxes",
+  "radio",
+  "number",
+  "email",
+  "phone",
+];
+
+// ------------------------------------------------------------------- theme
+export interface FormTheme {
+  preset: string;
+  primary_color: string;
+  font: string; // 'sans' | 'serif' | 'rounded' | 'mono'
+  background: { kind: "solid" | "gradient" | "pattern" | "texture"; value: string; value2?: string };
+  block_border_style: "solid" | "dashed" | "none" | "shadow";
+  block_radius: number; // px
+  header_image_url?: string;
+  powered_by: boolean;
+}
+
+export const DEFAULT_THEME: FormTheme = {
+  preset: "clean",
+  primary_color: "#0e7a4f",
+  font: "sans",
+  background: { kind: "solid", value: "#f6f7f5" },
+  block_border_style: "shadow",
+  block_radius: 16,
+  powered_by: true,
+};
+
+export interface FormSettings {
+  moq: number; // minimum total item quantity, 0 = none
+  currency: string;
+  seller_email_notify: boolean;
+  success_message?: string;
+}
+
+export const DEFAULT_SETTINGS: FormSettings = {
+  moq: 0,
+  currency: "USD",
+  seller_email_notify: true,
+};
+
+// -------------------------------------------------------------------- form
+export type FormStatus = "draft" | "published";
+
+export interface EzForm {
+  id: string;
+  owner_id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  status: FormStatus;
+  blocks: Block[];
+  theme: FormTheme;
+  settings: FormSettings;
+  created_at: string;
+  updated_at: string;
+  role?: "owner" | "collaborator"; // attached by list endpoints
+}
+
+// ---------------------------------------------------------------- products
+export interface ProductVariant {
+  id: string;
+  name: string;
+  price_cents: number;
+}
+
+export interface PricingTier {
+  min_qty: number;
+  price_cents: number;
+}
+
+export interface Product {
+  id: string;
+  form_id: string;
+  name: string;
+  description: string | null;
+  image_url: string | null;
+  label: string | null;
+  price_cents: number;
+  compare_at_cents: number | null;
+  sale_price_cents: number | null;
+  sale_ends_at: string | null;
+  variants: ProductVariant[];
+  pricing_tiers: PricingTier[];
+  stock_quantity: number | null; // null = unlimited
+  sort_order: number;
+  is_active: boolean;
+}
+
+/** The unit price a buyer pays right now, before tiers/variants. */
+export function effectiveBasePrice(p: Product, now = new Date()): number {
+  if (
+    p.sale_price_cents != null &&
+    (p.sale_ends_at == null || new Date(p.sale_ends_at) > now)
+  ) {
+    return p.sale_price_cents;
+  }
+  return p.price_cents;
+}
+
+/** Unit price for a line: variant or sale/base price, then best bulk tier. */
+export function unitPriceFor(
+  p: Product,
+  variantId: string | null,
+  quantity: number,
+  now = new Date(),
+): number {
+  const variant = p.variants.find((v) => v.id === variantId) ?? null;
+  let price = variant ? variant.price_cents : effectiveBasePrice(p, now);
+  const tiers = [...(p.pricing_tiers ?? [])].sort((a, b) => b.min_qty - a.min_qty);
+  for (const tier of tiers) {
+    if (quantity >= tier.min_qty) {
+      price = Math.min(price, tier.price_cents);
+      break;
+    }
+  }
+  return price;
+}
+
+// ------------------------------------------------------- shipping / coupons
+export interface ShippingOption {
+  id: string;
+  form_id: string;
+  name: string;
+  description: string | null;
+  price_cents: number;
+  sort_order: number;
+  is_active: boolean;
+}
+
+export interface Coupon {
+  id: string;
+  form_id: string;
+  code: string;
+  kind: "percent" | "fixed";
+  value: number; // percent 1-100 or fixed cents
+  min_subtotal_cents: number | null;
+  max_uses: number | null;
+  uses: number;
+  expires_at: string | null;
+  is_active: boolean;
+}
+
+export type PromotionKind = "product_percent" | "bundle" | "buy_x_get_y";
+
+export interface Promotion {
+  id: string;
+  form_id: string;
+  name: string;
+  kind: PromotionKind;
+  config: {
+    product_id?: string;
+    percent?: number;
+    product_ids?: string[];
+    bundle_price_cents?: number;
+    buy_qty?: number;
+    get_qty?: number;
+    get_percent?: number; // 100 = free
+  };
+  excluded_product_ids: string[];
+  is_active: boolean;
+}
+
+// -------------------------------------------------------------- submissions
+export type SubmissionStatus = "new" | "paid" | "shipped" | "done" | "cancelled";
+
+export interface SubmissionItem {
+  id: string;
+  submission_id: string;
+  product_id: string | null;
+  product_name: string;
+  variant_name: string | null;
+  unit_price_cents: number;
+  quantity: number;
+  line_total_cents: number;
+}
+
+export interface Submission {
+  id: string;
+  form_id: string;
+  buyer_name: string;
+  buyer_contact: string;
+  buyer_notes: string | null;
+  address: Record<string, string> | null;
+  answers: Record<string, string | string[]>;
+  shipping_option_id: string | null;
+  shipping_name: string | null;
+  payment_proof_url: string | null;
+  coupon_code: string | null;
+  subtotal_cents: number;
+  discount_cents: number;
+  shipping_cents: number;
+  total_cents: number;
+  promo_summary: string | null;
+  status: SubmissionStatus;
+  created_at: string;
+  items?: SubmissionItem[];
+}
+
+// ------------------------------------------------------------------ helpers
+export function formatMoney(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+export function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+}
+
+export function uid(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+export function defaultBlocks(): Block[] {
+  return [
+    { id: uid(), type: "form_header", heading: "", subheading: "" },
+    { id: uid(), type: "products" },
+    { id: uid(), type: "customer_info" },
+    { id: uid(), type: "coupon" },
+    { id: uid(), type: "payment_instructions", text: "" },
+  ];
+}

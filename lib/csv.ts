@@ -1,0 +1,91 @@
+import type { Submission } from "./types";
+
+function esc(value: string | number | null | undefined): string {
+  const s = value == null ? "" : String(value);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * One row per submission item (plus one row for orders with no items),
+ * so the CSV opens cleanly in Sheets/Excel for fulfillment.
+ */
+export function submissionsToCsv(submissions: Submission[]): string {
+  const header = [
+    "order_id",
+    "created_at",
+    "status",
+    "buyer_name",
+    "buyer_contact",
+    "buyer_notes",
+    "address",
+    "product",
+    "variant",
+    "quantity",
+    "unit_price",
+    "line_total",
+    "subtotal",
+    "discount",
+    "coupon",
+    "promotions",
+    "shipping_method",
+    "shipping",
+    "order_total",
+    "payment_proof",
+    "answers",
+  ];
+  const rows: string[] = [header.join(",")];
+  for (const sub of submissions) {
+    const answers = Object.entries(sub.answers ?? {})
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join("; ") : v}`)
+      .join(" | ");
+    const address = sub.address
+      ? Object.entries(sub.address)
+          .filter(([, v]) => v)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join(", ")
+      : "";
+    const base = [sub.id, sub.created_at, sub.status, sub.buyer_name, sub.buyer_contact, sub.buyer_notes ?? "", address];
+    const tail = [
+      (sub.subtotal_cents / 100).toFixed(2),
+      (sub.discount_cents / 100).toFixed(2),
+      sub.coupon_code ?? "",
+      sub.promo_summary ?? "",
+      sub.shipping_name ?? "",
+      (sub.shipping_cents / 100).toFixed(2),
+      (sub.total_cents / 100).toFixed(2),
+      sub.payment_proof_url ?? "",
+      answers,
+    ];
+    const items = sub.items ?? [];
+    if (items.length === 0) {
+      rows.push([...base, "", "", "", "", "", ...tail].map(esc).join(","));
+    } else {
+      for (const item of items) {
+        rows.push(
+          [
+            ...base,
+            item.product_name,
+            item.variant_name ?? "",
+            item.quantity,
+            (item.unit_price_cents / 100).toFixed(2),
+            (item.line_total_cents / 100).toFixed(2),
+            ...tail,
+          ]
+            .map(esc)
+            .join(","),
+        );
+      }
+    }
+  }
+  return rows.join("\n");
+}
+
+export function downloadCsv(filename: string, csv: string) {
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
