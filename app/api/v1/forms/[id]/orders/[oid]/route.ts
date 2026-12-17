@@ -1,5 +1,7 @@
 import { authenticateApiKey, formAccessRole } from "@/lib/api-auth";
 import { apiError, apiOk, readJson } from "@/lib/api-helpers";
+import { runStockTransition } from "@/lib/stock-server";
+import type { Submission, SubmissionStatus } from "@/lib/types";
 
 type Ctx = { params: Promise<{ id: string; oid: string }> };
 const STATUSES = ["new", "paid", "shipped", "done", "cancelled"];
@@ -33,6 +35,24 @@ export async function PATCH(req: Request, ctx: Ctx) {
   if (typeof body.status === "string" && STATUSES.includes(body.status))
     patch.status = body.status;
   if (Object.keys(patch).length === 0) return apiError(400, "Nothing to update.");
+  // Stock transitions (P0-3): cancelling restores the order's stock and
+  // un-cancelling re-applies it, exactly as the dashboard status route
+  // does. A failed re-apply leaves the status unchanged.
+  if (typeof patch.status === "string") {
+    const { data: current } = await auth.admin
+      .from("submissions")
+      .select("*")
+      .eq("id", oid)
+      .eq("form_id", id)
+      .single();
+    if (!current) return apiError(404, "Order not found.");
+    const outcome = await runStockTransition(
+      auth.admin,
+      current as Submission,
+      patch.status as SubmissionStatus,
+    );
+    if (!outcome.ok) return apiError(400, outcome.error);
+  }
   const { data, error } = await auth.admin
     .from("submissions")
     .update(patch)

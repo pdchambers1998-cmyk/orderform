@@ -15,6 +15,7 @@ export interface CartItemInput {
 export interface PricedLine {
   product_id: string;
   product_name: string;
+  variant_id: string | null;
   variant_name: string | null;
   unit_price_cents: number;
   quantity: number;
@@ -66,6 +67,7 @@ export function priceOrder(args: {
     lines.push({
       product_id: product.id,
       product_name: product.name,
+      variant_id: variant?.id ?? null,
       variant_name: variant?.name ?? null,
       unit_price_cents: unit,
       quantity: item.quantity,

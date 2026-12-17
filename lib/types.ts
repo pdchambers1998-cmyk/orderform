@@ -326,6 +326,7 @@ export interface SubmissionItem {
   submission_id: string;
   product_id: string | null;
   product_name: string;
+  variant_id: string | null; // null on items written before variant_id was recorded
   variant_name: string | null;
   unit_price_cents: number;
   quantity: number;
@@ -356,6 +357,9 @@ export interface Submission {
   total_cents: number;
   promo_summary: string | null;
   status: SubmissionStatus;
+  // True while this order's quantities are decremented from product/variant
+  // stock (set by the set_order_stock_state RPC; see lib/stock.ts).
+  stock_applied: boolean;
   created_at: string;
   items?: SubmissionItem[];
 }

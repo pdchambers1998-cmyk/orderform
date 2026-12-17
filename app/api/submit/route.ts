@@ -5,6 +5,7 @@ import { getAdminSupabase } from "@/lib/supabase/server";
 import { notifyNewSubmission } from "@/lib/notify";
 import { isRateLimited } from "@/lib/rate-limit";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
 import { formatMoney, generateOrderNumber, methodConfirmation, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 
 interface SubmitBody {
@@ -230,10 +231,11 @@ export async function POST(req: Request) {
     );
   }
 
-  // Per-variant stock check. Variant stock lives in the product row's
+  // Per-variant stock pre-check. Variant stock lives in the product row's
   // variants JSON (already loaded above), so this needs no service role.
-  // Validation only: orders do not decrement variant stock, matching how
-  // product-level stock is handled.
+  // This is a friendly early error only: stock_quantity is now the
+  // REMAINING count, and the authoritative, race-safe enforcement is the
+  // guarded decrement in set_order_stock_state after the insert.
   for (const item of items) {
     if (!item.variant_id) continue;
     const product = products.find((p) => p.id === item.product_id);
@@ -250,24 +252,18 @@ export async function POST(req: Request) {
     }
   }
 
-  // Stock check (exact counts only with the service role).
-  if (admin) {
-    const { data: existingItems } = await admin
-      .from("submission_items")
-      .select("product_id, quantity, submissions!inner(form_id)")
-      .eq("submissions.form_id", typedForm.id);
-    const already = new Map<string, number>();
-    for (const row of existingItems ?? []) {
-      const pid = (row as { product_id: string | null }).product_id;
-      if (pid) already.set(pid, (already.get(pid) ?? 0) + Number((row as { quantity: number }).quantity));
-    }
+  // Product stock pre-check against the remaining counts on the loaded
+  // product rows (stock is decremented per order now, so no order-history
+  // sum is needed). Early error only; set_order_stock_state is the
+  // race-safe enforcement after the insert.
+  {
     const productMap = new Map(products.map((p) => [p.id, p]));
     const requested = new Map<string, number>();
     for (const line of priced.lines)
       requested.set(line.product_id, (requested.get(line.product_id) ?? 0) + line.quantity);
     for (const [pid, qty] of requested) {
       const product = productMap.get(pid);
-      if (product?.stock_quantity != null && (already.get(pid) ?? 0) + qty > product.stock_quantity) {
+      if (product?.stock_quantity != null && qty > product.stock_quantity) {
         return NextResponse.json(
           { error: `${product.name} does not have that many left.` },
           { status: 400 },
@@ -330,6 +326,39 @@ export async function POST(req: Request) {
     priced.lines.map((l) => ({ ...l, submission_id: typedSubmission.id })),
   );
   if (itemsError) console.error("submit: items insert failed", itemsError);
+
+  // Decrement tracked stock now that the order exists (P0-3). The
+  // set_order_stock_state RPC applies the guarded product/variant
+  // decrements and flips submissions.stock_applied in one transaction.
+  // If it reports insufficient stock (a race the pre-checks missed), the
+  // just-created order is deleted and the order fails with the
+  // availability error rather than overselling. The RPC is executable by
+  // the service role only, so without an admin client stock stays
+  // validation-only, as it was before this feature.
+  if (admin) {
+    const { data: stockData, error: stockError } = await admin.rpc(
+      "set_order_stock_state",
+      {
+        p_submission_id: typedSubmission.id,
+        p_items: toStockItems(priced.lines),
+        p_applied: true,
+      },
+    );
+    const stockResult = stockData as StockAdjustResult | null;
+    if (!stockError && stockResult && !stockResult.ok && stockResult.failure) {
+      await admin.from("submissions").delete().eq("id", typedSubmission.id);
+      return NextResponse.json(
+        { error: formatStockError(stockResult.failure) },
+        { status: 400 },
+      );
+    }
+    if (stockError || !stockResult?.ok) {
+      // Infrastructure failure (e.g. the stock migration has not run yet):
+      // keep the order and log. stock_applied stays false, so a later
+      // cancel will not restore stock that was never taken.
+      console.error("submit: stock decrement failed", stockError ?? stockResult);
+    }
+  }
 
   if (priced.coupon && admin) {
     await admin

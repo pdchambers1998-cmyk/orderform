@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getServerSupabase } from "@/lib/supabase/server";
+import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
 import { notifyStatusChange } from "@/lib/notify";
+import { runStockTransition } from "@/lib/stock-server";
 import type { Submission, SubmissionStatus } from "@/lib/types";
 
 const STATUSES: SubmissionStatus[] = ["new", "paid", "shipped", "done", "cancelled"];
@@ -44,6 +45,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Order not found." }, { status: 404 });
   }
   const submission = sub as Submission;
+
+  // Stock transitions (P0-3): moving into "cancelled" restores the order's
+  // stock, moving back out re-applies the decrement, each exactly once via
+  // submissions.stock_applied (see lib/stock.ts). The RPC runs on the
+  // service-role client (it is not executable by anon/authenticated);
+  // without one, the status change proceeds and stock stays as-is. This
+  // runs BEFORE the status update: a failed re-apply (stock no longer
+  // covers the order) leaves the status unchanged.
+  const admin = getAdminSupabase();
+  if (admin) {
+    const outcome = await runStockTransition(admin, submission, status);
+    if (!outcome.ok) {
+      return NextResponse.json({ error: outcome.error }, { status: 400 });
+    }
+  }
 
   const { error } = await supabase
     .from("submissions")

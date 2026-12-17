@@ -153,7 +153,9 @@ create policy "forms: public read published" on public.forms
 
 -- ---------------------------------------------------------------- products
 -- variants JSONB: [{ id, name, price_cents, stock_quantity? }] (stock_quantity
--- null/absent = untracked; display + submit validation only, never decremented)
+-- null/absent = untracked). Product and variant stock_quantity are REMAINING
+-- counts: decremented atomically at submit and restored on cancel by the
+-- set_order_stock_state RPC (see the stock section at the bottom).
 -- pricing_tiers JSONB: [{ min_qty, price_cents }] bulk pricing: when the line
 -- quantity reaches min_qty, that tier's unit price applies (highest matching
 -- tier wins). Sale pricing: sale_price_cents overrides the base price while
@@ -280,6 +282,7 @@ create table if not exists public.submissions (
   total_cents integer not null default 0,
   promo_summary text,                   -- human-readable promos applied
   status text not null default 'new' check (status in ('new', 'paid', 'shipped', 'done', 'cancelled')),
+  stock_applied boolean not null default false,  -- true while this order's quantities are decremented from stock
   created_at timestamptz not null default now()
 );
 
@@ -300,6 +303,7 @@ create table if not exists public.submission_items (
   submission_id uuid not null references public.submissions (id) on delete cascade,
   product_id uuid references public.products (id) on delete set null,
   product_name text not null,
+  variant_id text,                      -- products.variants JSONB id, for stock restore
   variant_name text,
   unit_price_cents integer not null,
   quantity integer not null check (quantity > 0),
@@ -378,6 +382,191 @@ create unique index if not exists idx_submissions_form_order_number on public.su
 create index if not exists idx_items_submission on public.submission_items (submission_id);
 create index if not exists idx_collab_user on public.form_collaborators (user_id);
 create index if not exists idx_api_keys_hash on public.api_keys (key_hash);
+
+-- ------------------------------------------------- stock decrement RPC
+-- set_order_stock_state moves product/variant stock for one order
+-- atomically (guarded, never negative) and flips
+-- submissions.stock_applied in the same transaction, so an order's
+-- stock is decremented exactly once at submit and restored exactly
+-- once on cancel. Execute is service_role-only by design.
+
+create or replace function public.set_order_stock_state(
+  p_submission_id uuid,
+  p_items jsonb,
+  p_applied boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_current boolean;
+  v_prod record;
+  v_var record;
+  v_elem jsonb;
+  v_variants jsonb;
+  v_available int;
+begin
+  -- Lock the submission row first: concurrent transitions of the same
+  -- order serialize here, which makes the stock_applied check below
+  -- atomic with the flip at the end.
+  select stock_applied into v_current
+  from public.submissions
+  where id = p_submission_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'order_not_found');
+  end if;
+
+  -- Idempotent: already in the requested state, nothing to do.
+  if v_current = p_applied then
+    return jsonb_build_object('ok', true, 'changed', false);
+  end if;
+
+  -- Lock every affected product row up front, in id order (deadlock-safe),
+  -- so the check phase and the apply phase see one consistent snapshot.
+  perform 1
+  from public.products
+  where id in (
+    select distinct (e ->> 'product_id')::uuid
+    from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) e
+    where e ->> 'product_id' is not null
+  )
+  order by id
+  for update;
+
+  -- Phase 1 (apply only): verify every tracked pool can cover the order
+  -- BEFORE mutating anything. Restore never needs a check: it only adds.
+  if p_applied then
+    for v_prod in
+      select p.id, p.name, p.stock_quantity,
+             sum((e ->> 'quantity')::int) as qty
+      from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) e
+      join public.products p on p.id = (e ->> 'product_id')::uuid
+      group by p.id, p.name, p.stock_quantity
+    loop
+      if v_prod.stock_quantity is not null
+        and v_prod.qty > v_prod.stock_quantity then
+        return jsonb_build_object('ok', false, 'failure', jsonb_build_object(
+          'product_id', v_prod.id,
+          'product_name', v_prod.name,
+          'variant_id', null,
+          'variant_name', null,
+          'available', v_prod.stock_quantity
+        ));
+      end if;
+    end loop;
+
+    for v_var in
+      select (e ->> 'product_id')::uuid as product_id,
+             e ->> 'variant_id' as variant_id,
+             sum((e ->> 'quantity')::int) as qty
+      from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) e
+      where e ->> 'variant_id' is not null
+      group by 1, 2
+    loop
+      select name, variants into v_prod
+      from public.products
+      where id = v_var.product_id;
+      if not found then continue; end if;
+
+      select elem into v_elem
+      from jsonb_array_elements(v_prod.variants) elem
+      where elem ->> 'id' = v_var.variant_id
+      limit 1;
+      -- Unknown or untracked variant: no pool to guard.
+      if v_elem is null or (v_elem ->> 'stock_quantity') is null then
+        continue;
+      end if;
+
+      v_available := (v_elem ->> 'stock_quantity')::int;
+      if v_var.qty > v_available then
+        return jsonb_build_object('ok', false, 'failure', jsonb_build_object(
+          'product_id', v_var.product_id,
+          'product_name', v_prod.name,
+          'variant_id', v_var.variant_id,
+          'variant_name', v_elem ->> 'name',
+          'available', v_available
+        ));
+      end if;
+    end loop;
+  end if;
+
+  -- Phase 2: apply the deltas (apply = -qty, restore = +qty). Untracked
+  -- pools (stock_quantity null) are skipped. Phase 1 guarantees product
+  -- and variant counts cannot go negative on apply.
+  for v_prod in
+    select p.id, sum((e ->> 'quantity')::int) as qty
+    from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) e
+    join public.products p on p.id = (e ->> 'product_id')::uuid
+    group by p.id
+  loop
+    update public.products
+    set stock_quantity = stock_quantity
+      + (case when p_applied then -v_prod.qty else v_prod.qty end)
+    where id = v_prod.id
+      and stock_quantity is not null;
+  end loop;
+
+  for v_var in
+    select (e ->> 'product_id')::uuid as product_id,
+           e ->> 'variant_id' as variant_id,
+           sum((e ->> 'quantity')::int) as qty
+    from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) e
+    where e ->> 'variant_id' is not null
+    group by 1, 2
+  loop
+    select variants into v_variants
+    from public.products
+    where id = v_var.product_id;
+    if not found or v_variants is null then continue; end if;
+
+    select elem into v_elem
+    from jsonb_array_elements(v_variants) elem
+    where elem ->> 'id' = v_var.variant_id
+    limit 1;
+    if v_elem is null or (v_elem ->> 'stock_quantity') is null then
+      continue;
+    end if;
+
+    v_available := (v_elem ->> 'stock_quantity')::int;
+    select coalesce(
+      jsonb_agg(
+        case
+          when elem ->> 'id' = v_var.variant_id
+          then elem || jsonb_build_object(
+            'stock_quantity',
+            v_available + (case when p_applied then -v_var.qty else v_var.qty end)
+          )
+          else elem
+        end
+        order by ord
+      ),
+      '[]'::jsonb
+    )
+    into v_variants
+    from jsonb_array_elements(v_variants) with ordinality as t(elem, ord);
+
+    update public.products
+    set variants = v_variants
+    where id = v_var.product_id;
+  end loop;
+
+  update public.submissions
+  set stock_applied = p_applied
+  where id = p_submission_id;
+
+  return jsonb_build_object('ok', true, 'changed', true);
+end;
+$$;
+
+-- Stock may only move through the API routes' service-role client.
+revoke all on function public.set_order_stock_state(uuid, jsonb, boolean)
+  from public;
+grant execute on function public.set_order_stock_state(uuid, jsonb, boolean)
+  to service_role;
 
 -- ------------------------------------------------------------------- grants
 -- RLS policies above decide WHICH rows a role can touch, but the roles still
