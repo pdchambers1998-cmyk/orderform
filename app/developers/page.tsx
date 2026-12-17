@@ -26,7 +26,7 @@ const ENDPOINTS: { method: string; path: string; desc: string }[] = [
   { method: "POST", path: "/api/v1/forms/:id/promotions", desc: "Add a promotion: kind (product_percent|bundle|buy_x_get_y), config, excluded_product_ids." },
   { method: "PATCH", path: "/api/v1/forms/:id/promotions/:prid", desc: "Update a promotion." },
   { method: "DELETE", path: "/api/v1/forms/:id/promotions/:prid", desc: "Remove a promotion." },
-  { method: "GET", path: "/api/v1/forms/:id/orders", desc: "List orders with line items (paginated). Filter: ?status=new|paid|shipped|done|cancelled." },
+  { method: "GET", path: "/api/v1/forms/:id/orders", desc: "List orders with line items (paginated). Filter: ?status=new|on_hold|paid|ordered_from_vendor|in_production|packing|partially_shipped|ready_for_pickup|shipped|direct_vendor_shipped|done|return_received|return_refunded|cancelled." },
   { method: "GET", path: "/api/v1/forms/:id/orders/:oid", desc: "One order with line items, address, totals, and proof path." },
   { method: "PATCH", path: "/api/v1/forms/:id/orders/:oid", desc: "Update an order's status." },
   { method: "GET", path: "/api/v1/forms/:id/collaborators", desc: "List collaborators." },

@@ -163,38 +163,115 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
   await Promise.allSettled(jobs);
 }
 
+function trackingLines(submission: Submission): string[] {
+  const numbers = (submission.tracking_number ?? "")
+    .split("\n")
+    .map((n) => n.trim())
+    .filter(Boolean);
+  if (numbers.length === 0) return [];
+  return [
+    numbers.length === 1 ? `Tracking number: ${numbers[0]}` : "Tracking numbers:",
+    ...(numbers.length === 1 ? [] : numbers.map((n) => `- ${n}`)),
+  ];
+}
+
 /**
- * Item 18: buyer emails when the seller marks an order paid or shipped.
+ * Item 18 / P0-4: buyer emails on seller status changes. Only the
+ * buyer-meaningful transitions send mail - payment confirmed (paid), the
+ * shipped family (shipped / partially_shipped / direct_vendor_shipped,
+ * including tracking numbers when the seller has added them), ready for
+ * pickup, and completed (done). Internal workflow states (on hold, ordered
+ * from vendor, in production, packing, returns, cancelled) send nothing.
  * No-ops when email is unconfigured or the buyer's contact is not an email.
+ * Seller notes are never included.
  */
 export async function notifyStatusChange(payload: {
   formTitle: string;
   submission: Submission;
-  status: Extract<SubmissionStatus, "paid" | "shipped">;
+  status: SubmissionStatus;
 }): Promise<void> {
   const { formTitle, submission, status } = payload;
   if (!EMAIL_RE.test(submission.buyer_contact)) return;
   const num = submission.order_number
     ? formatOrderNumber(submission.order_number)
     : "order";
-  const subject =
-    status === "paid"
-      ? `Payment confirmed for order ${num}: ${formTitle}`
-      : `Your order ${num} has shipped: ${formTitle}`;
-  const text =
-    status === "paid"
-      ? [
-          `Good news: your payment for order ${num} on "${formTitle}" has been confirmed.`,
-          "",
-          `Total: ${formatMoney(submission.total_cents)}`,
-          "",
-          "The seller will follow up with delivery details.",
-        ].join("\n")
-      : [
-          `Your order ${num} from "${formTitle}" has shipped.`,
-          "",
-          ...(submission.shipping_name ? [`Shipping: ${submission.shipping_name}`] : []),
-          "Watch for it soon, and reach out to the seller with any questions.",
-        ].join("\n");
+  let subject: string;
+  let text: string;
+  if (status === "paid") {
+    subject = `Payment confirmed for order ${num}: ${formTitle}`;
+    text = [
+      `Good news: your payment for order ${num} on "${formTitle}" has been confirmed.`,
+      "",
+      `Total: ${formatMoney(submission.total_cents)}`,
+      "",
+      "The seller will follow up with delivery details.",
+    ].join("\n");
+  } else if (
+    status === "shipped" ||
+    status === "partially_shipped" ||
+    status === "direct_vendor_shipped"
+  ) {
+    subject = `Your order ${num} has shipped: ${formTitle}`;
+    text = [
+      status === "partially_shipped"
+        ? `Part of your order ${num} from "${formTitle}" has shipped.`
+        : `Your order ${num} from "${formTitle}" has shipped.`,
+      "",
+      ...(submission.shipping_name ? [`Shipping: ${submission.shipping_name}`] : []),
+      ...trackingLines(submission),
+      "",
+      "Watch for it soon, and reach out to the seller with any questions.",
+    ].join("\n");
+  } else if (status === "ready_for_pickup") {
+    subject = `Your order ${num} is ready for pickup: ${formTitle}`;
+    text = [
+      `Your order ${num} from "${formTitle}" is ready for pickup.`,
+      "",
+      `Total: ${formatMoney(submission.total_cents)}`,
+      "",
+      "Reach out to the seller if you need to arrange a different time.",
+    ].join("\n");
+  } else if (status === "done") {
+    subject = `Your order ${num} is complete: ${formTitle}`;
+    text = [
+      `Your order ${num} from "${formTitle}" is now complete.`,
+      "",
+      `Total: ${formatMoney(submission.total_cents)}`,
+      "",
+      "Thanks for your order. Reach out to the seller with any questions.",
+    ].join("\n");
+  } else {
+    return;
+  }
   await resendSend(submission.buyer_contact, subject, text);
+}
+
+/**
+ * P0-4: buyer email when the seller adds tracking to an order whose status
+ * does not change (it already shipped, or is complete). Mirrors EZFormz's
+ * "Tracking added" event. No-ops under the same conditions as above.
+ */
+export async function notifyTrackingAdded(payload: {
+  formTitle: string;
+  submission: Submission;
+}): Promise<void> {
+  const { formTitle, submission } = payload;
+  if (!EMAIL_RE.test(submission.buyer_contact)) return;
+  const lines = trackingLines(submission);
+  if (lines.length === 0) return;
+  const num = submission.order_number
+    ? formatOrderNumber(submission.order_number)
+    : "order";
+  const text = [
+    `Tracking has been added to your order ${num} from "${formTitle}".`,
+    "",
+    ...lines,
+    "",
+    "Reach out to the seller with any questions.",
+  ].join("\n");
+  await resendSend(
+    submission.buyer_contact,
+    `Tracking for your order ${num}: ${formTitle}`,
+    text,
+  );
 }

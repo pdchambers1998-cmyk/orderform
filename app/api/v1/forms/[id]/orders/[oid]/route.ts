@@ -1,10 +1,14 @@
 import { authenticateApiKey, formAccessRole } from "@/lib/api-auth";
 import { apiError, apiOk, readJson } from "@/lib/api-helpers";
 import { runStockTransition } from "@/lib/stock-server";
-import type { Submission, SubmissionStatus } from "@/lib/types";
+import {
+  SUBMISSION_STATUSES,
+  type Submission,
+  type SubmissionStatus,
+} from "@/lib/types";
 
 type Ctx = { params: Promise<{ id: string; oid: string }> };
-const STATUSES = ["new", "paid", "shipped", "done", "cancelled"];
+const STATUSES: readonly string[] = SUBMISSION_STATUSES;
 
 // GET /api/v1/forms/:id/orders/:oid
 export async function GET(req: Request, ctx: Ctx) {

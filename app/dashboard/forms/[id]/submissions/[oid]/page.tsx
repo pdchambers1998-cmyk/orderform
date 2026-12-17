@@ -1,7 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
-import { formatMoney, formatOrderNumber, type EzForm, type Submission } from "@/lib/types";
+import OrderDetailControls from "@/components/OrderDetailControls";
+import {
+  formatMoney,
+  formatOrderNumber,
+  SUBMISSION_STATUS_LABELS,
+  type EzForm,
+  type Submission,
+} from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -57,7 +64,8 @@ export default async function OrderDetailPage({
         )}
       </h1>
       <p className="text-sm text-neutral-500">
-        {new Date(order.created_at).toLocaleString()} · Status: {order.status} · Form: {typedForm.title}
+        {new Date(order.created_at).toLocaleString()} · Status:{" "}
+        {SUBMISSION_STATUS_LABELS[order.status]} · Form: {typedForm.title}
       </p>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
@@ -102,6 +110,13 @@ export default async function OrderDetailPage({
         </section>
 
         <div className="space-y-6">
+          <OrderDetailControls
+            submissionId={order.id}
+            initialStatus={order.status}
+            initialTracking={order.tracking_number}
+            initialNotes={order.seller_notes}
+          />
+
           <section className="rounded-xl bg-white p-5 shadow-sm">
             <h2 className="font-semibold">Buyer</h2>
             <p className="mt-2 text-sm">

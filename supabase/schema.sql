@@ -281,7 +281,9 @@ create table if not exists public.submissions (
   shipping_cents integer not null default 0,
   total_cents integer not null default 0,
   promo_summary text,                   -- human-readable promos applied
-  status text not null default 'new' check (status in ('new', 'paid', 'shipped', 'done', 'cancelled')),
+  status text not null default 'new' check (status in ('new', 'on_hold', 'paid', 'ordered_from_vendor', 'in_production', 'packing', 'partially_shipped', 'ready_for_pickup', 'shipped', 'direct_vendor_shipped', 'done', 'return_received', 'return_refunded', 'cancelled')),
+  tracking_number text,                 -- seller-entered tracking number(s), one per line
+  seller_notes text,                    -- private seller-only notes, never shown to buyers
   stock_applied boolean not null default false,  -- true while this order's quantities are decremented from stock
   created_at timestamptz not null default now()
 );

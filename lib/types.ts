@@ -319,7 +319,70 @@ export interface Promotion {
 }
 
 // -------------------------------------------------------------- submissions
-export type SubmissionStatus = "new" | "paid" | "shipped" | "done" | "cancelled";
+/**
+ * Order statuses (P0-4): the EZFormz 14-status vocabulary. The stored slugs
+ * for the original five (new/paid/shipped/done/cancelled) are unchanged so
+ * existing rows stay valid; labels carry the EZFormz display names
+ * ("Received" for new, "Completed" for done). Stock logic keys off
+ * "cancelled" only (see lib/stock.ts) - keep that invariant.
+ */
+export type SubmissionStatus =
+  | "new"
+  | "on_hold"
+  | "paid"
+  | "ordered_from_vendor"
+  | "in_production"
+  | "packing"
+  | "partially_shipped"
+  | "ready_for_pickup"
+  | "shipped"
+  | "direct_vendor_shipped"
+  | "done"
+  | "return_received"
+  | "return_refunded"
+  | "cancelled";
+
+/** All 14 statuses, in EZFormz workflow order. */
+export const SUBMISSION_STATUSES: SubmissionStatus[] = [
+  "new",
+  "on_hold",
+  "paid",
+  "ordered_from_vendor",
+  "in_production",
+  "packing",
+  "partially_shipped",
+  "ready_for_pickup",
+  "shipped",
+  "direct_vendor_shipped",
+  "done",
+  "return_received",
+  "return_refunded",
+  "cancelled",
+];
+
+export const SUBMISSION_STATUS_LABELS: Record<SubmissionStatus, string> = {
+  new: "Received",
+  on_hold: "On hold",
+  paid: "Paid",
+  ordered_from_vendor: "Ordered from vendor",
+  in_production: "In Production",
+  packing: "Packing",
+  partially_shipped: "Partially Shipped",
+  ready_for_pickup: "Ready for pickup",
+  shipped: "Shipped",
+  direct_vendor_shipped: "Direct Vendor Shipped",
+  done: "Completed",
+  return_received: "Return Received",
+  return_refunded: "Return Refunded",
+  cancelled: "Cancelled",
+};
+
+/** Statuses that mean the order has (at least partly) gone out the door. */
+export const SHIPPED_STATUSES: SubmissionStatus[] = [
+  "partially_shipped",
+  "shipped",
+  "direct_vendor_shipped",
+];
 
 export interface SubmissionItem {
   id: string;
@@ -357,6 +420,12 @@ export interface Submission {
   total_cents: number;
   promo_summary: string | null;
   status: SubmissionStatus;
+  // Seller-entered tracking number(s), one per line (P0-4). Shown to the
+  // buyer in the shipped / tracking emails; null until the seller adds one.
+  tracking_number: string | null;
+  // Private seller-only notes (P0-4). Never rendered on buyer-facing pages
+  // and never included in buyer emails.
+  seller_notes: string | null;
   // True while this order's quantities are decremented from product/variant
   // stock (set by the set_order_stock_state RPC; see lib/stock.ts).
   stock_applied: boolean;
