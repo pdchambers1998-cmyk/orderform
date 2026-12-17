@@ -21,6 +21,8 @@ import {
   methodConfirmation,
   productImages,
   unitPriceFor,
+  variantOutOfStock,
+  variantStockSuffix,
   type Block,
   type EzForm,
   type PaymentMethod,
@@ -126,15 +128,37 @@ export default function PublicOrderForm({
   const coverEnabled = Boolean(form.settings?.cover_step);
   const [step, setStep] = useState<1 | 2>(coverEnabled ? 1 : 2);
   // Cover-step expand (EZFormz PTX pattern): the cover card stays mounted at
-  // the top and the order form expands underneath it, so navigation scrolls
-  // the newly revealed region into view once the transition has started.
+  // the top and the order form expands underneath it. Next deliberately does
+  // NOT scroll down to the form (that yanked the viewport past the cover and
+  // the pop-out read as a screen swap). The cover stays in view and the
+  // expansion is watched in place; the only scroll is the minimum needed to
+  // bring the cover's bottom edge, the boundary the form pops out from, on
+  // screen when it starts off screen.
   const coverTopRef = useRef<HTMLDivElement>(null);
+  const coverCardRef = useRef<HTMLDivElement>(null);
   const orderRegionRef = useRef<HTMLDivElement>(null);
 
   function goToOrderStep() {
     setStep(2);
     window.setTimeout(() => {
-      orderRegionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      const cover = coverCardRef.current;
+      if (!cover) return;
+      const rect = cover.getBoundingClientRect();
+      const vh = window.innerHeight;
+      if (rect.bottom <= vh) return; // boundary already in view: no scroll
+      if (rect.height + 56 <= vh) {
+        // The whole cover (plus the progress header above it) fits: rest it
+        // at the top of the viewport and let the form expand beneath it.
+        coverTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        // Cover taller than the viewport: scroll just enough to rest its
+        // bottom edge near the bottom of the viewport, so the boundary the
+        // form expands from stays visible.
+        window.scrollTo({
+          top: Math.max(0, window.scrollY + rect.bottom - vh + 16),
+          behavior: "smooth",
+        });
+      }
     }, 80);
   }
   function backToCover() {
@@ -1170,7 +1194,7 @@ export default function PublicOrderForm({
   return (
     <div className="space-y-5" ref={coverTopRef}>
       <StepProgress step={step} accent={accent} />
-      <div className={cardCls} style={cardStyle}>
+      <div ref={coverCardRef} className={cardCls} style={cardStyle}>
         {coverImage && (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={coverImage} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
@@ -1297,9 +1321,11 @@ function ProductCard({
   function Stepper({
     qty,
     onQty,
+    max = maxQty,
   }: {
     qty: number;
     onQty: (q: number) => void;
+    max?: number;
   }) {
     return (
       <div className="flex items-center gap-3">
@@ -1315,7 +1341,7 @@ function ProductCard({
         <button
           type="button"
           aria-label="Increase quantity"
-          disabled={qty >= maxQty}
+          disabled={qty >= max}
           onClick={() => onQty(qty + 1)}
           className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 disabled:opacity-40 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
         >
@@ -1424,7 +1450,11 @@ function ProductCard({
                   <span className="text-neutral-500">· {formatMoney(unit)} each</span>
                 </span>
                 <span className="flex items-center gap-3">
-                  <Stepper qty={qty} onQty={(q) => setLine(product, v.id, q)} />
+                  <Stepper
+                    qty={qty}
+                    onQty={(q) => setLine(product, v.id, q)}
+                    max={Math.min(v.stock_quantity ?? maxQty, maxQty)}
+                  />
                   <span className="w-16 text-right text-sm font-semibold">
                     {formatMoney(unit * qty)}
                   </span>
@@ -1454,8 +1484,13 @@ function ProductCard({
                 {chosenVariants.length === 0 ? "Choose an option" : "Add Another Option"}
               </option>
               {product.variants.map((v) => (
-                <option key={v.id} value={v.id} disabled={qtyFor(product.id, v.id) > 0}>
+                <option
+                  key={v.id}
+                  value={v.id}
+                  disabled={qtyFor(product.id, v.id) > 0 || variantOutOfStock(v)}
+                >
                   {v.name} · {formatMoney(v.price_cents)}
+                  {variantStockSuffix(v)}
                   {qtyFor(product.id, v.id) > 0 ? " (added)" : ""}
                 </option>
               ))}

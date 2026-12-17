@@ -152,7 +152,8 @@ create policy "forms: public read published" on public.forms
   for select using (status = 'published');
 
 -- ---------------------------------------------------------------- products
--- variants JSONB: [{ id, name, price_cents }]
+-- variants JSONB: [{ id, name, price_cents, stock_quantity? }] (stock_quantity
+-- null/absent = untracked; display + submit validation only, never decremented)
 -- pricing_tiers JSONB: [{ min_qty, price_cents }] bulk pricing: when the line
 -- quantity reaches min_qty, that tier's unit price applies (highest matching
 -- tier wins). Sale pricing: sale_price_cents overrides the base price while

@@ -198,6 +198,18 @@ export interface ProductVariant {
   id: string;
   name: string;
   price_cents: number;
+  stock_quantity?: number | null; // null/absent = untracked (always available)
+}
+
+/** True when a variant tracks stock and has none left. */
+export function variantOutOfStock(v: ProductVariant): boolean {
+  return v.stock_quantity != null && v.stock_quantity <= 0;
+}
+
+/** Buyer-facing stock suffix for a variant option: " (5 left)" or " (Out of Stock)"; "" when untracked. */
+export function variantStockSuffix(v: ProductVariant): string {
+  if (v.stock_quantity == null) return "";
+  return v.stock_quantity > 0 ? ` (${v.stock_quantity} left)` : " (Out of Stock)";
 }
 
 export interface PricingTier {

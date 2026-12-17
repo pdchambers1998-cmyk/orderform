@@ -230,6 +230,26 @@ export async function POST(req: Request) {
     );
   }
 
+  // Per-variant stock check. Variant stock lives in the product row's
+  // variants JSON (already loaded above), so this needs no service role.
+  // Validation only: orders do not decrement variant stock, matching how
+  // product-level stock is handled.
+  for (const item of items) {
+    if (!item.variant_id) continue;
+    const product = products.find((p) => p.id === item.product_id);
+    const variant = product?.variants.find((v) => v.id === item.variant_id);
+    if (!product || !variant || variant.stock_quantity == null) continue;
+    const requestedForVariant = items
+      .filter((i) => i.product_id === item.product_id && i.variant_id === item.variant_id)
+      .reduce((s, i) => s + i.quantity, 0);
+    if (requestedForVariant > variant.stock_quantity) {
+      return NextResponse.json(
+        { error: `Only ${variant.stock_quantity} × ${product.name} (${variant.name}) available.` },
+        { status: 400 },
+      );
+    }
+  }
+
   // Stock check (exact counts only with the service role).
   if (admin) {
     const { data: existingItems } = await admin

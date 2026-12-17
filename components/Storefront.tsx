@@ -15,6 +15,8 @@ import {
   productImages,
   storeLayout,
   unitPriceFor,
+  variantOutOfStock,
+  variantStockSuffix,
   type EzForm,
   type Product,
   type Promotion,
@@ -848,13 +850,16 @@ function ProductDetail({
 }) {
   const hasVariants = product.variants.length > 0;
   const [variantId, setVariantId] = useState<string | null>(
-    hasVariants ? product.variants[0].id : null,
+    hasVariants
+      ? (product.variants.find((v) => !variantOutOfStock(v)) ?? product.variants[0]).id
+      : null,
   );
   const [qty, setQty] = useState(1);
   const variant = product.variants.find((v) => v.id === variantId) ?? null;
   const unit = unitPriceFor(product, variantId, qtyFor(product.id, variantId) + qty, now);
   const soldOut = product.stock_quantity === 0;
-  const maxQty = product.stock_quantity ?? 999;
+  const variantSoldOut = variant != null && variantOutOfStock(variant);
+  const maxQty = Math.min(product.stock_quantity ?? 999, variant?.stock_quantity ?? 999);
   const detailBase = effectiveBasePrice(product, now);
   const detailOnSale =
     product.sale_price_cents != null &&
@@ -923,8 +928,20 @@ function ProductDetail({
                   <button
                     key={v.id}
                     type="button"
-                    onClick={() => setVariantId(v.id)}
-                    className={`rounded-full px-3 py-1.5 text-sm font-medium ${manifest ? "mf-chip bg-[#FFF6E8]" : "border"}`}
+                    disabled={variantOutOfStock(v)}
+                    onClick={() => {
+                      setVariantId(v.id);
+                      setQty((q) =>
+                        Math.max(
+                          1,
+                          Math.min(
+                            q,
+                            Math.min(product.stock_quantity ?? 999, v.stock_quantity ?? 999),
+                          ),
+                        ),
+                      );
+                    }}
+                    className={`rounded-full px-3 py-1.5 text-sm font-medium disabled:opacity-40 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border"}`}
                     style={
                       v.id === variantId
                         ? { backgroundColor: accent, borderColor: accent, color: "#fff" }
@@ -932,6 +949,7 @@ function ProductDetail({
                     }
                   >
                     {v.name} · {formatMoney(v.price_cents)}
+                    {variantStockSuffix(v)}
                   </button>
                 ))}
               </div>
@@ -986,7 +1004,7 @@ function ProductDetail({
           </div>
           <button
             type="button"
-            disabled={soldOut}
+            disabled={soldOut || variantSoldOut}
             onClick={() => onAdd(variantId, qty)}
             className={`mt-4 w-full py-3 font-semibold text-white disabled:opacity-40 ${manifest ? "mf-btn" : "rounded-xl"}`}
             style={{ backgroundColor: accent }}

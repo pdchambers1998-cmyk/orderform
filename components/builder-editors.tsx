@@ -639,6 +639,16 @@ export function ProductsEditor({
                     <div className="max-w-32 flex-1">
                       <MoneyInput cents={v.price_cents} onChange={(c) => update(idx, { variants: p.variants.map((x, j) => (j === vIdx ? { ...x, price_cents: c ?? 0 } : x)) })} />
                     </div>
+                    <input
+                      type="number"
+                      min="0"
+                      value={v.stock_quantity ?? ""}
+                      onChange={(e) => update(idx, { variants: p.variants.map((x, j) => (j === vIdx ? { ...x, stock_quantity: e.target.value === "" ? null : Number(e.target.value) } : x)) })}
+                      className={`${inputCls} max-w-24`}
+                      placeholder="Stock"
+                      title="Stock for this variant (blank = untracked)"
+                      aria-label="Variant stock quantity"
+                    />
                     <button onClick={() => update(idx, { variants: p.variants.filter((_, j) => j !== vIdx) })} className="px-2 text-sm text-red-600">Remove</button>
                   </div>
                 ))}
