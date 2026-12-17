@@ -76,6 +76,7 @@ export default function CheckoutForm({
   items,
   onBack,
   onPlaced,
+  preview = false,
 }: {
   form: EzForm;
   products: Product[];
@@ -84,6 +85,12 @@ export default function CheckoutForm({
   items: CartItemInput[];
   onBack: () => void;
   onPlaced: (details: PlacedDetails) => void;
+  /**
+   * Builder preview (via Storefront): totals and coupon checks stay live,
+   * but the order is never submitted (submit disabled, /api/submit never
+   * called) and proof uploads are inert.
+   */
+  preview?: boolean;
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
@@ -192,6 +199,10 @@ export default function CheckoutForm({
   }
 
   async function uploadProof(file: File) {
+    if (preview) {
+      setProofMsg("File uploads are disabled in preview.");
+      return;
+    }
     setProofMsg("Uploading...");
     const fd = new FormData();
     fd.append("file", file);
@@ -282,6 +293,9 @@ export default function CheckoutForm({
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // Preview is hard-blocked here as well as at the disabled button:
+    // /api/submit is never called from a preview render.
+    if (preview) return;
     const errs = validate();
     if (errs.length > 0) {
       const map: Record<string, string> = {};
@@ -804,11 +818,11 @@ export default function CheckoutForm({
         )}
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || preview}
           className={`mt-3 w-full py-3 font-semibold text-white disabled:opacity-50 ${manifest ? "mf-btn" : "rounded-xl"}`}
           style={{ backgroundColor: accent }}
         >
-          {busy ? "Placing order..." : "Place order"}
+          {preview ? "Preview only" : busy ? "Placing order..." : "Place order"}
         </button>
         <p className="mt-2 text-center text-xs text-neutral-400">
           No payment is taken here. The seller will contact you to arrange it.

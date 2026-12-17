@@ -41,11 +41,18 @@ export default function Storefront({
   products,
   shippingOptions,
   promotions,
+  preview = false,
 }: {
   form: EzForm;
   products: Product[];
   shippingOptions: ShippingOption[];
   promotions: Promotion[];
+  /**
+   * Builder preview: browse and fill a cart exactly like a buyer, but the
+   * cart stays in memory (never the buyer's localStorage cart for this
+   * slug) and checkout renders with ordering disabled.
+   */
+  preview?: boolean;
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
@@ -67,7 +74,12 @@ export default function Storefront({
   }, []);
 
   // Restore the cart from localStorage once, dropping anything stale.
+  // Preview skips both cart effects: the cart is memory-only there.
   useEffect(() => {
+    if (preview) {
+      setHydrated(true);
+      return;
+    }
     try {
       const raw = window.localStorage.getItem(cartKey(form.slug));
       if (raw) {
@@ -86,16 +98,17 @@ export default function Storefront({
     }
     setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.slug]);
+  }, [form.slug, preview]);
 
   useEffect(() => {
+    if (preview) return;
     if (!hydrated) return;
     try {
       window.localStorage.setItem(cartKey(form.slug), JSON.stringify(Object.values(lines)));
     } catch {
       // Storage full/blocked: the cart still works in memory.
     }
-  }, [lines, hydrated, form.slug]);
+  }, [lines, hydrated, form.slug, preview]);
 
   const items = useMemo(() => Object.values(lines), [lines]);
   const priced = useMemo(
@@ -214,6 +227,7 @@ export default function Storefront({
           products={products}
           shippingOptions={shippingOptions}
           promotions={promotions}
+          preview={preview}
           items={items}
           onBack={() => setView("store")}
           onPlaced={(details) => {

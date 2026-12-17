@@ -87,11 +87,19 @@ export default function PublicOrderForm({
   products,
   shippingOptions,
   promotions,
+  preview = false,
 }: {
   form: EzForm;
   products: Product[];
   shippingOptions: ShippingOption[];
   promotions: Promotion[];
+  /**
+   * Builder preview: render and interact (quantities, totals, coupon
+   * checks) but never place an order. Submit is disabled, proof uploads
+   * and reports are inert, and the buyer draft autosave is fully off so a
+   * seller's preview never touches a real buyer's saved draft.
+   */
+  preview?: boolean;
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
@@ -236,6 +244,11 @@ export default function PublicOrderForm({
   }
 
   useEffect(() => {
+    if (preview) {
+      // Preview never reads or offers a real checkout draft.
+      setDraftPhase("active");
+      return;
+    }
     try {
       const raw = window.localStorage.getItem(draftKey);
       if (raw) {
@@ -251,16 +264,17 @@ export default function PublicOrderForm({
     }
     setDraftPhase("active");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftKey]);
+  }, [draftKey, preview]);
 
   useEffect(() => {
+    if (preview) return;
     if (draftPhase !== "active" || placed) return;
     try {
       window.localStorage.setItem(draftKey, JSON.stringify(draftShapeRef.current));
     } catch {
       // Storage full/blocked: the form still works without autosave.
     }
-  }, [draftPhase, placed, draftShape, draftKey]);
+  }, [draftPhase, placed, draftShape, draftKey, preview]);
 
   function resumeDraft() {
     if (!pendingDraft) return;
@@ -359,6 +373,10 @@ export default function PublicOrderForm({
   }
 
   async function uploadProof(file: File) {
+    if (preview) {
+      setProofMsg("File uploads are disabled in preview.");
+      return;
+    }
     setProofMsg("Uploading...");
     const fd = new FormData();
     fd.append("file", file);
@@ -383,6 +401,10 @@ export default function PublicOrderForm({
   }
 
   async function submitReport() {
+    if (preview) {
+      setReportMsg("Reports are disabled in preview.");
+      return;
+    }
     try {
       const res = await fetch("/api/report", {
         method: "POST",
@@ -464,6 +486,9 @@ export default function PublicOrderForm({
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // Preview is hard-blocked here as well as at the disabled button:
+    // /api/submit is never called from a preview render.
+    if (preview) return;
     const errs = validate();
     if (errs.length > 0) {
       const map: Record<string, string> = {};
@@ -1144,11 +1169,11 @@ export default function PublicOrderForm({
           )}
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || preview}
             className={`w-full flex-1 py-3 font-semibold text-white disabled:opacity-50 ${manifest ? "mf-btn" : "rounded-xl"}`}
             style={{ backgroundColor: accent }}
           >
-            {busy ? "Placing order..." : "Place order"}
+            {preview ? "Preview only" : busy ? "Placing order..." : "Place order"}
           </button>
         </div>
         <p className="mt-2 text-center text-xs text-neutral-400">

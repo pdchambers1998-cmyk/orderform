@@ -33,6 +33,7 @@ import {
   type Promotion,
   type ShippingOption,
 } from "@/lib/types";
+import { writePreviewSnapshot, type PreviewSnapshot } from "@/lib/preview";
 
 interface CollaboratorRow {
   id: string;
@@ -258,6 +259,76 @@ export default function FormBuilder({
       setError(err instanceof Error ? err.message : "Save failed.");
       setBusy(false);
     }
+  }
+
+  /**
+   * Preview (P0-1): serialize the CURRENT builder state (unsaved edits
+   * included, which EZFormz's saved-only preview cannot do) into a
+   * localStorage snapshot and open the preview route in a new tab. The
+   * preview page falls back to the saved DB state when the snapshot is
+   * missing, stale, or was taken against an older save (lib/preview.ts).
+   * Draft rows are normalized the way onSave writes them (blank names
+   * dropped, cover image synced, ids synthesized for unsaved rows) and
+   * inactive rows are filtered out, matching the public page.
+   */
+  function openPreview() {
+    if (!initialForm) return;
+    const form: EzForm = {
+      ...initialForm,
+      title: title.trim() || initialForm.title,
+      slug: slugify(slug || title) || initialForm.slug,
+      description: description.trim() || null,
+      status,
+      blocks,
+      theme,
+      settings,
+    };
+    const snapshot: PreviewSnapshot = {
+      version: 1,
+      saved_at: Date.now(),
+      base_updated_at: initialForm.updated_at,
+      form,
+      products: products
+        .filter((p) => p.name.trim() && p.is_active)
+        .map((p, i) => {
+          const imgs = (p.image_urls ?? []).map((u) => u.trim()).filter(Boolean);
+          const cover = imgs[0] ?? (p.image_url?.trim() || null);
+          return {
+            ...p,
+            id: p.id ?? `preview-product-${i}`,
+            form_id: initialForm.id,
+            name: p.name.trim(),
+            description: p.description?.trim() || null,
+            image_url: cover,
+            image_urls: imgs.length ? imgs : cover ? [cover] : [],
+            label: p.label?.trim() || null,
+            category: p.category?.trim() || null,
+            price_cents: Math.max(0, p.price_cents),
+            sort_order: i,
+          };
+        }),
+      shipping_options: shipping
+        .filter((s) => s.name.trim() && s.is_active)
+        .map((s, i) => ({
+          ...s,
+          id: s.id ?? `preview-shipping-${i}`,
+          form_id: initialForm.id,
+          name: s.name.trim(),
+          description: s.description?.trim() || null,
+          price_cents: Math.max(0, s.price_cents),
+          sort_order: i,
+        })),
+      promotions: promotions
+        .filter((p) => p.name.trim() && p.is_active)
+        .map((p, i) => ({
+          ...p,
+          id: p.id ?? `preview-promo-${i}`,
+          form_id: initialForm.id,
+          name: p.name.trim(),
+        })),
+    };
+    writePreviewSnapshot(snapshot);
+    window.open(`/preview/${initialForm.id}`, "_blank");
   }
 
   async function onDelete() {
@@ -612,6 +683,22 @@ export default function FormBuilder({
         >
           {busy ? "Saving..." : initialForm ? "Save changes" : "Create form (draft)"}
         </button>
+        {initialForm ? (
+          <button
+            onClick={openPreview}
+            className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold hover:bg-neutral-100"
+          >
+            Preview
+          </button>
+        ) : (
+          <button
+            disabled
+            title="Save the form first to preview it."
+            className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold opacity-50"
+          >
+            Preview
+          </button>
+        )}
         {initialForm && (
           <>
             <button onClick={onDuplicate} disabled={busy} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50">
