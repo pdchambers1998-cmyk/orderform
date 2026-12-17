@@ -111,6 +111,17 @@ export default async function OrderDetailPage({
               <dt className="text-neutral-500">Shipping{order.shipping_name ? `: ${order.shipping_name}` : ""}</dt>
               <dd>{formatMoney(order.shipping_cents)}</dd>
             </div>
+            {(order.payment_adjustment_cents ?? 0) !== 0 && (
+              <div className="flex justify-between">
+                <dt className="text-neutral-500">
+                  Payment adjustment{order.payment_method ? ` (${order.payment_method})` : ""}
+                </dt>
+                <dd>
+                  {order.payment_adjustment_cents > 0 ? "+" : "-"}
+                  {formatMoney(Math.abs(order.payment_adjustment_cents))}
+                </dd>
+              </div>
+            )}
             <div className="flex justify-between border-t border-neutral-100 pt-2 font-bold">
               <dt>Total</dt>
               <dd>{formatMoney(order.total_cents)}</dd>
@@ -190,6 +201,19 @@ export default async function OrderDetailPage({
                   </dd>
                 </div>
               </dl>
+              {order.payment_due && (
+                <p className="mt-2 text-sm font-medium text-amber-700">
+                  Payment due: placed with Request payment later, nothing collected yet.
+                </p>
+              )}
+            </section>
+          )}
+          {!order.payment_method && order.payment_due && (
+            <section className="rounded-xl bg-white p-5 shadow-sm">
+              <h2 className="font-semibold">Payment method</h2>
+              <p className="mt-2 text-sm font-medium text-amber-700">
+                Payment due: placed with Request payment later, nothing collected yet.
+              </p>
             </section>
           )}
 

@@ -12,7 +12,7 @@ import {
 } from "@/lib/coupons";
 import { applyOrderCoupons, loadCouponHistory } from "@/lib/coupons-server";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
-import { formatMoney, generateOrderNumber, methodConfirmation, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
+import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 
 interface SubmitBody {
   slug?: string;
@@ -149,9 +149,17 @@ export async function POST(req: Request) {
   // methods require the payment proof upload and make the verification
   // value optional. With no structured methods, the proof block's own
   // required flag rules, exactly as before.
+  //
+  // P0-7: unpublished methods are not offered, so an id that names one
+  // is no method at all. "Request payment later" (settings) waives the
+  // confirmation requirements entirely: the buyer may submit with no
+  // proof and no TXID, and the order is recorded payment_due below.
   const proofBlock = typedForm.blocks.find((b) => b.type === "payment_proof");
   const paymentBlock = typedForm.blocks.find((b) => b.type === "payment_instructions");
-  const paymentMethods: PaymentMethod[] = paymentBlock?.methods ?? [];
+  const paymentMethods: PaymentMethod[] = (paymentBlock?.methods ?? []).filter(
+    paymentMethodPublished,
+  );
+  const payLater = Boolean(typedForm.settings?.request_payment_later);
   let chosenMethod: PaymentMethod | null = null;
   const paymentVerification = (body.payment_verification ?? "").trim();
   if (paymentMethods.length > 0) {
@@ -163,25 +171,30 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
-    if (methodConfirmation(chosenMethod) === "hash") {
-      if (chosenMethod.verification_label?.trim() && !paymentVerification) {
+    if (!payLater) {
+      if (methodConfirmation(chosenMethod) === "hash") {
+        if (chosenMethod.verification_label?.trim() && !paymentVerification) {
+          return NextResponse.json(
+            { error: `${chosenMethod.verification_label.trim()} is required.` },
+            { status: 400 },
+          );
+        }
+      } else if (!body.payment_proof_url) {
         return NextResponse.json(
-          { error: `${chosenMethod.verification_label.trim()} is required.` },
+          { error: "Please upload your payment proof." },
           { status: 400 },
         );
       }
-    } else if (!body.payment_proof_url) {
-      return NextResponse.json(
-        { error: "Please upload your payment proof." },
-        { status: 400 },
-      );
     }
-  } else if (proofBlock?.required && !body.payment_proof_url) {
+  } else if (!payLater && proofBlock?.required && !body.payment_proof_url) {
     return NextResponse.json(
       { error: "Please upload your payment proof." },
       { status: 400 },
     );
   }
+  // Payment is outstanding only when the buyer actually used the
+  // pay-later waiver: a buyer who still attached proof or a TXID paid.
+  const paymentDue = payLater && !body.payment_proof_url && !paymentVerification;
 
   // Load everything the pricing engine needs. Coupons and exact stock counts
   // need the service role (RLS hides them from anon); without it, coupon and
@@ -261,9 +274,13 @@ export async function POST(req: Request) {
     couponHistory,
     promotions,
     sale: typedForm.settings?.sale ?? null,
+    paymentMethod: chosenMethod,
   });
   if (priced.coupon_error) {
     return NextResponse.json({ error: priced.coupon_error }, { status: 400 });
+  }
+  if (priced.payment_error) {
+    return NextResponse.json({ error: priced.payment_error }, { status: 400 });
   }
   if (priced.lines.length === 0) {
     return NextResponse.json({ error: "Your order is empty." }, { status: 400 });
@@ -337,6 +354,8 @@ export async function POST(req: Request) {
     payment_verification: paymentVerification
       ? paymentVerification.slice(0, 500)
       : null,
+    payment_adjustment_cents: priced.payment_adjustment_cents,
+    payment_due: paymentDue,
     coupon_code: priced.coupon ? priced.coupon.code : null,
     coupon_codes: priced.coupons.map((c) => c.code),
     subtotal_cents: priced.subtotal_cents,
@@ -351,10 +370,10 @@ export async function POST(req: Request) {
     status: "new",
   };
   // Order numbers are unique per form; retry a few times on the rare
-  // collision (Postgres unique violation 23505). If the sale-breakdown
-  // or coupons migration has not run yet, those columns do not exist:
-  // strip them and retry so orders keep flowing (the totals are
-  // unaffected; only the breakdown/code list is lost until the
+  // collision (Postgres unique violation 23505). If the sale-breakdown,
+  // coupons, or payments migration has not run yet, those columns do
+  // not exist: strip them and retry so orders keep flowing (the totals
+  // are unaffected; only the breakdown/code list is lost until the
   // migration runs).
   let submission: Submission | null = null;
   let insertError: unknown = null;
@@ -365,6 +384,8 @@ export async function POST(req: Request) {
       delete (row as Record<string, unknown>).sale_name;
       delete (row as Record<string, unknown>).sale_discount_cents;
       delete (row as Record<string, unknown>).coupon_codes;
+      delete (row as Record<string, unknown>).payment_adjustment_cents;
+      delete (row as Record<string, unknown>).payment_due;
     }
     const res = await writer.from("submissions").insert(row).select("*").single();
     if (!res.error && res.data) {

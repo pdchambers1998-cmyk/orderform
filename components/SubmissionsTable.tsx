@@ -330,6 +330,17 @@ export default function SubmissionsTable({
                         <dd>{formatMoney(sub.shipping_cents)}</dd>
                       </div>
                     )}
+                    {(sub.payment_adjustment_cents ?? 0) !== 0 && (
+                      <div className="flex justify-between">
+                        <dt>
+                          Payment adjustment{sub.payment_method ? ` (${sub.payment_method})` : ""}
+                        </dt>
+                        <dd>
+                          {sub.payment_adjustment_cents > 0 ? "+" : "-"}
+                          {formatMoney(Math.abs(sub.payment_adjustment_cents))}
+                        </dd>
+                      </div>
+                    )}
                   </dl>
                   {fieldBlocks.length > 0 && Object.keys(sub.answers ?? {}).length > 0 && (
                     <dl className="mt-2 space-y-1 text-sm">
@@ -354,6 +365,11 @@ export default function SubmissionsTable({
                       {sub.payment_verification && (
                         <span className="text-neutral-500"> · {sub.payment_verification}</span>
                       )}
+                    </p>
+                  )}
+                  {sub.payment_due && (
+                    <p className="mt-2 text-sm font-medium text-amber-700">
+                      Payment due: placed with Request payment later, nothing collected yet.
                     </p>
                   )}
                   {sub.tracking_number && (

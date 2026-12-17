@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { priceOrder, type CartItemInput, type PricedLine } from "@/lib/pricing";
+import {
+  paymentAdjustmentCents,
+  paymentAdjustmentRowLabel,
+  paymentAdjustmentSummary,
+  paymentLimitError,
+  priceOrder,
+  type CartItemInput,
+  type PricedLine,
+} from "@/lib/pricing";
 import { MAX_COUPON_CODES } from "@/lib/coupons";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
@@ -20,6 +28,7 @@ import {
   formatMoney,
   formatOrderNumber,
   methodConfirmation,
+  paymentMethodPublished,
   productImages,
   unitPriceFor,
   variantOutOfStock,
@@ -111,6 +120,8 @@ interface PlacedInfo {
   lines: PricedLine[];
   method: PaymentMethod | null;
   verification: string;
+  payLater: boolean;
+  adjustmentSummary: string | null;
 }
 
 export default function PublicOrderForm({
@@ -220,11 +231,16 @@ export default function PublicOrderForm({
   }, []);
 
   const paymentBlock = form.blocks.find((b) => b.type === "payment_instructions");
-  const methods: PaymentMethod[] = paymentBlock?.methods ?? [];
+  // Unpublished methods are not offered at checkout (P0-7).
+  const methods: PaymentMethod[] = (paymentBlock?.methods ?? []).filter(
+    paymentMethodPublished,
+  );
   const selectedMethod = methods.find((m) => m.id === selectedMethodId) ?? null;
   // Confirmation follows the selected method: "hash" = TXID required, proof
   // upload optional; "screenshot" = proof upload required, TXID optional.
   // No method selected (or none defined): the proof block's own flag rules.
+  // "Request payment later" (P0-7) waives both requirements.
+  const payLater = Boolean(form.settings?.request_payment_later);
   const selectedConfirmation = selectedMethod ? methodConfirmation(selectedMethod) : null;
   const customerBlock = form.blocks.find((b) => b.type === "customer_info");
   const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
@@ -254,6 +270,20 @@ export default function PublicOrderForm({
     ? appliedCoupons.reduce((s, c) => s + c.shipping_cents, 0)
     : 0;
   const total = priced.total_cents - couponDiscount;
+  // Payment method adjustment + limit (P0-7), figured with the same
+  // engine helpers the server uses at submit: the adjustment applies to
+  // the final pre-adjustment total (after coupons), and the total the
+  // buyer sees is the total the server will charge.
+  const paymentAdjCents = selectedMethod
+    ? paymentAdjustmentCents(selectedMethod, total)
+    : 0;
+  const paymentLimitErr = selectedMethod
+    ? paymentLimitError(selectedMethod, total)
+    : null;
+  const displayTotal = total + paymentAdjCents;
+  const paymentAdjSummary = selectedMethod
+    ? paymentAdjustmentSummary(selectedMethod, paymentAdjCents)
+    : null;
   const moq = form.settings?.moq ?? 0;
 
   const draftShape: DraftShape = useMemo(
@@ -562,7 +592,10 @@ export default function PublicOrderForm({
           if (methods.length > 0) {
             if (!selectedMethod)
               push("payment_method", "Payment method", "Please choose a payment method.");
+            else if (paymentLimitErr)
+              push("payment_method", "Payment method", paymentLimitErr);
             else if (
+              !payLater &&
               selectedConfirmation === "hash" &&
               selectedMethod.verification_label &&
               !verification.trim()
@@ -575,9 +608,11 @@ export default function PublicOrderForm({
           }
           break;
         case "payment_proof": {
-          const proofRequired = selectedMethod
-            ? selectedConfirmation === "screenshot"
-            : block.required;
+          const proofRequired = payLater
+            ? false
+            : selectedMethod
+              ? selectedConfirmation === "screenshot"
+              : block.required;
           if (proofRequired && !proofPath)
             push("payment_proof", "Payment proof", "Please upload your payment proof.");
           break;
@@ -664,10 +699,12 @@ export default function PublicOrderForm({
       if (!res.ok) throw new Error(data.error ?? "Submission failed.");
       setPlacedInfo({
         orderNumber: data.order_number ?? null,
-        totalCents: data.total_cents ?? total,
+        totalCents: data.total_cents ?? displayTotal,
         lines: priced.lines,
         method: selectedMethod,
         verification: verification.trim(),
+        payLater,
+        adjustmentSummary: paymentAdjSummary,
       });
       try {
         window.localStorage.removeItem(draftKey);
@@ -737,6 +774,8 @@ export default function PublicOrderForm({
             method={placedInfo.method}
             totalCents={placedInfo.totalCents}
             verification={placedInfo.verification || undefined}
+            payLater={placedInfo.payLater}
+            adjustmentSummary={placedInfo.adjustmentSummary}
           />
         )}
       </div>
@@ -1102,21 +1141,26 @@ export default function PublicOrderForm({
                 clearError("payment_verification");
                 setVerification(v);
               }}
-              totalCents={total}
+              totalCents={displayTotal}
               accent={accent}
               inputCls={inputCls}
               methodError={fieldErrors.payment_method}
               verificationError={fieldErrors.payment_verification}
-              verificationRequired={selectedConfirmation === "hash"}
+              verificationRequired={!payLater && selectedConfirmation === "hash"}
+              payLater={payLater}
+              adjustmentSummary={paymentAdjSummary}
             />
           </section>
         );
       case "payment_proof": {
-        const proofRequired = selectedMethod
-          ? selectedConfirmation === "screenshot"
-          : block.required;
-        const proofCopy =
-          selectedMethod && selectedConfirmation === "screenshot"
+        const proofRequired = payLater
+          ? false
+          : selectedMethod
+            ? selectedConfirmation === "screenshot"
+            : block.required;
+        const proofCopy = payLater
+          ? "Payment will be requested later, so proof is optional. You can still upload it now if you have already paid."
+          : selectedMethod && selectedConfirmation === "screenshot"
             ? `Upload a screenshot of your ${selectedMethod.label} confirmation.`
             : block.instructions || "Upload a screenshot or receipt of your payment.";
         return (
@@ -1307,9 +1351,23 @@ export default function PublicOrderForm({
                 : "Select at checkout"}
             </dd>
           </div>
+          {paymentAdjCents !== 0 && selectedMethod && (
+            <div className="flex justify-between">
+              <dt className="text-neutral-300">
+                {paymentAdjustmentRowLabel(selectedMethod)}
+              </dt>
+              <dd>
+                {paymentAdjCents > 0 ? "+" : "-"}
+                {formatMoney(Math.abs(paymentAdjCents))}
+              </dd>
+            </div>
+          )}
+          {paymentLimitErr && (
+            <p className="text-xs font-medium text-red-300">{paymentLimitErr}</p>
+          )}
           <div className="flex justify-between border-t border-neutral-700 pt-2 text-base font-bold">
             <dt>Total</dt>
-            <dd>{formatMoney(total)}</dd>
+            <dd>{formatMoney(displayTotal)}</dd>
           </div>
         </dl>
         {summary && (

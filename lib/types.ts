@@ -26,6 +26,114 @@ export type ContentBlockType = "confirmation" | "text_panel";
 
 export type BlockType = SingletonBlockType | FieldBlockType | ContentBlockType;
 
+/** The EZFormz method-type list (audit §5). "custom" = anything else. */
+export type PaymentMethodType =
+  | "venmo"
+  | "cash"
+  | "cash_app"
+  | "paypal"
+  | "zelle"
+  | "wise"
+  | "zeno"
+  | "crypto"
+  | "custom";
+
+export const PAYMENT_METHOD_TYPES: { value: PaymentMethodType; label: string }[] = [
+  { value: "venmo", label: "Venmo" },
+  { value: "cash", label: "Cash" },
+  { value: "cash_app", label: "Cash App" },
+  { value: "paypal", label: "PayPal" },
+  { value: "zelle", label: "Zelle" },
+  { value: "wise", label: "Wise" },
+  { value: "zeno", label: "Zeno" },
+  { value: "crypto", label: "Crypto" },
+  { value: "custom", label: "Custom" },
+];
+
+/**
+ * The per-method Logo dropdown (audit §5): "auto" = Auto-match (resolve
+ * from the method type / label / network), "none" = No logo, anything
+ * else pins that brand's mark.
+ */
+export type PaymentLogoChoice =
+  | "auto"
+  | "none"
+  | "cash"
+  | "crypto"
+  | "usdc"
+  | "usdt"
+  | "pyusd"
+  | "paypal"
+  | "solana"
+  | "ethereum"
+  | "bitcoin"
+  | "apple_pay"
+  | "venmo"
+  | "cash_app"
+  | "zelle"
+  | "wise";
+
+/** A concrete logo, after Auto-match resolution ("auto"/"none" removed). */
+export type PaymentLogo = Exclude<PaymentLogoChoice, "auto" | "none">;
+
+export const PAYMENT_LOGO_OPTIONS: { value: PaymentLogoChoice; label: string }[] = [
+  { value: "auto", label: "Auto-match" },
+  { value: "none", label: "No logo" },
+  { value: "cash", label: "Cash ($)" },
+  { value: "crypto", label: "Generic crypto" },
+  { value: "usdc", label: "USDC" },
+  { value: "usdt", label: "USDT" },
+  { value: "pyusd", label: "PYUSD" },
+  { value: "paypal", label: "PayPal" },
+  { value: "solana", label: "Solana" },
+  { value: "ethereum", label: "Ethereum" },
+  { value: "bitcoin", label: "Bitcoin" },
+  { value: "apple_pay", label: "Apple Pay" },
+  { value: "venmo", label: "Venmo" },
+  { value: "cash_app", label: "Cash App" },
+  { value: "zelle", label: "Zelle" },
+  { value: "wise", label: "Wise" },
+];
+
+/** Chip glyph + accessible name for each concrete logo (no brand assets ship). */
+export const PAYMENT_LOGO_MARKS: Record<PaymentLogo, { glyph: string; name: string }> = {
+  cash: { glyph: "$", name: "Cash" },
+  crypto: { glyph: "◆", name: "Crypto" },
+  usdc: { glyph: "$", name: "USDC" },
+  usdt: { glyph: "₮", name: "USDT" },
+  pyusd: { glyph: "P$", name: "PYUSD" },
+  paypal: { glyph: "P", name: "PayPal" },
+  solana: { glyph: "◎", name: "Solana" },
+  ethereum: { glyph: "Ξ", name: "Ethereum" },
+  bitcoin: { glyph: "₿", name: "Bitcoin" },
+  apple_pay: { glyph: "", name: "Apple Pay" },
+  venmo: { glyph: "V", name: "Venmo" },
+  cash_app: { glyph: "$", name: "Cash App" },
+  zelle: { glyph: "Z", name: "Zelle" },
+  wise: { glyph: "W", name: "Wise" },
+};
+
+/**
+ * "Limits & payment adjustment" (audit §5): the adjustment is figured by
+ * the pricing engine on the order total and recorded on the order.
+ * adjustment_value is a percent (0-100) for the *_percent kinds and cents
+ * for the *_fixed kinds.
+ */
+export type PaymentAdjustmentKind =
+  | "none"
+  | "surcharge_percent"
+  | "surcharge_fixed"
+  | "discount_percent"
+  | "discount_fixed";
+
+export const PAYMENT_ADJUSTMENT_OPTIONS: { value: PaymentAdjustmentKind; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "surcharge_percent", label: "Surcharge (%)" },
+  { value: "surcharge_fixed", label: "Surcharge ($)" },
+  { value: "discount_percent", label: "Discount (%)" },
+  { value: "discount_fixed", label: "Discount ($)" },
+];
+
 /** One structured payment method a seller offers (Cash App, USDC ETH, ...). */
 export interface PaymentMethod {
   id: string;
@@ -43,6 +151,90 @@ export interface PaymentMethod {
    * from methodConfirmation().
    */
   confirmation?: "hash" | "screenshot";
+  /** Method type (P0-7); unset = inferred from the label where needed. */
+  type?: PaymentMethodType;
+  /** Logo dropdown choice (P0-7); unset = "auto". */
+  logo?: PaymentLogoChoice;
+  /** Short buyer-facing note, e.g. "Use Friends & Family" (P0-7). */
+  note?: string;
+  /** QR code image URL: an uploaded image or an image-from-URL (P0-7). */
+  qr_url?: string;
+  /** Transaction limit in cents (P0-7); 0 / null / unset = unlimited. */
+  transaction_limit_cents?: number | null;
+  /** Payment adjustment kind (P0-7); unset = "none". */
+  adjustment_kind?: PaymentAdjustmentKind;
+  /** Percent (0-100) or cents, per adjustment_kind (P0-7). */
+  adjustment_value?: number;
+  /** Published toggle (P0-7); absent = published (pre-P0-7 methods). */
+  published?: boolean;
+}
+
+/** True when the method is offered at checkout (absent flag = published). */
+export function paymentMethodPublished(m: PaymentMethod): boolean {
+  return m.published !== false;
+}
+
+const LOGO_BY_TYPE: Partial<Record<PaymentMethodType, PaymentLogo>> = {
+  venmo: "venmo",
+  cash: "cash",
+  cash_app: "cash_app",
+  paypal: "paypal",
+  zelle: "zelle",
+  wise: "wise",
+  crypto: "crypto",
+};
+
+const LOGO_BY_TEXT: [RegExp, PaymentLogo][] = [
+  [/\busdc\b/i, "usdc"],
+  [/\busdt\b|tether/i, "usdt"],
+  [/\bpyusd\b/i, "pyusd"],
+  [/\bsolana\b|\bsol\b/i, "solana"],
+  [/\bethereum\b|\beth\b/i, "ethereum"],
+  [/\bbitcoin\b|\bbtc\b/i, "bitcoin"],
+  [/apple\s?pay/i, "apple_pay"],
+  [/cash\s?app/i, "cash_app"],
+  [/venmo/i, "venmo"],
+  [/zelle/i, "zelle"],
+  [/paypal/i, "paypal"],
+  [/\bwise\b/i, "wise"],
+  [/\bcash\b/i, "cash"],
+];
+
+/**
+ * The concrete logo a method shows, or null for No logo. An explicit
+ * dropdown choice wins; "auto" resolves from label/network text first
+ * (so "USDC (Ethereum)" gets the USDC mark), then the method type.
+ */
+export function paymentLogoFor(m: PaymentMethod): PaymentLogo | null {
+  const choice = m.logo ?? "auto";
+  if (choice === "none") return null;
+  if (choice !== "auto") return choice;
+  const text = `${m.label ?? ""} ${m.network ?? ""}`;
+  for (const [re, logo] of LOGO_BY_TEXT) if (re.test(text)) return logo;
+  return (m.type && LOGO_BY_TYPE[m.type]) || null;
+}
+
+// ------------------------------------------------------- saved payments
+/**
+ * Saved payments identity (P0-7): two methods are "the same" saved
+ * payment when label and address match. Used to dedupe the account list
+ * and to hide already-imported methods in the builder's picker.
+ */
+export function paymentMethodKey(m: PaymentMethod): string {
+  return `${(m.label ?? "").trim().toLowerCase()}|${(m.address ?? "").trim().toLowerCase()}`;
+}
+
+export function isSavedPaymentDuplicate(
+  list: PaymentMethod[],
+  m: PaymentMethod,
+): boolean {
+  const key = paymentMethodKey(m);
+  return list.some((s) => paymentMethodKey(s) === key);
+}
+
+/** A fresh copy of a saved payment for a form: same fields, new id. */
+export function copyPaymentMethodForForm(m: PaymentMethod): PaymentMethod {
+  return { ...m, id: uid() };
 }
 
 const CRYPTO_METHOD_LABEL =
@@ -222,6 +414,7 @@ export interface FormSettings {
   cover_step?: boolean; // true = public form opens on a cover screen (Step 1 of 2)
   sale?: FormSale; // form-wide sale (P0-5); absent = no sale configured
   allow_multiple_coupons?: boolean; // buyers may stack up to 5 codes (P0-6); absent/false = a new code replaces the current one
+  request_payment_later?: boolean; // "Let buyers place orders now and request payment later." (P0-7); absent/false = payment confirmation is due at checkout per each method's rules
 }
 
 export const DEFAULT_SETTINGS: FormSettings = {
@@ -521,6 +714,13 @@ export interface Submission {
   payment_proof_url: string | null;
   payment_method: string | null; // chosen structured payment method label
   payment_verification: string | null; // buyer's TXID / cashtag for that method
+  // The chosen method's payment adjustment (P0-7), signed cents: positive
+  // = surcharge added to the total, negative = method discount. Already
+  // included in total_cents; recorded so the seller can reconcile.
+  payment_adjustment_cents: number;
+  // True when the order was placed under "Request payment later" with no
+  // proof or verification attached: payment is still outstanding (P0-7).
+  payment_due: boolean;
   coupon_code: string | null; // first applied code (legacy single-code field)
   coupon_codes: string[]; // every code applied to the order (P0-6)
   // True while this order's coupon redemptions are counted against the

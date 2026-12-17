@@ -106,6 +106,46 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
     const methods = block.methods ?? [];
     if (methods.length > 0 && methods.some((m) => !m.label?.trim()))
       paymentMessages.push("Add a label for each payment method.");
+    // P0-7: limits & payment adjustment + QR link sanity. A method is
+    // named by its label when it has one, else the generic phrasing.
+    for (const m of methods) {
+      const label = m.label?.trim();
+      const who = label ? `"${label}"` : "A payment method";
+      if (isNegative(m.transaction_limit_cents))
+        paymentMessages.push(
+          `${who} has a negative transaction limit. Amounts can't be negative.`,
+        );
+      const adjKind = m.adjustment_kind ?? "none";
+      const adjValue = m.adjustment_value;
+      if (adjKind !== "none") {
+        if (isNegative(adjValue))
+          paymentMessages.push(
+            `${who} has a negative payment adjustment. Amounts can't be negative.`,
+          );
+        if (
+          (adjKind === "surcharge_percent" || adjKind === "discount_percent") &&
+          typeof adjValue === "number" &&
+          adjValue > 100
+        )
+          paymentMessages.push(
+            `${who} adjusts by more than 100%. Percent adjustments can't pass 100.`,
+          );
+      }
+      const qr = m.qr_url?.trim();
+      if (qr) {
+        let ok = false;
+        try {
+          const u = new URL(qr);
+          ok = u.protocol === "http:" || u.protocol === "https:";
+        } catch {
+          ok = false;
+        }
+        if (!ok)
+          paymentMessages.push(
+            `${who} has a QR image link that isn't a valid URL. Paste a full http(s) link or upload the image.`,
+          );
+      }
+    }
   }
   group("payments", "Review the payment methods.", "builder-blocks", paymentMessages);
 

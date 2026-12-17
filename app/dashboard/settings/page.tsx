@@ -31,6 +31,11 @@ export default async function SettingsPage() {
         email={user.email ?? ""}
         initialDisplayName={(profile.data?.display_name as string) ?? ""}
         initialTelegram={(profile.data?.telegram_chat_id as string) ?? ""}
+        initialSavedPayments={
+          Array.isArray(profile.data?.saved_payment_methods)
+            ? profile.data.saved_payment_methods
+            : []
+        }
         initialKeys={keys.data ?? []}
         initialPasskeys={passkeys.data ?? []}
       />

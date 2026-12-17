@@ -205,6 +205,8 @@ export default function Storefront({
             method={placedDetails.method}
             totalCents={placedDetails.totalCents}
             verification={placedDetails.verification || undefined}
+            payLater={placedDetails.payLater}
+            adjustmentSummary={placedDetails.adjustmentSummary}
           />
         )}
         <button

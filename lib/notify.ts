@@ -35,6 +35,12 @@ interface NotifyPayload {
 function paymentLines(payload: NotifyPayload): string[] {
   const m = payload.paymentMethod;
   if (!m) return [];
+  if (payload.submission.payment_due) {
+    return [
+      "",
+      `Payment will be requested later for your ${m.label} payment of ${formatMoney(payload.submission.total_cents)}. The seller will reach out when it is time to pay.`,
+    ];
+  }
   const lines = [
     "",
     `Pay with ${m.label}${m.network ? ` (${m.network})` : ""}:`,
@@ -70,6 +76,15 @@ function orderText(payload: NotifyPayload): string {
     lines.push(`Payment method: ${submission.payment_method}`);
     if (submission.payment_verification)
       lines.push(`Payment verification: ${submission.payment_verification}`);
+  }
+  if ((submission.payment_adjustment_cents ?? 0) !== 0) {
+    const adj = submission.payment_adjustment_cents;
+    lines.push(
+      `Payment adjustment: ${adj > 0 ? "+" : "-"}${formatMoney(Math.abs(adj))} (included in the total)`,
+    );
+  }
+  if (submission.payment_due) {
+    lines.push("Payment due: placed with Request payment later, nothing collected yet.");
   }
   if (submission.buyer_notes) lines.push(`Notes: ${submission.buyer_notes}`);
   return lines.join("\n");
@@ -147,9 +162,11 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
       `Total due: ${formatMoney(payload.submission.total_cents)}`,
       ...paymentLines(payload),
       "",
-      payload.paymentMethod
-        ? "Send your payment using the details above, and keep your order number handy."
-        : "The seller will reach out with payment and delivery details.",
+      payload.submission.payment_due
+        ? "No payment is due yet: the seller will request it later."
+        : payload.paymentMethod
+          ? "Send your payment using the details above, and keep your order number handy."
+          : "The seller will reach out with payment and delivery details.",
     ].join("\n");
     jobs.push(
       resendSend(

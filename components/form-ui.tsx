@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { formatMoney, type PaymentMethod } from "@/lib/types";
+import {
+  PAYMENT_LOGO_MARKS,
+  formatMoney,
+  paymentLogoFor,
+  type PaymentMethod,
+} from "@/lib/types";
 
 /**
  * Shared building blocks for the public order forms (group-buy renderer and
@@ -100,6 +105,39 @@ export function AddressCodeBox({ address, dark }: { address: string; dark?: bool
 
 // ---------------------------------------------------------- payment methods UI
 /**
+ * The method's logo chip (P0-7): the resolved mark from the Logo dropdown
+ * (Auto-match reads the type/label/network). Text glyphs only; no brand
+ * image assets ship with the app. Renders nothing for "No logo".
+ */
+export function PaymentLogoChip({ method }: { method: PaymentMethod }) {
+  const logo = paymentLogoFor(method);
+  if (!logo) return null;
+  const mark = PAYMENT_LOGO_MARKS[logo];
+  return (
+    <span
+      title={mark.name}
+      aria-label={mark.name}
+      className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-neutral-900 px-1 text-[11px] font-bold text-white"
+    >
+      {mark.glyph}
+    </span>
+  );
+}
+
+/** The method's QR code image, when one is configured (P0-7). */
+export function PaymentQrImage({ method }: { method: PaymentMethod }) {
+  if (!method.qr_url?.trim()) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={method.qr_url}
+      alt={`QR code for ${method.label || "this payment method"}`}
+      className="mt-3 max-h-44 w-auto rounded-lg border border-neutral-200 bg-white p-1"
+    />
+  );
+}
+
+/**
  * Radio list of structured payment methods. Selecting one opens its panel:
  * network, copyable address, seller instructions, the live amount to pay,
  * and the method's verification field. Renders nothing when the form has no
@@ -117,6 +155,8 @@ export function PaymentMethodsPanel({
   methodError,
   verificationError,
   verificationRequired = true,
+  payLater = false,
+  adjustmentSummary,
 }: {
   methods: PaymentMethod[];
   selectedId: string | null;
@@ -134,6 +174,13 @@ export function PaymentMethodsPanel({
    * requirement instead.
    */
   verificationRequired?: boolean;
+  /**
+   * "Request payment later" is on for this form (P0-7): the panel says
+   * payment will be requested later and nothing here is required now.
+   */
+  payLater?: boolean;
+  /** The selected method's adjustment line (P0-7), from the pricing engine. */
+  adjustmentSummary?: string | null;
 }) {
   if (methods.length === 0) return null;
   const selected = methods.find((m) => m.id === selectedId) ?? null;
@@ -156,33 +203,49 @@ export function PaymentMethodsPanel({
               className="h-4 w-4"
               style={{ accentColor: accent }}
             />
+            <PaymentLogoChip method={m} />
             <span className="font-medium">{m.label}</span>
             {m.network && <span className="text-xs text-neutral-500">{m.network}</span>}
+            {m.note && <span className="text-xs text-neutral-500">{m.note}</span>}
           </label>
         ))}
       </div>
       <FieldError message={methodError} />
       {selected && (
         <div className="mt-3 rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-neutral-900">
-          <p className="text-sm font-semibold">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <PaymentLogoChip method={selected} />
             Pay with {selected.label}
             {selected.network && (
-              <span className="ml-2 rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
+              <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
                 {selected.network}
               </span>
             )}
           </p>
+          {selected.note && (
+            <p className="mt-1 text-sm font-medium text-neutral-700">{selected.note}</p>
+          )}
           <div className="mt-2">
             <AddressCodeBox address={selected.address} />
           </div>
+          <PaymentQrImage method={selected} />
           {selected.instructions && (
             <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-neutral-600">
               {selected.instructions}
             </p>
           )}
+          {adjustmentSummary && (
+            <p className="mt-3 text-sm font-medium text-neutral-700">{adjustmentSummary}</p>
+          )}
           <p className="mt-3 text-base font-bold">
             Amount to pay {formatMoney(totalCents)}
           </p>
+          {payLater && (
+            <p className="mt-1 text-sm text-neutral-600">
+              You can place your order now and pay later: the seller will request
+              payment after your order is in.
+            </p>
+          )}
           {selected.verification_label && (
             <div className="mt-3" data-err="payment_verification">
               <label className="block text-sm font-medium">
@@ -216,30 +279,49 @@ export function PaymentMethodSummary({
   method,
   totalCents,
   verification,
+  payLater = false,
+  adjustmentSummary,
 }: {
   method: PaymentMethod;
   totalCents: number;
   verification?: string;
+  /** "Request payment later" was on (P0-7): payment is still outstanding. */
+  payLater?: boolean;
+  /** The method's adjustment line (P0-7), from the pricing engine. */
+  adjustmentSummary?: string | null;
 }) {
   return (
     <div className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-left text-neutral-900">
-      <p className="text-sm font-semibold">
+      <p className="flex items-center gap-2 text-sm font-semibold">
+        <PaymentLogoChip method={method} />
         Pay with {method.label}
         {method.network && (
-          <span className="ml-2 rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
+          <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
             {method.network}
           </span>
         )}
       </p>
+      {method.note && (
+        <p className="mt-1 text-sm font-medium text-neutral-700">{method.note}</p>
+      )}
       <div className="mt-2">
         <AddressCodeBox address={method.address} />
       </div>
+      <PaymentQrImage method={method} />
       {method.instructions && (
         <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-neutral-600">
           {method.instructions}
         </p>
       )}
+      {adjustmentSummary && (
+        <p className="mt-3 text-sm font-medium text-neutral-700">{adjustmentSummary}</p>
+      )}
       <p className="mt-3 text-base font-bold">Amount to pay {formatMoney(totalCents)}</p>
+      {payLater && (
+        <p className="mt-1 text-sm text-neutral-600">
+          Payment will be requested later. The seller will reach out when it is time to pay.
+        </p>
+      )}
       {method.verification_label && (
         <p className="mt-1 text-sm text-neutral-600 [overflow-wrap:anywhere]">
           Include your {method.verification_label}

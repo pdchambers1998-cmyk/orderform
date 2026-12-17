@@ -24,12 +24,14 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_THEME,
   defaultBlocks,
+  isSavedPaymentDuplicate,
   slugify,
   type Block,
   type Coupon,
   type EzForm,
   type FormSettings,
   type FormTheme,
+  type PaymentMethod,
   type Product,
   type Promotion,
   type ShippingOption,
@@ -235,6 +237,45 @@ export default function FormBuilder({
       .then((d: { data?: CollaboratorRow[] }) => setCollaborators(d.data ?? []))
       .catch(() => undefined);
   }, [initialForm]);
+
+  // --------------------------------------- saved payments (P0-7, account)
+  // Account-level saved payment methods live on the seller's profile and
+  // are managed in Settings; the builder reads them so a form's methods
+  // can be added from (and saved back to) that one list.
+  const [savedPayments, setSavedPayments] = useState<PaymentMethod[]>([]);
+  useEffect(() => {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    void supabase
+      .from("profiles")
+      .select("saved_payment_methods")
+      .eq("id", userId)
+      .single()
+      .then(({ data }) => {
+        const rows = (data?.saved_payment_methods ?? []) as PaymentMethod[];
+        if (Array.isArray(rows)) setSavedPayments(rows);
+      });
+  }, [userId]);
+
+  async function savePaymentToAccount(m: PaymentMethod) {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    if (isSavedPaymentDuplicate(savedPayments, m)) {
+      setToast("Already in your saved payments");
+      return;
+    }
+    const next = [...savedPayments, { ...m }];
+    const { error } = await supabase
+      .from("profiles")
+      .update({ saved_payment_methods: next })
+      .eq("id", userId);
+    if (error) {
+      setError(`Could not save that payment method: ${error.message}`);
+      return;
+    }
+    setSavedPayments(next);
+    setToast("Saved to your saved payments");
+  }
 
   // ------------------------------------------------------------- collection sync
   async function syncCollection<T extends { id?: string }>(
@@ -771,7 +812,14 @@ export default function FormBuilder({
       </section>
 
       <div id="builder-blocks" className="scroll-mt-28">
-        <BlocksEditor blocks={blocks} setBlocks={setBlocksTracked} />
+        <BlocksEditor
+          blocks={blocks}
+          setBlocks={setBlocksTracked}
+          userId={userId}
+          onError={setError}
+          savedPayments={savedPayments}
+          onSavePaymentToAccount={(m) => void savePaymentToAccount(m)}
+        />
       </div>
       <div id="builder-products" className="scroll-mt-28">
         <ProductsEditor userId={userId} products={products} setProducts={setProductsTracked} onError={setError} />
@@ -844,6 +892,22 @@ export default function FormBuilder({
               Group-buy forms open on a cover screen (header image, title, description, Next button)
               as Step 1 of 2; the order form is Step 2 with a Back button. Off = the form opens
               directly, as before.
+            </span>
+          </span>
+        </label>
+        <label className="mt-3 flex items-start gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={Boolean(settings.request_payment_later)}
+            onChange={(e) => setSettings({ ...settings, request_payment_later: e.target.checked })}
+            className="mt-0.5 h-4 w-4"
+          />
+          <span>
+            Request payment later
+            <span className="mt-0.5 block text-xs font-normal text-neutral-500">
+              Let buyers place orders now and request payment later. Buyers can submit
+              without the payment proof or transaction ID their method would normally
+              require, and the order is marked payment due so you can collect after.
             </span>
           </span>
         </label>

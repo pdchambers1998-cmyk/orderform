@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { getBrowserSupabase } from "@/lib/supabase/client";
+import { PaymentMethodsEditor } from "@/components/builder-editors";
+import type { PaymentMethod } from "@/lib/types";
 
 interface ApiKeyRow {
   id: string;
@@ -30,6 +32,7 @@ export default function SettingsClient({
   email,
   initialDisplayName,
   initialTelegram,
+  initialSavedPayments,
   initialKeys,
   initialPasskeys,
 }: {
@@ -37,12 +40,15 @@ export default function SettingsClient({
   email: string;
   initialDisplayName: string;
   initialTelegram: string;
+  initialSavedPayments: PaymentMethod[];
   initialKeys: ApiKeyRow[];
   initialPasskeys: PasskeyRow[];
 }) {
   const [displayName, setDisplayName] = useState(initialDisplayName);
   const [telegram, setTelegram] = useState(initialTelegram);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [savedPayments, setSavedPayments] = useState<PaymentMethod[]>(initialSavedPayments);
+  const [savedPaymentsMsg, setSavedPaymentsMsg] = useState<string | null>(null);
   const [keys, setKeys] = useState(initialKeys);
   const [newKeyName, setNewKeyName] = useState("My API key");
   const [freshKey, setFreshKey] = useState<string | null>(null);
@@ -62,6 +68,16 @@ export default function SettingsClient({
       .update({ display_name: displayName || null, telegram_chat_id: telegram || null })
       .eq("id", userId);
     setProfileMsg(error ? error.message : "Saved.");
+  }
+
+  async function saveSavedPayments() {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    const { error } = await supabase
+      .from("profiles")
+      .update({ saved_payment_methods: savedPayments })
+      .eq("id", userId);
+    setSavedPaymentsMsg(error ? error.message : "Saved.");
   }
 
   async function createKey() {
@@ -167,6 +183,32 @@ export default function SettingsClient({
           Save profile
         </button>
         {profileMsg && <span className="ml-3 text-sm text-neutral-600">{profileMsg}</span>}
+      </section>
+
+      <section className={sectionCls}>
+        <h2 className={h2Cls}>Saved payments</h2>
+        <p className="mt-1 text-sm text-neutral-500">
+          Payment methods you reuse across forms. Add them once here (or from any
+          form&apos;s payment block), then pull them into a form from its
+          &quot;Add from saved payments&quot; picker.
+        </p>
+        <div className="mt-4">
+          <PaymentMethodsEditor
+            methods={savedPayments}
+            onChange={(m) => {
+              setSavedPayments(m);
+              setSavedPaymentsMsg(null);
+            }}
+            userId={userId}
+            onError={setSavedPaymentsMsg}
+            title="Saved payment methods"
+            intro="Every method type is available here, Cash included. Changes are kept when you click Save payments."
+          />
+        </div>
+        <button onClick={saveSavedPayments} className="mt-3 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700">
+          Save payments
+        </button>
+        {savedPaymentsMsg && <span className="ml-3 text-sm text-neutral-600">{savedPaymentsMsg}</span>}
       </section>
 
       <section className={sectionCls}>

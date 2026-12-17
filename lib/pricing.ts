@@ -5,10 +5,12 @@ import {
 } from "./coupons";
 import {
   listUnitPriceFor,
+  paymentMethodPublished,
   saleIsLive,
   unitPriceFor,
   type Coupon,
   type FormSale,
+  type PaymentMethod,
   type Product,
   type Promotion,
   type ShippingOption,
@@ -54,6 +56,14 @@ export interface PriceResult {
   discount_cents: number; // promo + sale + coupon merchandise
   shipping_cents: number;
   free_shipping_applied: boolean; // sale threshold zeroed a positive shipping charge
+  // Payment method completeness (P0-7): the chosen method's adjustment,
+  // signed cents (positive = surcharge, negative = discount), already
+  // included in total_cents; payment_summary is its buyer-facing line;
+  // payment_error is set when the method's transaction limit refuses
+  // the order (the adjustment is then not applied).
+  payment_adjustment_cents: number;
+  payment_summary: string[];
+  payment_error: string | null;
   total_cents: number;
   total_quantity: number;
   promo_summary: string[];
@@ -63,6 +73,97 @@ export interface PriceResult {
 
 function money(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
+}
+
+// ------------------------------------------------------- payment methods
+/**
+ * The signed adjustment a payment method applies to an order total
+ * (P0-7, "Limits & payment adjustment"): surcharges add, discounts
+ * subtract, percents are figured on the total they adjust (floored,
+ * like every other percent in this engine), and a fixed discount can
+ * never take the total below zero. A negative configured value is a
+ * save-validation error; the engine treats it as no adjustment.
+ */
+export function paymentAdjustmentCents(
+  method: PaymentMethod | null | undefined,
+  baseCents: number,
+): number {
+  if (!method) return 0;
+  const kind = method.adjustment_kind ?? "none";
+  const value = method.adjustment_value ?? 0;
+  if (kind === "none" || !(value > 0) || baseCents <= 0) return 0;
+  switch (kind) {
+    case "surcharge_percent":
+      return Math.floor((baseCents * Math.min(100, value)) / 100);
+    case "surcharge_fixed":
+      return Math.round(value);
+    case "discount_percent":
+      return -Math.floor((baseCents * Math.min(100, value)) / 100);
+    case "discount_fixed":
+      return -Math.min(Math.round(value), baseCents);
+    default:
+      return 0;
+  }
+}
+
+/**
+ * The method's transaction-limit refusal for an order total, or null
+ * when the order fits (P0-7). A limit of 0 / null / unset is unlimited
+ * (EZFormz: "0 means unlimited."); an order exactly at the limit fits.
+ * The limit is checked against the total BEFORE the method's own
+ * adjustment: the limit caps the transaction, the adjustment is part
+ * of how that transaction settles.
+ */
+export function paymentLimitError(
+  method: PaymentMethod | null | undefined,
+  totalCents: number,
+): string | null {
+  if (!method) return null;
+  const limit = method.transaction_limit_cents ?? 0;
+  if (limit > 0 && totalCents > limit) {
+    return `${method.label || "That payment method"} has a transaction limit of ${money(limit)}. Choose another payment method for this order.`;
+  }
+  return null;
+}
+
+/**
+ * Buyer-facing one-liner for a method's adjustment, e.g.
+ * "Cash App surcharge (3%): +$2.70" or "Venmo discount: -$5.00".
+ * Null when the method has no adjustment configured.
+ */
+export function paymentAdjustmentSummary(
+  method: PaymentMethod | null | undefined,
+  adjustmentCents: number,
+): string | null {
+  if (!method) return null;
+  const kind = method.adjustment_kind ?? "none";
+  if (kind === "none") return null;
+  const value = method.adjustment_value ?? 0;
+  const label = method.label || "Payment method";
+  const signed = `${adjustmentCents >= 0 ? "+" : "-"}${money(Math.abs(adjustmentCents))}`;
+  switch (kind) {
+    case "surcharge_percent":
+      return `${label} surcharge (${value}%): ${signed}`;
+    case "surcharge_fixed":
+      return `${label} surcharge: ${signed}`;
+    case "discount_percent":
+      return `${label} discount (${value}%): ${signed}`;
+    case "discount_fixed":
+      return `${label} discount: ${signed}`;
+    default:
+      return null;
+  }
+}
+
+/** Short label for the summary's adjustment row: "Cash App surcharge". */
+export function paymentAdjustmentRowLabel(
+  method: PaymentMethod | null | undefined,
+): string | null {
+  if (!method) return null;
+  const kind = method.adjustment_kind ?? "none";
+  if (kind === "none") return null;
+  const label = method.label || "Payment method";
+  return kind.startsWith("surcharge") ? `${label} surcharge` : `${label} discount`;
 }
 
 /**
@@ -129,6 +230,11 @@ function bestSaleTier(
  *     when the merchandise total after every discount above reaches the
  *     threshold, then any coupon shipping discounts come off what
  *     remains.
+ *  6. The chosen payment method (P0-7): its transaction limit is
+ *     checked against the step 1-5 total (over the limit =
+ *     payment_error, no adjustment), then its payment adjustment
+ *     (surcharge/discount) is figured on that total and added, so the
+ *     method's fee is part of the authoritative total the buyer sees.
  */
 export function priceOrder(args: {
   products: Product[];
@@ -138,6 +244,7 @@ export function priceOrder(args: {
   couponHistory?: CouponHistory;
   promotions?: Promotion[];
   sale?: FormSale | null;
+  paymentMethod?: PaymentMethod | null;
   now?: Date;
 }): PriceResult {
   const now = args.now ?? new Date();
@@ -512,6 +619,25 @@ export function priceOrder(args: {
   }));
   const merchandise = subtotal - couponDiscount;
 
+  // ---------------------------------------------------- payment method
+  // P0-7: an unpublished method is never priced (callers filter their
+  // lists too; this is the engine-side guard). The limit refuses the
+  // order before any adjustment is figured.
+  const method =
+    args.paymentMethod && paymentMethodPublished(args.paymentMethod)
+      ? args.paymentMethod
+      : null;
+  const prePaymentTotal = merchandise + shipping;
+  const paymentError = paymentLimitError(method, prePaymentTotal);
+  const paymentAdjustment = paymentError
+    ? 0
+    : paymentAdjustmentCents(method, prePaymentTotal);
+  const paymentSummary: string[] = [];
+  if (!paymentError && paymentAdjustment !== 0) {
+    const line = paymentAdjustmentSummary(method, paymentAdjustment);
+    if (line) paymentSummary.push(line);
+  }
+
   return {
     lines: finalLines,
     subtotal_cents: subtotal,
@@ -527,7 +653,10 @@ export function priceOrder(args: {
     discount_cents: finalPromoDiscount + saleDiscount + couponDiscount,
     shipping_cents: shipping,
     free_shipping_applied: freeShippingApplied,
-    total_cents: merchandise + shipping,
+    payment_adjustment_cents: paymentAdjustment,
+    payment_summary: paymentSummary,
+    payment_error: paymentError,
+    total_cents: prePaymentTotal + paymentAdjustment,
     total_quantity: totalQuantity,
     promo_summary: finalPromoSummary,
     coupon: applications.length ? applications[0].coupon : null,

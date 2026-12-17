@@ -14,7 +14,12 @@ import {
   CONTENT_BLOCK_TYPES,
   DEFAULT_FORM_SALE,
   FIELD_BLOCK_TYPES,
+  PAYMENT_ADJUSTMENT_OPTIONS,
+  PAYMENT_LOGO_OPTIONS,
+  PAYMENT_METHOD_TYPES,
   SINGLETON_BLOCKS,
+  copyPaymentMethodForForm,
+  isSavedPaymentDuplicate,
   methodConfirmation,
   uid,
   type Block,
@@ -25,7 +30,10 @@ import {
   formatMoney,
   type FormSale,
   type FormTheme,
+  type PaymentAdjustmentKind,
+  type PaymentLogoChoice,
   type PaymentMethod,
+  type PaymentMethodType,
   type Product,
   type ProductVariant,
   type PricingTier,
@@ -95,9 +103,17 @@ const BLOCK_LABELS: Record<BlockType, string> = {
 export function BlocksEditor({
   blocks,
   setBlocks,
+  userId,
+  onError,
+  savedPayments,
+  onSavePaymentToAccount,
 }: {
   blocks: Block[];
   setBlocks: (b: Block[]) => void;
+  userId?: string;
+  onError?: (msg: string) => void;
+  savedPayments?: PaymentMethod[];
+  onSavePaymentToAccount?: (m: PaymentMethod) => void;
 }) {
   const dragIdx = useRef<number | null>(null);
   const [addType, setAddType] = useState<BlockType>("short_text");
@@ -213,6 +229,15 @@ export function BlocksEditor({
                 <PaymentMethodsEditor
                   methods={block.methods ?? []}
                   onChange={(methods) => update(block.id, { methods })}
+                  userId={userId}
+                  onError={onError}
+                  savedMethods={savedPayments}
+                  onImportSaved={(s) =>
+                    update(block.id, {
+                      methods: [...(block.methods ?? []), copyPaymentMethodForForm(s)],
+                    })
+                  }
+                  onSaveToAccount={onSavePaymentToAccount}
                 />
               </div>
             )}
@@ -359,26 +384,78 @@ export function BlocksEditor({
 }
 
 // ------------------------------------------------------- payment methods
+/**
+ * Structured payment methods editor (P0-7 completeness): method type,
+ * logo, buyer note, QR (upload or image URL), transaction limit +
+ * payment adjustment, and the Published toggle, on top of the original
+ * label/network/address/instructions/verification/confirmation fields.
+ * Also used for account-level Saved Payments in Settings (title/intro
+ * props), where the same editor manages profiles.saved_payment_methods.
+ */
 export function PaymentMethodsEditor({
   methods,
   onChange,
+  userId,
+  onError,
+  title = "Structured payment methods",
+  intro,
+  savedMethods,
+  onImportSaved,
+  onSaveToAccount,
 }: {
   methods: PaymentMethod[];
   onChange: (m: PaymentMethod[]) => void;
+  userId?: string;
+  onError?: (msg: string) => void;
+  title?: string;
+  intro?: string;
+  savedMethods?: PaymentMethod[];
+  onImportSaved?: (m: PaymentMethod) => void;
+  onSaveToAccount?: (m: PaymentMethod) => void;
 }) {
+  const [savedPick, setSavedPick] = useState("");
   function update(idx: number, patch: Partial<PaymentMethod>) {
     onChange(methods.map((m, i) => (i === idx ? { ...m, ...patch } : m)));
   }
+  function changeType(idx: number, type: PaymentMethodType) {
+    const m = methods[idx];
+    const prevTypeLabel = PAYMENT_METHOD_TYPES.find((t) => t.value === m.type)?.label;
+    const patch: Partial<PaymentMethod> = { type };
+    // Keep the label in sync until the seller names the method themselves.
+    if (type !== "custom" && (!m.label.trim() || m.label === prevTypeLabel)) {
+      patch.label = PAYMENT_METHOD_TYPES.find((t) => t.value === type)?.label ?? m.label;
+    }
+    update(idx, patch);
+  }
+  async function uploadQr(idx: number, file: File) {
+    const supabase = getBrowserSupabase();
+    if (!supabase || !userId) return;
+    const path = `${userId}/qr-${uid()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const { error } = await supabase.storage.from("product-images").upload(path, file);
+    if (error) {
+      onError?.(`QR upload failed: ${error.message}`);
+      return;
+    }
+    const { data } = supabase.storage.from("product-images").getPublicUrl(path);
+    update(idx, { qr_url: data.publicUrl });
+  }
+  const importable = (savedMethods ?? []).filter(
+    (s) => !isSavedPaymentDuplicate(methods, s),
+  );
   return (
     <div>
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium">Structured payment methods</p>
+        <p className="text-sm font-medium">{title}</p>
         <button
           type="button"
           onClick={() =>
             onChange([
               ...methods,
-              { id: uid(), label: "", network: "", address: "", instructions: "", verification_label: "", verification_help: "" },
+              {
+                id: uid(), label: "", type: "custom", network: "", address: "",
+                instructions: "", verification_label: "", verification_help: "",
+                logo: "auto", published: true,
+              },
             ])
           }
           className="text-sm font-medium text-emerald-700 underline"
@@ -387,28 +464,134 @@ export function PaymentMethodsEditor({
         </button>
       </div>
       <p className="mt-1 text-xs text-neutral-500">
-        Buyers pick one by radio; the form then shows its address in a copyable box, your
-        instructions, and the live amount to pay. The confirmation follows the method:
-        crypto confirms by transaction hash, Cash App / Venmo style methods by screenshot
-        upload. Leave empty to use only the free-text instructions above.
+        {intro ??
+          "Buyers pick one by radio; the form then shows its logo, address in a copyable box, your note and instructions, its QR code, and the live amount to pay (including any surcharge or discount below). The confirmation follows the method: crypto confirms by transaction hash, Cash App / Venmo style methods by screenshot upload. Unpublished methods are not offered. Leave empty to use only the free-text instructions above."}
       </p>
+      {onImportSaved && importable.length > 0 && (
+        <div className="mt-2 flex items-center gap-2">
+          <select
+            value={savedPick}
+            onChange={(e) => setSavedPick(e.target.value)}
+            className={`${inputCls} w-auto flex-1`}
+          >
+            <option value="">Add from saved payments...</option>
+            {importable.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label || "Untitled method"}{s.address ? ` (${s.address})` : ""}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!savedPick}
+            onClick={() => {
+              const s = importable.find((x) => x.id === savedPick);
+              if (s) onImportSaved(s);
+              setSavedPick("");
+            }}
+            className="shrink-0 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:bg-neutral-100 disabled:opacity-50"
+          >
+            Add
+          </button>
+        </div>
+      )}
       <div className="mt-2 space-y-3">
-        {methods.map((m, idx) => (
+        {methods.map((m, idx) => {
+          const adjKind = m.adjustment_kind ?? "none";
+          const adjIsPercent = adjKind === "surcharge_percent" || adjKind === "discount_percent";
+          return (
           <div key={m.id} className="rounded-lg border border-neutral-200 bg-white p-3">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={m.published !== false}
+                  onChange={(e) => update(idx, { published: e.target.checked })}
+                  className="h-4 w-4"
+                />
+                Published
+                <span className="text-xs font-normal text-neutral-500">
+                  (unpublished methods are not offered at checkout)
+                </span>
+              </label>
+              <button type="button" onClick={() => onChange(methods.filter((_, i) => i !== idx))} className="text-sm font-medium text-red-600">
+                Remove method
+              </button>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className={labelCls}>
+                Method type
+                <select
+                  value={m.type ?? "custom"}
+                  onChange={(e) => changeType(idx, e.target.value as PaymentMethodType)}
+                  className={inputCls}
+                >
+                  {PAYMENT_METHOD_TYPES.map((t) => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
+                </select>
+              </label>
               <label className={labelCls}>
                 Label
                 <input value={m.label} onChange={(e) => update(idx, { label: e.target.value })} className={inputCls} placeholder="Cash App" />
               </label>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className={labelCls}>
                 Network (optional)
                 <input value={m.network ?? ""} onChange={(e) => update(idx, { network: e.target.value })} className={inputCls} placeholder="Ethereum" />
+              </label>
+              <label className={labelCls}>
+                Logo
+                <select
+                  value={m.logo ?? "auto"}
+                  onChange={(e) => update(idx, { logo: e.target.value as PaymentLogoChoice })}
+                  className={inputCls}
+                >
+                  {PAYMENT_LOGO_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
               </label>
             </div>
             <label className={`${labelCls} mt-3`}>
               Payment address / handle
               <input value={m.address} onChange={(e) => update(idx, { address: e.target.value })} className={inputCls} placeholder="$YourCashtag or 0x..." />
             </label>
+            <label className={`${labelCls} mt-3`}>
+              Optional note (shown to buyers with the method)
+              <input value={m.note ?? ""} onChange={(e) => update(idx, { note: e.target.value })} className={inputCls} placeholder="e.g. Use Friends & Family" />
+            </label>
+            <div className="mt-3">
+              <span className={labelCls}>QR code (optional)</span>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <input
+                  value={m.qr_url ?? ""}
+                  onChange={(e) => update(idx, { qr_url: e.target.value })}
+                  className={`${inputCls} min-w-52 flex-1`}
+                  placeholder="Use image from URL: https://..."
+                />
+                {userId && (
+                  <label className="shrink-0 cursor-pointer rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:bg-neutral-100">
+                    Upload QR
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void uploadQr(idx, f);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                )}
+                {m.qr_url?.trim() && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={m.qr_url} alt="" className="h-12 w-12 rounded border border-neutral-200 object-contain" />
+                )}
+              </div>
+            </div>
             <label className={`${labelCls} mt-3`}>
               Instructions (optional)
               <textarea value={m.instructions ?? ""} onChange={(e) => update(idx, { instructions: e.target.value })} rows={2} className={inputCls} placeholder="Send as friends & family. Put your order number in the note." />
@@ -439,13 +622,75 @@ export function PaymentMethodsEditor({
                   : "A payment proof screenshot becomes required (the upload card names this method); the verification field above becomes optional."}
               </span>
             </label>
-            <div className="mt-2 text-right">
-              <button type="button" onClick={() => onChange(methods.filter((_, i) => i !== idx))} className="text-sm font-medium text-red-600">
-                Remove method
-              </button>
+            <div className="mt-3 rounded-lg bg-neutral-50 p-3">
+              <p className="text-sm font-medium">Limits &amp; payment adjustment</p>
+              <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                <label className={labelCls}>
+                  Transaction limit (USD)
+                  <MoneyInput
+                    cents={m.transaction_limit_cents ?? null}
+                    onChange={(c) => update(idx, { transaction_limit_cents: c })}
+                    placeholder="Unlimited"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-neutral-500">
+                    0 means unlimited.
+                  </span>
+                </label>
+                <label className={labelCls}>
+                  Payment adjustment
+                  <select
+                    value={adjKind}
+                    onChange={(e) => update(idx, { adjustment_kind: e.target.value as PaymentAdjustmentKind })}
+                    className={inputCls}
+                  >
+                    {PAYMENT_ADJUSTMENT_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </label>
+                {adjKind !== "none" && (
+                  <label className={labelCls}>
+                    {adjIsPercent ? "Percent" : "Amount (USD)"}
+                    {adjIsPercent ? (
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.1"
+                        value={m.adjustment_value ?? ""}
+                        onChange={(e) =>
+                          update(idx, { adjustment_value: e.target.value === "" ? 0 : Number(e.target.value) })
+                        }
+                        className={inputCls}
+                      />
+                    ) : (
+                      <MoneyInput
+                        cents={m.adjustment_value ?? null}
+                        onChange={(c) => update(idx, { adjustment_value: c ?? 0 })}
+                      />
+                    )}
+                    <span className="mt-1 block text-xs font-normal text-neutral-500">
+                      Added to (surcharge) or taken off (discount) the order total,
+                      and recorded on the order.
+                    </span>
+                  </label>
+                )}
+              </div>
             </div>
+            {onSaveToAccount && (
+              <div className="mt-2 text-right">
+                <button
+                  type="button"
+                  onClick={() => onSaveToAccount(m)}
+                  className="text-sm font-medium text-emerald-700 underline"
+                >
+                  Save to my saved payments
+                </button>
+              </div>
+            )}
           </div>
-        ))}
+          );
+        })}
         {methods.length === 0 && (
           <p className="text-xs text-neutral-500">No structured methods yet.</p>
         )}

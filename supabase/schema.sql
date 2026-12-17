@@ -13,6 +13,7 @@ create table if not exists public.profiles (
   email text,
   display_name text,
   telegram_chat_id text,           -- seller's own Telegram chat for order pings
+  saved_payment_methods jsonb not null default '[]'::jsonb,  -- account-level saved payment methods (P0-7)
   created_at timestamptz not null default now()
 );
 
@@ -303,6 +304,8 @@ create table if not exists public.submissions (
   payment_proof_url text,
   payment_method text,                  -- chosen structured payment method label
   payment_verification text,            -- buyer's TXID / cashtag for that method
+  payment_adjustment_cents integer not null default 0,  -- method surcharge/discount, signed, included in total (P0-7)
+  payment_due boolean not null default false,  -- placed under Request payment later with no proof/TXID (P0-7)
   coupon_code text,                     -- first applied code (legacy single-code field)
   coupon_codes text[] not null default '{}',  -- every code applied to the order (P0-6)
   coupons_applied boolean not null default false,  -- true while this order's coupon redemptions count against uses/budget
