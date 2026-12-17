@@ -1,0 +1,124 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { getBrowserSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
+import SetupNotice from "@/components/SetupNotice";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!isSupabaseConfigured()) {
+    return (
+      <main className="px-4">
+        <SetupNotice />
+      </main>
+    );
+  }
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const supabase = getBrowserSupabase();
+    const { error } = await supabase!.auth.signInWithPassword({ email, password });
+    setBusy(false);
+    if (error) {
+      setError(error.message);
+      return;
+    }
+    router.push("/dashboard");
+    router.refresh();
+  }
+
+  async function signInWithPasskey() {
+    setError(null);
+    setBusy(true);
+    try {
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const optRes = await fetch("/api/passkeys/auth/options", { method: "POST" });
+      if (!optRes.ok) throw new Error("Passkey sign-in is not available.");
+      const options = await optRes.json();
+      const response = await startAuthentication({ optionsJSON: options });
+      const verifyRes = await fetch("/api/passkeys/auth/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ response }),
+      });
+      const data = (await verifyRes.json()) as { token_hash?: string; error?: string };
+      if (!verifyRes.ok || !data.token_hash) {
+        throw new Error(data.error ?? "Passkey sign-in failed.");
+      }
+      const supabase = getBrowserSupabase();
+      const { error } = await supabase!.auth.verifyOtp({
+        token_hash: data.token_hash,
+        type: "magiclink",
+      });
+      if (error) throw new Error(error.message);
+      router.push("/dashboard");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Passkey sign-in failed.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen w-full max-w-sm flex-col justify-center px-4">
+      <h1 className="text-2xl font-bold">Sign in</h1>
+      <form onSubmit={onSubmit} className="mt-6 space-y-4">
+        <label className="block">
+          <span className="text-sm font-medium">Email</span>
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2"
+          />
+        </label>
+        <label className="block">
+          <span className="text-sm font-medium">Password</span>
+          <input
+            type="password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2"
+          />
+        </label>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full rounded-xl bg-emerald-600 py-2.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+        >
+          {busy ? "Signing in..." : "Sign in"}
+        </button>
+      </form>
+      <button
+        onClick={signInWithPasskey}
+        disabled={busy}
+        className="mt-3 w-full rounded-xl border border-neutral-300 bg-white py-2.5 font-semibold hover:bg-neutral-100 disabled:opacity-50"
+      >
+        Sign in with a passkey
+      </button>
+      <p className="mt-4 text-sm text-neutral-600">
+        <Link href="/forgot-password" className="font-medium text-emerald-700 underline">
+          Forgot your password?
+        </Link>
+      </p>
+      <p className="mt-2 text-sm text-neutral-600">
+        No account?{" "}
+        <Link href="/signup" className="font-medium text-emerald-700 underline">
+          Sign up
+        </Link>
+      </p>
+    </main>
+  );
+}
