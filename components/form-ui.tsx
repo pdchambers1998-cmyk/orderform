@@ -240,12 +240,12 @@ export function PaymentMethodSummary({
       )}
       <p className="mt-3 text-base font-bold">Amount to pay {formatMoney(totalCents)}</p>
       {method.verification_label && (
-        <p className="mt-1 text-sm text-neutral-600">
+        <p className="mt-1 text-sm text-neutral-600 [overflow-wrap:anywhere]">
           Include your {method.verification_label}
           {verification ? (
             <>
               {" "}
-              (<span className="font-mono">{verification}</span>)
+              (<span className="font-mono break-all">{verification}</span>)
             </>
           ) : null}{" "}
           with your payment so the seller can match it to this order.
