@@ -1,15 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import Image from "next/image";
-import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { priceOrder, type CartItemInput, type PricedLine } from "@/lib/pricing";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
+  FieldError,
+  PaymentMethodsPanel,
+  PaymentMethodSummary,
+  ProductGallery,
+  ScrollButtons,
+  US_STATES,
+} from "@/components/form-ui";
+import {
+  DEFAULT_USERNAME_LABEL,
   effectiveBasePrice,
   formatMoney,
+  formatOrderNumber,
+  productImages,
+  unitPriceFor,
   type Block,
   type EzForm,
+  type PaymentMethod,
   type Product,
   type Promotion,
   type ShippingOption,
@@ -27,6 +39,39 @@ const ADDRESS_FIELDS: { key: string; label: string; required: boolean }[] = [
   { key: "country", label: "Country", required: true },
 ];
 
+const FIELD_BLOCK_TYPE_LIST = [
+  "short_text", "long_text", "dropdown", "checkboxes", "radio", "number", "email", "phone",
+];
+
+interface FieldErr {
+  key: string;
+  label: string;
+  message: string;
+}
+
+interface DraftShape {
+  lines: Record<string, CartLine>;
+  shippingId: string | null;
+  selectedMethodId: string | null;
+  verification: string;
+  answers: Record<string, string | string[]>;
+  firstName: string;
+  lastName: string;
+  username: string;
+  buyerContact: string;
+  buyerNotes: string;
+  address: Record<string, string>;
+  couponInput: string;
+}
+
+interface PlacedInfo {
+  orderNumber: string | null;
+  totalCents: number;
+  lines: PricedLine[];
+  method: PaymentMethod | null;
+  verification: string;
+}
+
 export default function PublicOrderForm({
   form,
   products,
@@ -43,7 +88,9 @@ export default function PublicOrderForm({
   const manifest = isManifestTheme(theme);
   const [lines, setLines] = useState<Record<string, CartLine>>({});
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
-  const [buyerName, setBuyerName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [username, setUsername] = useState("");
   const [buyerContact, setBuyerContact] = useState("");
   const [buyerNotes, setBuyerNotes] = useState("");
   const [address, setAddress] = useState<Record<string, string>>({});
@@ -60,19 +107,38 @@ export default function PublicOrderForm({
   const [proofPath, setProofPath] = useState<string | null>(null);
   const [proofMsg, setProofMsg] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [summary, setSummary] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState(false);
+  const [placedInfo, setPlacedInfo] = useState<PlacedInfo | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState("Scam or fraud");
   const [reportDetails, setReportDetails] = useState("");
   const [reportMsg, setReportMsg] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  const [productsOpen, setProductsOpen] = useState(true);
+  const [selectedMethodId, setSelectedMethodId] = useState<string | null>(null);
+  const [verification, setVerification] = useState("");
+  const coverEnabled = Boolean(form.settings?.cover_step);
+  const [step, setStep] = useState<1 | 2>(coverEnabled ? 1 : 2);
+
+  // ------------------------------------------------------------ draft autosave
+  const draftKey = `orderform-draft:${form.slug}`;
+  const [draftPhase, setDraftPhase] = useState<"loading" | "offered" | "active">("loading");
+  const [pendingDraft, setPendingDraft] = useState<DraftShape | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(t);
   }, []);
+
+  const paymentBlock = form.blocks.find((b) => b.type === "payment_instructions");
+  const methods: PaymentMethod[] = paymentBlock?.methods ?? [];
+  const selectedMethod = methods.find((m) => m.id === selectedMethodId) ?? null;
+  const customerBlock = form.blocks.find((b) => b.type === "customer_info");
+  const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
+  const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
 
   const items = useMemo(() => Object.values(lines), [lines]);
   const fingerprint = useMemo(
@@ -95,7 +161,100 @@ export default function PublicOrderForm({
   const total = priced.total_cents - couponDiscount;
   const moq = form.settings?.moq ?? 0;
 
+  const draftShape: DraftShape = useMemo(
+    () => ({
+      lines, shippingId, selectedMethodId, verification, answers,
+      firstName, lastName, username, buyerContact, buyerNotes, address, couponInput,
+    }),
+    [lines, shippingId, selectedMethodId, verification, answers, firstName, lastName, username, buyerContact, buyerNotes, address, couponInput],
+  );
+  const draftShapeRef = useRef(draftShape);
+  draftShapeRef.current = draftShape;
+
+  function draftHasContent(d: DraftShape): boolean {
+    if (Object.keys(d.lines ?? {}).length > 0) return true;
+    if (d.firstName || d.lastName || d.username || d.buyerContact || d.buyerNotes) return true;
+    if (Object.values(d.answers ?? {}).some((v) => v !== "" && !(Array.isArray(v) && v.length === 0))) return true;
+    if (Object.values(d.address ?? {}).some((v) => v)) return true;
+    if (d.selectedMethodId || d.verification) return true;
+    return false;
+  }
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(draftKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as DraftShape;
+        if (parsed && draftHasContent(parsed)) {
+          setPendingDraft(parsed);
+          setDraftPhase("offered");
+          return;
+        }
+      }
+    } catch {
+      // Unreadable draft = no draft.
+    }
+    setDraftPhase("active");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (draftPhase !== "active" || placed) return;
+    try {
+      window.localStorage.setItem(draftKey, JSON.stringify(draftShapeRef.current));
+    } catch {
+      // Storage full/blocked: the form still works without autosave.
+    }
+  }, [draftPhase, placed, draftShape, draftKey]);
+
+  function resumeDraft() {
+    if (!pendingDraft) return;
+    const d = pendingDraft;
+    const validLines: Record<string, CartLine> = {};
+    for (const [key, line] of Object.entries(d.lines ?? {})) {
+      const product = products.find((p) => p.id === line.product_id);
+      if (!product) continue;
+      if (line.variant_id && !product.variants.some((v) => v.id === line.variant_id)) continue;
+      validLines[key] = line;
+    }
+    setLines(validLines);
+    setShippingId(d.shippingId ?? null);
+    setSelectedMethodId(d.selectedMethodId ?? null);
+    setVerification(d.verification ?? "");
+    setAnswers(d.answers ?? {});
+    setFirstName(d.firstName ?? "");
+    setLastName(d.lastName ?? "");
+    setUsername(d.username ?? "");
+    setBuyerContact(d.buyerContact ?? "");
+    setBuyerNotes(d.buyerNotes ?? "");
+    setAddress(d.address ?? {});
+    setCouponInput(d.couponInput ?? "");
+    setPendingDraft(null);
+    setDraftPhase("active");
+  }
+
+  function discardDraft() {
+    try {
+      window.localStorage.removeItem(draftKey);
+    } catch {
+      // Nothing to clean up.
+    }
+    setPendingDraft(null);
+    setDraftPhase("active");
+  }
+
+  // ------------------------------------------------------------------- helpers
+  function clearError(key: string) {
+    setFieldErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
   function setLine(product: Product, variantId: string | null, quantity: number) {
+    clearError("products");
     const key = `${product.id}:${variantId ?? "base"}`;
     setLines((prev) => {
       const next = { ...prev };
@@ -106,6 +265,11 @@ export default function PublicOrderForm({
   }
   function qtyFor(productId: string, variantId: string | null): number {
     return lines[`${productId}:${variantId ?? "base"}`]?.quantity ?? 0;
+  }
+  function subtotalFor(productId: string): number {
+    return priced.lines
+      .filter((l) => l.product_id === productId)
+      .reduce((s, l) => s + l.line_total_cents, 0);
   }
 
   async function applyCoupon() {
@@ -150,6 +314,7 @@ export default function PublicOrderForm({
       if (!res.ok || !data.path) throw new Error(data.error ?? "Upload failed.");
       setProofPath(data.path);
       setProofMsg("Proof uploaded.");
+      clearError("payment_proof");
     } catch (err) {
       setProofMsg(err instanceof Error ? err.message : "Upload failed.");
     }
@@ -168,27 +333,87 @@ export default function PublicOrderForm({
     }
   }
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    if (items.length === 0) return setError("Add at least one product to your order.");
-    if (moq > 0 && priced.total_quantity < moq)
-      return setError(`This form needs a minimum of ${moq} items.`);
-    if (shippingOptions.length > 0 && !shippingId)
-      return setError("Please choose a shipping option.");
-    if (!buyerName.trim() || !buyerContact.trim())
-      return setError("Your name and contact are required.");
-    const proofBlock = form.blocks.find((b) => b.type === "payment_proof");
-    if (proofBlock?.required && !proofPath)
-      return setError("Please upload your payment proof.");
+  // ---------------------------------------------------------------- validation
+  function validate(): FieldErr[] {
+    const errs: FieldErr[] = [];
+    const push = (key: string, label: string, message: string) =>
+      errs.push({ key, label, message });
     for (const block of form.blocks) {
-      if (!block.required) continue;
-      if (["short_text", "long_text", "dropdown", "checkboxes", "radio", "number", "email", "phone"].includes(block.type)) {
-        const v = answers[block.id];
-        if (v == null || v === "" || (Array.isArray(v) && v.length === 0))
-          return setError(`"${block.label}" is required.`);
+      switch (block.type) {
+        case "products":
+          if (items.length === 0)
+            push("products", "Products", "Add at least one product to your order.");
+          else if (moq > 0 && priced.total_quantity < moq)
+            push("products", "Products", `This form needs a minimum of ${moq} items.`);
+          break;
+        case "customer_info":
+          if (!firstName.trim()) push("first_name", "First name", "First name is required.");
+          if (!lastName.trim()) push("last_name", "Last name", "Last name is required.");
+          if (!username.trim()) push("username", "Username", "Username is required.");
+          if (!buyerContact.trim()) push("contact", "Contact", "Contact is required.");
+          break;
+        case "address":
+          if (shippingOptions.length > 0 && !shippingId)
+            push("shipping", "Shipping method", "Please choose a shipping option.");
+          for (const f of ADDRESS_FIELDS) {
+            if (f.required && !String(address[f.key] ?? "").trim())
+              push(`address.${f.key}`, f.label, `${f.label} is required.`);
+          }
+          break;
+        case "payment_instructions":
+          if (methods.length > 0) {
+            if (!selectedMethod)
+              push("payment_method", "Payment method", "Please choose a payment method.");
+            else if (selectedMethod.verification_label && !verification.trim())
+              push(
+                "payment_verification",
+                selectedMethod.verification_label,
+                `${selectedMethod.verification_label} is required.`,
+              );
+          }
+          break;
+        case "payment_proof":
+          if (block.required && !proofPath)
+            push("payment_proof", "Payment proof", "Please upload your payment proof.");
+          break;
+        case "confirmation":
+          if (answers[block.id] !== "yes")
+            push(block.id, block.label || "Confirmation", `Please confirm: ${block.label || "this statement"}`);
+          break;
+        default:
+          if (block.required && FIELD_BLOCK_TYPE_LIST.includes(block.type)) {
+            const v = answers[block.id];
+            if (v == null || v === "" || (Array.isArray(v) && v.length === 0))
+              push(block.id, block.label || "Field", `${block.label || "This field"} is required.`);
+          }
+          break;
       }
     }
+    return errs;
+  }
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const errs = validate();
+    if (errs.length > 0) {
+      const map: Record<string, string> = {};
+      for (const err of errs) map[err.key] = err.message;
+      setFieldErrors(map);
+      setSummary(
+        errs.length === 1
+          ? `Please complete: ${errs[0].label}.`
+          : `Please complete: ${errs[0].label} and ${errs.length - 1} more required fields.`,
+      );
+      const firstKey = errs[0].key;
+      window.setTimeout(() => {
+        document
+          .querySelector(`[data-err="${firstKey}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+      return;
+    }
+    setFieldErrors({});
+    setSummary(null);
     setBusy(true);
     try {
       const res = await fetch("/api/submit", {
@@ -196,7 +421,10 @@ export default function PublicOrderForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           slug: form.slug,
-          buyer_name: buyerName.trim(),
+          buyer_name: buyerName,
+          buyer_first_name: firstName.trim(),
+          buyer_last_name: lastName.trim(),
+          buyer_username: username.trim().replace(/^@+/, ""),
           buyer_contact: buyerContact.trim(),
           buyer_notes: buyerNotes.trim() || null,
           address: form.blocks.some((b) => b.type === "address") ? address : null,
@@ -208,14 +436,32 @@ export default function PublicOrderForm({
               ? appliedCoupon.code
               : couponInput.trim() || null,
           payment_proof_url: proofPath,
+          payment_method_id: selectedMethod?.id ?? null,
+          payment_verification: selectedMethod ? verification.trim() || null : null,
           website: honeypot,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        order_number?: string;
+        total_cents?: number;
+      };
       if (!res.ok) throw new Error(data.error ?? "Submission failed.");
+      setPlacedInfo({
+        orderNumber: data.order_number ?? null,
+        totalCents: data.total_cents ?? total,
+        lines: priced.lines,
+        method: selectedMethod,
+        verification: verification.trim(),
+      });
+      try {
+        window.localStorage.removeItem(draftKey);
+      } catch {
+        // Draft cleanup is best-effort.
+      }
       setPlaced(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Submission failed.");
+      setSummary(err instanceof Error ? err.message : "Submission failed.");
       setBusy(false);
     }
   }
@@ -236,25 +482,60 @@ export default function PublicOrderForm({
   const inputCls = manifest
     ? "mt-1 w-full rounded-xl border-2 border-[#12263A] px-3 py-2 bg-[#FFF6E8] text-neutral-900"
     : "mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
+  const inputFlatCls = inputCls.replace("mt-1 ", "");
 
   if (placed) {
     return (
       <div className={cardCls} style={cardStyle}>
         <p className="text-4xl">✅</p>
         <h2 className="mt-3 text-xl font-bold">Order placed</h2>
+        {placedInfo?.orderNumber && (
+          <p className="mt-1 text-lg font-bold" style={{ color: accent }}>
+            Order {formatOrderNumber(placedInfo.orderNumber)}
+          </p>
+        )}
         <p className="mt-2 text-neutral-600">
           {form.settings?.success_message ||
-            `Thanks, ${buyerName.split(" ")[0]}. Your order total is ${formatMoney(total)}. The seller has been notified and will reach out about payment and delivery.`}
+            `Thanks, ${firstName || "friend"}. Your order total is ${formatMoney(placedInfo?.totalCents ?? total)}. The seller has been notified and will reach out about payment and delivery.`}
         </p>
+        {placedInfo && placedInfo.lines.length > 0 && (
+          <div className="mt-4 border-t border-neutral-200 pt-3">
+            <ul className="space-y-1 text-sm">
+              {placedInfo.lines.map((l) => (
+                <li key={`${l.product_id}:${l.variant_name ?? ""}`} className="flex justify-between gap-4">
+                  <span>
+                    {l.quantity} × {l.product_name}
+                    {l.variant_name && <span className="text-neutral-500"> ({l.variant_name})</span>}
+                  </span>
+                  <span className="font-medium">{formatMoney(l.line_total_cents)}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 flex justify-between border-t border-neutral-200 pt-2 font-bold">
+              <span>Total</span>
+              <span>{formatMoney(placedInfo.totalCents)}</span>
+            </div>
+          </div>
+        )}
+        {placedInfo?.method && (
+          <PaymentMethodSummary
+            method={placedInfo.method}
+            totalCents={placedInfo.totalCents}
+            verification={placedInfo.verification || undefined}
+          />
+        )}
       </div>
     );
   }
 
   function renderFieldBlock(block: Block) {
     const value = answers[block.id];
-    const set = (v: string | string[]) => setAnswers((a) => ({ ...a, [block.id]: v }));
+    const set = (v: string | string[]) => {
+      clearError(block.id);
+      setAnswers((a) => ({ ...a, [block.id]: v }));
+    };
     return (
-      <div key={block.id}>
+      <div key={block.id} data-err={block.id}>
         <label className="block text-sm font-medium">
           {block.label}
           {block.required && <span className="text-red-600"> *</span>}
@@ -332,6 +613,7 @@ export default function PublicOrderForm({
             })}
           </div>
         )}
+        <FieldError message={fieldErrors[block.id]} />
       </div>
     );
   }
@@ -339,6 +621,7 @@ export default function PublicOrderForm({
   function renderBlock(block: Block) {
     switch (block.type) {
       case "form_header":
+        if (coverEnabled) return null; // the cover step already showed it
         return (
           <header key={block.id} className="mb-2">
             {block.image_url && (
@@ -365,21 +648,40 @@ export default function PublicOrderForm({
         );
       case "products":
         return (
-          <section key={block.id} className="space-y-4">
-            {products.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                now={now}
-                accent={accent}
-                cardStyle={cardStyle}
-                manifest={manifest}
-                qtyFor={qtyFor}
-                setLine={setLine}
-              />
-            ))}
-            {products.length === 0 && (
-              <p className={cardCls} style={cardStyle}>This form has no products yet.</p>
+          <section key={block.id} data-err="products">
+            <div className="flex items-center justify-between gap-3 px-1">
+              <h2 className="font-semibold">
+                Products — {products.length} item{products.length === 1 ? "" : "s"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setProductsOpen((v) => !v)}
+                aria-expanded={productsOpen}
+                className="rounded-full border border-neutral-300 bg-white px-3 py-1 text-xs font-semibold text-neutral-700"
+              >
+                {productsOpen ? "Hide ▴" : "Show ▾"}
+              </button>
+            </div>
+            <FieldError message={fieldErrors.products} />
+            {productsOpen && (
+              <div className="mt-3 space-y-4">
+                {products.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    now={now}
+                    accent={accent}
+                    cardStyle={cardStyle}
+                    manifest={manifest}
+                    qtyFor={qtyFor}
+                    setLine={setLine}
+                    subtotal={subtotalFor(product.id)}
+                  />
+                ))}
+                {products.length === 0 && (
+                  <p className={cardCls} style={cardStyle}>This form has no products yet.</p>
+                )}
+              </div>
             )}
           </section>
         );
@@ -427,14 +729,56 @@ export default function PublicOrderForm({
         return (
           <section key={block.id} className={`${cardCls} space-y-4`} style={cardStyle}>
             <h2 className="font-semibold">Your details</h2>
-            <label className="block text-sm font-medium">
-              Name <span className="text-red-600">*</span>
-              <input value={buyerName} onChange={(e) => setBuyerName(e.target.value)} className={inputCls} placeholder="Your name" />
-            </label>
-            <label className="block text-sm font-medium">
-              Contact (Telegram handle, email, or phone) <span className="text-red-600">*</span>
-              <input value={buyerContact} onChange={(e) => setBuyerContact(e.target.value)} className={inputCls} placeholder="@yourhandle" />
-            </label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div data-err="first_name">
+                <label className="block text-sm font-medium">
+                  First name <span className="text-red-600">*</span>
+                  <input
+                    value={firstName}
+                    onChange={(e) => { clearError("first_name"); setFirstName(e.target.value); }}
+                    className={inputCls}
+                    placeholder="First name"
+                    autoComplete="given-name"
+                  />
+                </label>
+                <FieldError message={fieldErrors.first_name} />
+              </div>
+              <div data-err="last_name">
+                <label className="block text-sm font-medium">
+                  Last name <span className="text-red-600">*</span>
+                  <input
+                    value={lastName}
+                    onChange={(e) => { clearError("last_name"); setLastName(e.target.value); }}
+                    className={inputCls}
+                    placeholder="Last name"
+                    autoComplete="family-name"
+                  />
+                </label>
+                <FieldError message={fieldErrors.last_name} />
+              </div>
+            </div>
+            <div data-err="contact">
+              <label className="block text-sm font-medium">
+                Contact (Telegram handle, email, or phone) <span className="text-red-600">*</span>
+                <input value={buyerContact} onChange={(e) => { clearError("contact"); setBuyerContact(e.target.value); }} className={inputCls} placeholder="@yourhandle" />
+              </label>
+              <FieldError message={fieldErrors.contact} />
+            </div>
+            <div data-err="username">
+              <label className="block text-sm font-medium">
+                {usernameLabel} <span className="text-red-600">*</span>
+                <span className="relative mt-1 block">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400">@</span>
+                  <input
+                    value={username}
+                    onChange={(e) => { clearError("username"); setUsername(e.target.value); }}
+                    className={`${inputFlatCls} pl-7`}
+                    placeholder="username"
+                  />
+                </span>
+              </label>
+              <FieldError message={fieldErrors.username} />
+            </div>
             <label className="block text-sm font-medium">
               Notes (optional)
               <textarea value={buyerNotes} onChange={(e) => setBuyerNotes(e.target.value)} rows={2} className={inputCls} />
@@ -446,7 +790,7 @@ export default function PublicOrderForm({
           <section key={block.id} className={`${cardCls} space-y-4`} style={cardStyle}>
             <h2 className="font-semibold">Shipping address</h2>
             {shippingOptions.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-2" data-err="shipping">
                 <p className="text-sm font-medium">Shipping method <span className="text-red-600">*</span></p>
                 {shippingOptions.map((s) => (
                   <label key={s.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3 py-2 text-sm">
@@ -455,7 +799,7 @@ export default function PublicOrderForm({
                         type="radio"
                         name="shipping"
                         checked={shippingId === s.id}
-                        onChange={() => setShippingId(s.id)}
+                        onChange={() => { clearError("shipping"); setShippingId(s.id); }}
                         className="h-4 w-4"
                       />
                       <span>
@@ -466,33 +810,84 @@ export default function PublicOrderForm({
                     <span className="font-medium">{s.price_cents === 0 ? "Free" : formatMoney(s.price_cents)}</span>
                   </label>
                 ))}
+                <FieldError message={fieldErrors.shipping} />
               </div>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               {ADDRESS_FIELDS.map((f) => (
-                <label key={f.key} className={`block text-sm font-medium ${f.key === "line1" || f.key === "name" ? "sm:col-span-2" : ""}`}>
-                  {f.label}
-                  {f.required && <span className="text-red-600"> *</span>}
-                  <input
-                    value={address[f.key] ?? ""}
-                    onChange={(e) => setAddress((a) => ({ ...a, [f.key]: e.target.value }))}
-                    className={inputCls}
-                  />
-                </label>
+                <div
+                  key={f.key}
+                  data-err={`address.${f.key}`}
+                  className={f.key === "line1" || f.key === "name" ? "sm:col-span-2" : ""}
+                >
+                  <label className="block text-sm font-medium">
+                    {f.label}
+                    {f.required && <span className="text-red-600"> *</span>}
+                    {f.key === "state" ? (
+                      <select
+                        value={address[f.key] ?? ""}
+                        onChange={(e) => {
+                          clearError(`address.${f.key}`);
+                          setAddress((a) => ({ ...a, [f.key]: e.target.value }));
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="">Select state</option>
+                        {US_STATES.map((s) => (
+                          <option key={s.code} value={s.code}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={address[f.key] ?? ""}
+                        onChange={(e) => {
+                          clearError(`address.${f.key}`);
+                          setAddress((a) => ({ ...a, [f.key]: e.target.value }));
+                        }}
+                        className={inputCls}
+                      />
+                    )}
+                  </label>
+                  <FieldError message={fieldErrors[`address.${f.key}`]} />
+                </div>
               ))}
             </div>
           </section>
         );
       case "payment_instructions":
-        return block.text ? (
-          <section key={block.id} className={cardCls} style={cardStyle}>
-            <h2 className="font-semibold">How to pay</h2>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
-          </section>
-        ) : null;
-      case "payment_proof":
+        if (!block.text && methods.length === 0) return null;
         return (
           <section key={block.id} className={cardCls} style={cardStyle}>
+            <h2 className="font-semibold">How to pay</h2>
+            {block.text && (
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
+            )}
+            <PaymentMethodsPanel
+              methods={methods}
+              selectedId={selectedMethodId}
+              onSelect={(id) => {
+                clearError("payment_method");
+                setSelectedMethodId(id);
+                setVerification("");
+              }}
+              verification={verification}
+              onVerification={(v) => {
+                clearError("payment_verification");
+                setVerification(v);
+              }}
+              totalCents={total}
+              accent={accent}
+              inputCls={inputCls}
+              methodError={fieldErrors.payment_method}
+              verificationError={fieldErrors.payment_verification}
+            />
+          </section>
+        );
+      case "payment_proof":
+        return (
+          <section key={block.id} className={cardCls} style={cardStyle} data-err="payment_proof">
             <h2 className="font-semibold">
               Payment proof {block.required && <span className="text-red-600">*</span>}
             </h2>
@@ -511,6 +906,7 @@ export default function PublicOrderForm({
             {proofMsg && (
               <p className={`mt-2 text-sm ${proofPath ? "text-emerald-700" : "text-neutral-500"}`}>{proofMsg}</p>
             )}
+            <FieldError message={fieldErrors.payment_proof} />
           </section>
         );
       case "coupon":
@@ -539,6 +935,37 @@ export default function PublicOrderForm({
             )}
           </section>
         );
+      case "confirmation": {
+        const checked = answers[block.id] === "yes";
+        return (
+          <section key={block.id} className={cardCls} style={cardStyle} data-err={block.id}>
+            <label className="flex cursor-pointer items-start gap-3 text-sm">
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) => {
+                  clearError(block.id);
+                  setAnswers((a) => ({ ...a, [block.id]: e.target.checked ? "yes" : "" }));
+                }}
+                className="mt-0.5 h-5 w-5 shrink-0"
+                style={{ accentColor: accent }}
+              />
+              <span className="whitespace-pre-wrap leading-6">{block.text || block.label}</span>
+            </label>
+            <FieldError message={fieldErrors[block.id]} />
+          </section>
+        );
+      }
+      case "text_panel":
+        if (!block.text && !block.heading) return null;
+        return (
+          <section key={block.id} className={cardCls} style={cardStyle}>
+            {block.heading && <h2 className="font-semibold">{block.heading}</h2>}
+            {block.text && (
+              <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
+            )}
+          </section>
+        );
       default:
         return (
           <section key={block.id} className={cardCls} style={cardStyle}>
@@ -546,6 +973,47 @@ export default function PublicOrderForm({
           </section>
         );
     }
+  }
+
+  const headerBlock = form.blocks.find((b) => b.type === "form_header");
+
+  if (coverEnabled && step === 1) {
+    const coverImage = headerBlock?.image_url || theme.header_image_url;
+    return (
+      <div className="space-y-5">
+        <StepProgress step={1} accent={accent} />
+        <div className={cardCls} style={cardStyle}>
+          {coverImage && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={coverImage} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
+          )}
+          {manifest ? (
+            <ManifestTitle
+              title={headerBlock?.heading || form.title}
+              description={headerBlock?.subheading || form.description}
+              size="text-3xl"
+            />
+          ) : (
+            <>
+              <h1 className="text-2xl font-bold tracking-tight">{headerBlock?.heading || form.title}</h1>
+              {(headerBlock?.subheading || form.description) && (
+                <p className="mt-2 whitespace-pre-wrap opacity-80">
+                  {headerBlock?.subheading || form.description}
+                </p>
+              )}
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setStep(2)}
+            className={`mt-5 w-full py-3 font-semibold text-white ${manifest ? "mf-btn" : "rounded-xl"}`}
+            style={{ backgroundColor: accent }}
+          >
+            Next →
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -560,6 +1028,32 @@ export default function PublicOrderForm({
         className="absolute -left-[9999px] h-0 w-0 opacity-0"
         aria-hidden="true"
       />
+
+      {coverEnabled && <StepProgress step={2} accent={accent} />}
+
+      {draftPhase === "offered" && pendingDraft && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-medium">
+            A checkout draft is saved on this device. Resume it only if it is yours.
+          </p>
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={resumeDraft}
+              className="rounded-lg bg-neutral-900 px-4 py-2 font-semibold text-white hover:bg-neutral-700"
+            >
+              Resume
+            </button>
+            <button
+              type="button"
+              onClick={discardDraft}
+              className="rounded-lg border border-amber-400 bg-white px-4 py-2 font-semibold text-amber-900"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       {form.blocks.map((block) => renderBlock(block))}
 
@@ -587,15 +1081,30 @@ export default function PublicOrderForm({
             <dd>{formatMoney(total)}</dd>
           </div>
         </dl>
-        {error && <p className="mt-2 text-sm text-red-300">{error}</p>}
-        <button
-          type="submit"
-          disabled={busy}
-          className={`mt-3 w-full py-3 font-semibold text-white disabled:opacity-50 ${manifest ? "mf-btn" : "rounded-xl"}`}
-          style={{ backgroundColor: accent }}
-        >
-          {busy ? "Placing order..." : "Place order"}
-        </button>
+        {summary && (
+          <p className="mt-3 rounded-lg bg-red-600/90 px-3 py-2 text-sm font-medium text-white" role="alert">
+            {summary}
+          </p>
+        )}
+        <div className="mt-3 flex gap-2">
+          {coverEnabled && (
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="shrink-0 rounded-xl border border-neutral-600 px-4 py-3 font-semibold text-white hover:bg-neutral-800"
+            >
+              ← Back
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className={`w-full flex-1 py-3 font-semibold text-white disabled:opacity-50 ${manifest ? "mf-btn" : "rounded-xl"}`}
+            style={{ backgroundColor: accent }}
+          >
+            {busy ? "Placing order..." : "Place order"}
+          </button>
+        </div>
         <p className="mt-2 text-center text-xs text-neutral-400">
           No payment is taken here. The seller will contact you to arrange it.
         </p>
@@ -643,7 +1152,25 @@ export default function PublicOrderForm({
           {reportMsg && <p className="text-sm text-neutral-600">{reportMsg}</p>}
         </div>
       )}
+      <ScrollButtons />
     </form>
+  );
+}
+
+function StepProgress({ step, accent }: { step: 1 | 2; accent: string }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between text-xs font-semibold">
+        <span>Step {step} of 2</span>
+        <span className="opacity-60">{step === 1 ? "Cover" : "Your order"}</span>
+      </div>
+      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-neutral-200">
+        <div
+          className="h-full rounded-full transition-all"
+          style={{ width: step === 1 ? "50%" : "100%", backgroundColor: accent }}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -655,6 +1182,7 @@ function ProductCard({
   manifest,
   qtyFor,
   setLine,
+  subtotal,
 }: {
   product: Product;
   now: Date;
@@ -663,17 +1191,17 @@ function ProductCard({
   manifest: boolean;
   qtyFor: (pid: string, v: string | null) => number;
   setLine: (p: Product, v: string | null, qty: number) => void;
+  subtotal: number;
 }) {
   const hasVariants = product.variants.length > 0;
-  const [variantId, setVariantId] = useState<string | null>(
-    hasVariants ? product.variants[0].id : null,
-  );
+  const images = productImages(product);
   const base = effectiveBasePrice(product, now);
   const onSale = product.sale_price_cents != null && base === product.sale_price_cents && product.sale_price_cents < product.price_cents;
-  const variant = product.variants.find((v) => v.id === variantId) ?? null;
-  const price = variant ? variant.price_cents : base;
-  const qty = qtyFor(product.id, variantId);
   const maxQty = product.stock_quantity ?? 999;
+  const selected = subtotal > 0;
+  const baseQty = qtyFor(product.id, null);
+  const chosenVariants = product.variants.filter((v) => qtyFor(product.id, v.id) > 0);
+  const fromPrice = hasVariants ? Math.min(...product.variants.map((v) => v.price_cents)) : base;
 
   const countdown = useMemo(() => {
     if (!onSale || !product.sale_ends_at) return null;
@@ -686,22 +1214,59 @@ function ProductCard({
     return hours >= 1 ? `Sale ends in ${hours}h ${mins % 60}m` : `Sale ends in ${mins}m`;
   }, [onSale, product.sale_ends_at, now]);
 
+  const selectedStyle: React.CSSProperties = selected
+    ? {
+        ...cardStyle,
+        boxShadow: [cardStyle.boxShadow, `0 0 0 2px ${accent}`]
+          .filter(Boolean)
+          .join(", "),
+      }
+    : cardStyle;
+
+  function Stepper({
+    qty,
+    onQty,
+  }: {
+    qty: number;
+    onQty: (q: number) => void;
+  }) {
+    return (
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          aria-label="Decrease quantity"
+          onClick={() => onQty(Math.max(0, qty - 1))}
+          className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
+        >
+          −
+        </button>
+        <span className="w-6 text-center font-semibold">{qty}</span>
+        <button
+          type="button"
+          aria-label="Increase quantity"
+          disabled={qty >= maxQty}
+          onClick={() => onQty(qty + 1)}
+          className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 disabled:opacity-40 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
+        >
+          +
+        </button>
+      </div>
+    );
+  }
+
   return (
     <article
       className={`${manifest ? "relative" : ""} overflow-hidden bg-white text-neutral-900`}
-      style={cardStyle}
+      style={selectedStyle}
     >
       {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
       <div className="flex gap-4 p-4">
-        {product.image_url ? (
-          <Image
-            src={product.image_url}
+        {images.length > 0 ? (
+          <ProductGallery
+            images={images}
             alt={product.name}
-            width={96}
-            height={96}
-            className={`h-24 w-24 shrink-0 object-cover ${manifest ? "border-2 border-[#12263A] bg-[#DCEFFF]" : "rounded-xl"}`}
-            style={manifest ? { borderRadius: 8 } : undefined}
-            unoptimized={!product.image_url.includes("supabase.co")}
+            className={`h-24 w-24 shrink-0 overflow-hidden ${manifest ? "border-2 border-[#12263A] bg-[#DCEFFF]" : "rounded-xl"}`}
+            imgClassName="h-24 w-24 cursor-pointer object-cover"
           />
         ) : (
           <div
@@ -722,18 +1287,24 @@ function ProductCard({
                 {product.label}
               </span>
             )}
+            {selected && (
+              <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 align-middle text-[11px] font-semibold text-white">
+                ✓ In your order
+              </span>
+            )}
           </h3>
           {product.description && (
             <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
           )}
           <p className="mt-1 font-semibold" style={{ color: accent }}>
-            {formatMoney(price)}
-            {(product.compare_at_cents ?? 0) > price && (
+            {hasVariants && <span className="mr-1 text-xs font-normal text-neutral-400">from</span>}
+            {formatMoney(fromPrice)}
+            {!hasVariants && (product.compare_at_cents ?? 0) > base && (
               <span className="ml-2 font-normal text-neutral-400 line-through">
                 {formatMoney(product.compare_at_cents!)}
               </span>
             )}
-            {onSale && !variant && (
+            {onSale && !hasVariants && (
               <span className="ml-2 font-normal text-neutral-400 line-through">
                 {formatMoney(product.price_cents)}
               </span>
@@ -767,50 +1338,79 @@ function ProductCard({
             ))}
         </div>
       </div>
-      {hasVariants && (
-        <div className="flex flex-wrap gap-2 px-4 pb-2">
-          {product.variants.map((v) => (
-            <button
-              key={v.id}
-              type="button"
-              onClick={() => setVariantId(v.id)}
-              className={`rounded-full px-3 py-1.5 text-sm font-medium ${manifest ? "mf-chip bg-[#FFF6E8]" : "border"}`}
-              style={
-                v.id === variantId
-                  ? { backgroundColor: accent, borderColor: accent, color: "#fff" }
-                  : undefined
-              }
+
+      {hasVariants ? (
+        <div className="space-y-2 px-4 pb-2">
+          {chosenVariants.map((v) => {
+            const qty = qtyFor(product.id, v.id);
+            const unit = unitPriceFor(product, v.id, qty, now);
+            return (
+              <div
+                key={v.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-2"
+              >
+                <span className="text-sm">
+                  <span className="font-medium">{v.name}</span>{" "}
+                  <span className="text-neutral-500">· {formatMoney(unit)} each</span>
+                </span>
+                <span className="flex items-center gap-3">
+                  <Stepper qty={qty} onQty={(q) => setLine(product, v.id, q)} />
+                  <span className="w-16 text-right text-sm font-semibold">
+                    {formatMoney(unit * qty)}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${v.name}`}
+                    onClick={() => setLine(product, v.id, 0)}
+                    className="text-sm font-medium text-red-600"
+                  >
+                    Remove
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+          {chosenVariants.length < product.variants.length && (
+            <select
+              value=""
+              aria-label="Add another option"
+              onChange={(e) => {
+                const vid = e.target.value;
+                if (vid) setLine(product, vid, 1);
+              }}
+              className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
             >
-              {v.name} · {formatMoney(v.price_cents)}
-            </button>
-          ))}
+              <option value="" disabled>
+                {chosenVariants.length === 0 ? "Choose an option" : "Add Another Option"}
+              </option>
+              {product.variants.map((v) => (
+                <option key={v.id} value={v.id} disabled={qtyFor(product.id, v.id) > 0}>
+                  {v.name} · {formatMoney(v.price_cents)}
+                  {qtyFor(product.id, v.id) > 0 ? " (added)" : ""}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      ) : (
+        <div
+          className={`flex items-center justify-between px-4 pb-4 ${manifest ? "mf-tear mx-4 px-0 pt-3" : "pt-1"}`}
+        >
+          <span className="text-sm text-neutral-500">Quantity</span>
+          <Stepper qty={baseQty} onQty={(q) => setLine(product, null, q)} />
         </div>
       )}
-      <div
-        className={`flex items-center justify-between px-4 pb-4 ${manifest ? "mf-tear mx-4 px-0 pt-3" : "pt-1"}`}
-      >
-        <span className="text-sm text-neutral-500">Quantity</span>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            aria-label="Decrease quantity"
-            onClick={() => setLine(product, variantId, Math.max(0, qty - 1))}
-            className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
-          >
-            −
-          </button>
-          <span className="w-6 text-center font-semibold">{qty}</span>
-          <button
-            type="button"
-            aria-label="Increase quantity"
-            disabled={qty >= maxQty}
-            onClick={() => setLine(product, variantId, qty + 1)}
-            className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 disabled:opacity-40 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
-          >
-            +
-          </button>
+
+      {selected && (
+        <div
+          className={`flex items-center justify-between px-4 pb-4 text-sm ${hasVariants ? "pt-1" : ""}`}
+        >
+          <span className="text-neutral-500">Subtotal</span>
+          <span className="font-bold" style={{ color: accent }}>
+            {formatMoney(subtotal)}
+          </span>
         </div>
-      </div>
+      )}
     </article>
   );
 }
