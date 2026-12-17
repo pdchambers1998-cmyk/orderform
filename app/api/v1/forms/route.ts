@@ -95,6 +95,7 @@ export async function POST(req: Request) {
         name: String(r.name ?? "Product"),
         description: (r.description as string) ?? null,
         image_url: (r.image_url as string) ?? null,
+        image_urls: Array.isArray(r.image_urls) ? r.image_urls : [],
         label: (r.label as string) ?? null,
         category: (r.category as string) ?? null,
         price_cents: Number(r.price_cents ?? 0),

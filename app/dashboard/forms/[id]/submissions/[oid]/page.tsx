@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
-import { formatMoney, type EzForm, type Submission } from "@/lib/types";
+import { formatMoney, formatOrderNumber, type EzForm, type Submission } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +48,14 @@ export default async function OrderDetailPage({
           ← All orders
         </Link>
       </p>
-      <h1 className="mt-3 text-2xl font-bold">Order detail</h1>
+      <h1 className="mt-3 text-2xl font-bold">
+        Order detail
+        {order.order_number && (
+          <span className="ml-3 align-middle text-lg font-bold text-neutral-500">
+            {formatOrderNumber(order.order_number)}
+          </span>
+        )}
+      </h1>
       <p className="text-sm text-neutral-500">
         {new Date(order.created_at).toLocaleString()} · Status: {order.status} · Form: {typedForm.title}
       </p>
@@ -100,6 +107,14 @@ export default async function OrderDetailPage({
             <p className="mt-2 text-sm">
               {order.buyer_name} ({order.buyer_contact})
             </p>
+            {(order.buyer_first_name || order.buyer_last_name) && (
+              <p className="mt-1 text-sm text-neutral-600">
+                Name parts: {order.buyer_first_name ?? ""} {order.buyer_last_name ?? ""}
+              </p>
+            )}
+            {order.buyer_username && (
+              <p className="mt-1 text-sm text-neutral-600">Username: @{order.buyer_username}</p>
+            )}
             {order.buyer_notes && <p className="mt-1 text-sm text-neutral-600">Notes: {order.buyer_notes}</p>}
             {fieldBlocks.length > 0 && (
               <dl className="mt-3 space-y-1 text-sm">
@@ -133,6 +148,24 @@ export default async function OrderDetailPage({
                   .filter(Boolean)
                   .join("\n")}
               </p>
+            </section>
+          )}
+
+          {order.payment_method && (
+            <section className="rounded-xl bg-white p-5 shadow-sm">
+              <h2 className="font-semibold">Payment method</h2>
+              <dl className="mt-2 space-y-1 text-sm">
+                <div className="flex gap-2">
+                  <dt className="font-medium text-neutral-500">Method:</dt>
+                  <dd>{order.payment_method}</dd>
+                </div>
+                <div className="flex gap-2">
+                  <dt className="font-medium text-neutral-500">Verification:</dt>
+                  <dd className="break-all font-mono text-[13px]">
+                    {order.payment_verification || "(none provided)"}
+                  </dd>
+                </div>
+              </dl>
             </section>
           )}
 

@@ -5,6 +5,7 @@ const crud = childCollection("products", (b, formId) => ({
   ...(b.name !== undefined ? { name: String(b.name) } : {}),
   ...(b.description !== undefined ? { description: b.description as string } : {}),
   ...(b.image_url !== undefined ? { image_url: b.image_url as string } : {}),
+  ...(b.image_urls !== undefined ? { image_urls: b.image_urls } : {}),
   ...(b.label !== undefined ? { label: b.label as string } : {}),
   ...(b.category !== undefined ? { category: b.category as string } : {}),
   ...(b.price_cents !== undefined ? { price_cents: Number(b.price_cents) } : {}),

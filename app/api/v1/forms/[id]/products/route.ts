@@ -5,6 +5,7 @@ const crud = childCollection("products", (b, formId) => ({
   name: String(b.name ?? "Product"),
   description: (b.description as string) ?? null,
   image_url: (b.image_url as string) ?? null,
+  image_urls: Array.isArray(b.image_urls) ? b.image_urls : [],
   label: (b.label as string) ?? null,
   category: (b.category as string) ?? null,
   price_cents: Number(b.price_cents ?? 0),

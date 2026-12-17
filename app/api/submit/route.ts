@@ -5,11 +5,14 @@ import { getAdminSupabase } from "@/lib/supabase/server";
 import { notifyNewSubmission } from "@/lib/notify";
 import { isRateLimited } from "@/lib/rate-limit";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
-import { formatMoney, type Coupon, type EzForm, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
+import { formatMoney, generateOrderNumber, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 
 interface SubmitBody {
   slug?: string;
   buyer_name?: string;
+  buyer_first_name?: string;
+  buyer_last_name?: string;
+  buyer_username?: string;
   buyer_contact?: string;
   buyer_notes?: string | null;
   address?: Record<string, string> | null;
@@ -18,6 +21,8 @@ interface SubmitBody {
   shipping_option_id?: string | null;
   coupon_code?: string | null;
   payment_proof_url?: string | null;
+  payment_method_id?: string | null;
+  payment_verification?: string | null;
   website?: string; // honeypot
 }
 
@@ -56,6 +61,21 @@ export async function POST(req: Request) {
   if (!slug || !buyerName || !buyerContact) {
     return NextResponse.json({ error: "Name, contact, and form are required." }, { status: 400 });
   }
+  // Parity customer info: clients that send the split fields must fill them.
+  const buyerFirstName = (body.buyer_first_name ?? "").trim();
+  const buyerLastName = (body.buyer_last_name ?? "").trim();
+  const buyerUsername = (body.buyer_username ?? "").trim().replace(/^@+/, "");
+  if (body.buyer_first_name !== undefined || body.buyer_username !== undefined) {
+    if (!buyerFirstName) {
+      return NextResponse.json({ error: "First name is required." }, { status: 400 });
+    }
+    if (!buyerLastName) {
+      return NextResponse.json({ error: "Last name is required." }, { status: 400 });
+    }
+    if (!buyerUsername) {
+      return NextResponse.json({ error: "Username is required." }, { status: 400 });
+    }
+  }
   const items = (body.items ?? []).filter(
     (i) => i && typeof i.product_id === "string" && Number(i.quantity) > 0,
   );
@@ -79,6 +99,16 @@ export async function POST(req: Request) {
   // Validate required field blocks and the address block.
   const answers = body.answers ?? {};
   for (const block of typedForm.blocks) {
+    // Consent blocks: the client sends "yes" only when the box is checked.
+    if (block.type === "confirmation") {
+      if (answers[block.id] !== "yes") {
+        return NextResponse.json(
+          { error: `Please confirm: ${block.label?.trim() || "the required confirmation"}` },
+          { status: 400 },
+        );
+      }
+      continue;
+    }
     if (!block.required) continue;
     if (block.type === "customer_info" || block.type === "products") continue;
     const v = answers[block.id];
@@ -106,6 +136,30 @@ export async function POST(req: Request) {
       { error: "Please upload your payment proof." },
       { status: 400 },
     );
+  }
+
+  // Structured payment methods (item 1): when the payment block defines
+  // methods, the buyer must pick a valid one and supply its verification
+  // value when the method asks for one.
+  const paymentBlock = typedForm.blocks.find((b) => b.type === "payment_instructions");
+  const paymentMethods: PaymentMethod[] = paymentBlock?.methods ?? [];
+  let chosenMethod: PaymentMethod | null = null;
+  const paymentVerification = (body.payment_verification ?? "").trim();
+  if (paymentMethods.length > 0) {
+    chosenMethod =
+      paymentMethods.find((m) => m.id === body.payment_method_id) ?? null;
+    if (!chosenMethod) {
+      return NextResponse.json(
+        { error: "Please choose a payment method." },
+        { status: 400 },
+      );
+    }
+    if (chosenMethod.verification_label?.trim() && !paymentVerification) {
+      return NextResponse.json(
+        { error: `${chosenMethod.verification_label.trim()} is required.` },
+        { status: 400 },
+      );
+    }
   }
 
   // Load everything the pricing engine needs. Coupons and exact stock counts
@@ -190,33 +244,54 @@ export async function POST(req: Request) {
   }
 
   const writer = admin ?? reader;
-  const { data: submission, error: insertError } = await writer
-    .from("submissions")
-    .insert({
-      form_id: typedForm.id,
-      buyer_name: buyerName.slice(0, 200),
-      buyer_contact: buyerContact.slice(0, 200),
-      buyer_notes: body.buyer_notes?.slice(0, 2000) ?? null,
-      address: body.address ?? null,
-      answers,
-      shipping_option_id: shippingOption?.id ?? null,
-      shipping_name: shippingOption?.name ?? null,
-      payment_proof_url: body.payment_proof_url ?? null,
-      coupon_code: priced.coupon ? priced.coupon.code : null,
-      subtotal_cents: priced.subtotal_cents,
-      discount_cents: priced.discount_cents,
-      shipping_cents: priced.shipping_cents,
-      total_cents: priced.total_cents,
-      promo_summary: priced.promo_summary.length ? priced.promo_summary.join("; ") : null,
-      status: "new",
-    })
-    .select("*")
-    .single();
+  const baseRow = {
+    form_id: typedForm.id,
+    buyer_name: buyerName.slice(0, 200),
+    buyer_first_name: buyerFirstName ? buyerFirstName.slice(0, 100) : null,
+    buyer_last_name: buyerLastName ? buyerLastName.slice(0, 100) : null,
+    buyer_username: buyerUsername ? buyerUsername.slice(0, 100) : null,
+    buyer_contact: buyerContact.slice(0, 200),
+    buyer_notes: body.buyer_notes?.slice(0, 2000) ?? null,
+    address: body.address ?? null,
+    answers,
+    shipping_option_id: shippingOption?.id ?? null,
+    shipping_name: shippingOption?.name ?? null,
+    payment_proof_url: body.payment_proof_url ?? null,
+    payment_method: chosenMethod ? chosenMethod.label.slice(0, 200) : null,
+    payment_verification: paymentVerification
+      ? paymentVerification.slice(0, 500)
+      : null,
+    coupon_code: priced.coupon ? priced.coupon.code : null,
+    subtotal_cents: priced.subtotal_cents,
+    discount_cents: priced.discount_cents,
+    shipping_cents: priced.shipping_cents,
+    total_cents: priced.total_cents,
+    promo_summary: priced.promo_summary.length ? priced.promo_summary.join("; ") : null,
+    status: "new",
+  };
+  // Order numbers are unique per form; retry a few times on the rare
+  // collision (Postgres unique violation 23505).
+  let submission: Submission | null = null;
+  let insertError: unknown = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const res = await writer
+      .from("submissions")
+      .insert({ ...baseRow, order_number: generateOrderNumber() })
+      .select("*")
+      .single();
+    if (!res.error && res.data) {
+      submission = res.data as Submission;
+      insertError = null;
+      break;
+    }
+    insertError = res.error;
+    if ((res.error as { code?: string } | null)?.code !== "23505") break;
+  }
   if (insertError || !submission) {
     console.error("submit: insert failed", insertError);
     return NextResponse.json({ error: "Could not place the order. Try again." }, { status: 500 });
   }
-  const typedSubmission = submission as Submission;
+  const typedSubmission = submission;
 
   const { error: itemsError } = await writer.from("submission_items").insert(
     priced.lines.map((l) => ({ ...l, submission_id: typedSubmission.id })),
@@ -252,6 +327,7 @@ export async function POST(req: Request) {
         (l) =>
           `${l.quantity} x ${l.product_name}${l.variant_name ? ` (${l.variant_name})` : ""}: ${formatMoney(l.line_total_cents)}`,
       ),
+      paymentMethod: chosenMethod,
       sellerEmail,
       sellerTelegramChatId: sellerTelegram,
     });
@@ -260,6 +336,7 @@ export async function POST(req: Request) {
   return NextResponse.json({
     ok: true,
     order_id: typedSubmission.id,
+    order_number: typedSubmission.order_number ?? null,
     total_cents: priced.total_cents,
   });
 }
