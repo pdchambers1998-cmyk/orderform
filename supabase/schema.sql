@@ -88,9 +88,13 @@ create policy "passkeys: owner delete" on public.passkey_credentials
 -- `theme` JSONB: { preset, primary_color, font, background: {kind, value, value2},
 --   block_border_style, block_radius, header_image_url, powered_by }
 -- `settings` JSONB: { moq: number, currency: string, seller_email_notify: bool,
---   success_message?: string, mode?: "group_buy" | "storefront" }
+--   success_message?: string, mode?: "group_buy" | "storefront",
+--   sale?: FormSale }
 --   (mode absent = "group_buy"; storefront renders /f/<slug> as a store with
---   categories, search, and a cart, and ignores the MOQ)
+--   categories, search, and a cart, and ignores the MOQ. sale is the one
+--   form-wide sale: { active, name, starts_at, ends_at, promo_interaction,
+--   allow_coupons, subtotal_tiers, quantity_tiers, free_shipping_enabled,
+--   free_shipping_threshold_cents }; see FormSale in lib/types.ts)
 create table if not exists public.forms (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
@@ -278,6 +282,8 @@ create table if not exists public.submissions (
   coupon_code text,
   subtotal_cents integer not null default 0,
   discount_cents integer not null default 0,
+  sale_name text,                       -- form-wide sale that discounted this order (P0-5)
+  sale_discount_cents integer not null default 0,  -- sale's share of discount_cents
   shipping_cents integer not null default 0,
   total_cents integer not null default 0,
   promo_summary text,                   -- human-readable promos applied

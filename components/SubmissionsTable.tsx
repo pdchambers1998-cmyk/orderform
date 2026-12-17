@@ -317,6 +317,12 @@ export default function SubmissionsTable({
                         <dd>-{formatMoney(sub.discount_cents)}</dd>
                       </div>
                     )}
+                    {sub.sale_discount_cents > 0 && (
+                      <div className="flex justify-between">
+                        <dt>Sale{sub.sale_name ? `: ${sub.sale_name}` : ""}</dt>
+                        <dd>-{formatMoney(sub.sale_discount_cents)}</dd>
+                      </div>
+                    )}
                     {sub.shipping_name && (
                       <div className="flex justify-between">
                         <dt>Shipping: {sub.shipping_name}</dt>

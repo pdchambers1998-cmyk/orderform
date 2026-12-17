@@ -29,6 +29,8 @@ export function submissionsToCsv(submissions: Submission[]): string {
     "line_total",
     "subtotal",
     "discount",
+    "sale",
+    "sale_discount",
     "coupon",
     "promotions",
     "shipping_method",
@@ -66,6 +68,8 @@ export function submissionsToCsv(submissions: Submission[]): string {
     const tail = [
       (sub.subtotal_cents / 100).toFixed(2),
       (sub.discount_cents / 100).toFixed(2),
+      sub.sale_name ?? "",
+      ((sub.sale_discount_cents ?? 0) / 100).toFixed(2),
       sub.coupon_code ?? "",
       sub.promo_summary ?? "",
       sub.shipping_name ?? "",

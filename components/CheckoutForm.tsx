@@ -149,8 +149,8 @@ export default function CheckoutForm({
   );
   const shippingOption = shippingOptions.find((s) => s.id === shippingId) ?? null;
   const priced = useMemo(
-    () => priceOrder({ products, items, shippingOption, promotions, now }),
-    [products, items, shippingOption, promotions, now],
+    () => priceOrder({ products, items, shippingOption, promotions, sale: form.settings?.sale ?? null, now }),
+    [products, items, shippingOption, promotions, form.settings?.sale, now],
   );
   const couponDiscount =
     appliedCoupon && appliedCoupon.fingerprint === fingerprint
@@ -791,20 +791,35 @@ export default function CheckoutForm({
         <dl className="space-y-1 text-sm">
           <div className="flex justify-between">
             <dt className="text-neutral-300">Subtotal</dt>
-            <dd>{formatMoney(priced.subtotal_cents + priced.promo_discount_cents)}</dd>
+            <dd>{formatMoney(priced.subtotal_cents + priced.promo_discount_cents + priced.sale_discount_cents)}</dd>
           </div>
-          {priced.discount_cents + couponDiscount > 0 && (
+          {priced.promo_discount_cents + couponDiscount > 0 && (
             <div className="flex justify-between text-emerald-300">
               <dt>Discounts</dt>
-              <dd>-{formatMoney(priced.discount_cents + couponDiscount)}</dd>
+              <dd>-{formatMoney(priced.promo_discount_cents + couponDiscount)}</dd>
             </div>
           )}
           {priced.promo_summary.length > 0 && (
             <p className="text-xs text-neutral-400">{priced.promo_summary.join(" · ")}</p>
           )}
+          {priced.sale_discount_cents > 0 && (
+            <div className="flex justify-between text-emerald-300">
+              <dt>{priced.sale_name ?? "Sale"}</dt>
+              <dd>-{formatMoney(priced.sale_discount_cents)}</dd>
+            </div>
+          )}
+          {priced.sale_summary.length > 0 && (
+            <p className="text-xs text-neutral-400">{priced.sale_summary.join(" · ")}</p>
+          )}
           <div className="flex justify-between">
             <dt className="text-neutral-300">Shipping</dt>
-            <dd>{shippingOption ? formatMoney(priced.shipping_cents) : "Select at checkout"}</dd>
+            <dd>
+              {shippingOption
+                ? priced.free_shipping_applied
+                  ? "Free"
+                  : formatMoney(priced.shipping_cents)
+                : "Select at checkout"}
+            </dd>
           </div>
           <div className="flex justify-between border-t border-neutral-700 pt-2 text-base font-bold">
             <dt>Total</dt>

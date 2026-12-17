@@ -1,4 +1,4 @@
-import type { Block } from "@/lib/types";
+import type { Block, FormSale } from "@/lib/types";
 
 /**
  * Save validation for the form builder (P0-2, BACKEND-PARITY.md).
@@ -46,6 +46,8 @@ export interface SaveValidationInput {
   blocks: Block[];
   products: SaveValidationProduct[];
   shipping: SaveValidationShipping[];
+  /** The form-wide sale from settings (P0-5); absent/null = not configured. */
+  sale?: FormSale | null;
 }
 
 function isNegative(v: number | null | undefined): boolean {
@@ -133,6 +135,33 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
     "builder-shipping",
     shippingMessages,
   );
+
+  // ---------------------------------------------------------- form-wide sale
+  const saleMessages: string[] = [];
+  const sale = input.sale;
+  if (sale) {
+    const checkTier = (kind: "percent" | "fixed", value: number) => {
+      if (isNegative(value))
+        saleMessages.push("A sale tier has a negative discount. Amounts can't be negative.");
+      if (kind === "percent" && typeof value === "number" && value > 100)
+        saleMessages.push("A sale tier takes more than 100% off. Percent off can't pass 100.");
+    };
+    for (const t of sale.subtotal_tiers ?? []) {
+      if (isNegative(t.threshold_cents))
+        saleMessages.push("A sale tier has a negative spend threshold. Amounts can't be negative.");
+      checkTier(t.kind, t.value);
+    }
+    for (const t of sale.quantity_tiers ?? []) {
+      if (isNegative(t.min_quantity))
+        saleMessages.push("A sale tier has a negative item count. Counts can't be negative.");
+      checkTier(t.kind, t.value);
+    }
+    if (isNegative(sale.free_shipping_threshold_cents))
+      saleMessages.push("The free-shipping threshold is negative. Amounts can't be negative.");
+    if (sale.starts_at && sale.ends_at && new Date(sale.ends_at) <= new Date(sale.starts_at))
+      saleMessages.push("The sale ends before it starts. Check the sale dates.");
+  }
+  group("sale", "Review the form-wide sale.", "builder-sales", saleMessages);
 
   return groups;
 }

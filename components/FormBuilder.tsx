@@ -8,6 +8,7 @@ import {
   CouponsEditor,
   ProductsEditor,
   PromotionsEditor,
+  SalesEditor,
   ShippingEditor,
   ThemeEditor,
   addBtnCls,
@@ -275,7 +276,7 @@ export default function FormBuilder({
     // problems in the alert area, EZFormz style. This replaces the old
     // behavior of silently dropping blank-named rows and clamping
     // negative prices to 0.
-    const issues = validateFormSave({ title, slug: finalSlug, blocks, products, shipping });
+    const issues = validateFormSave({ title, slug: finalSlug, blocks, products, shipping, sale: settings.sale });
     setSaveIssues(issues);
     if (issues.length) return;
     setBusy(true);
@@ -762,6 +763,9 @@ export default function FormBuilder({
       </div>
       <CouponsEditor coupons={coupons} setCoupons={setCouponsTracked} />
       <PromotionsEditor promotions={promotions} setPromotions={setPromotionsTracked} products={products} />
+      <div id="builder-sales" className="scroll-mt-28">
+        <SalesEditor sale={settings.sale} setSale={(sale) => setSettings({ ...settings, sale })} />
+      </div>
       <ThemeEditor theme={theme} setTheme={setTheme} userId={userId} onError={setError} />
 
       <section className={sectionCls}>

@@ -112,8 +112,8 @@ export default function Storefront({
 
   const items = useMemo(() => Object.values(lines), [lines]);
   const priced = useMemo(
-    () => priceOrder({ products, items, promotions, now }),
-    [products, items, promotions, now],
+    () => priceOrder({ products, items, promotions, sale: form.settings?.sale ?? null, now }),
+    [products, items, promotions, form.settings?.sale, now],
   );
   const cartCount = priced.total_quantity;
 
@@ -525,6 +525,17 @@ export default function Storefront({
                     </div>
                     {priced.promo_summary.length > 0 && (
                       <p className="text-xs text-neutral-500">{priced.promo_summary.join(" · ")}</p>
+                    )}
+                  </>
+                )}
+                {priced.sale_discount_cents > 0 && (
+                  <>
+                    <div className="flex justify-between text-emerald-700">
+                      <dt>{priced.sale_name ?? "Sale"} savings included</dt>
+                      <dd>-{formatMoney(priced.sale_discount_cents)}</dd>
+                    </div>
+                    {priced.sale_summary.length > 0 && (
+                      <p className="text-xs text-neutral-500">{priced.sale_summary.join(" · ")}</p>
                     )}
                   </>
                 )}

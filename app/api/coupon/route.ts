@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdminSupabase } from "@/lib/supabase/server";
 import { priceOrder } from "@/lib/pricing";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
-import type { Coupon, Product, Promotion } from "@/lib/types";
+import type { Coupon, FormSettings, Product, Promotion } from "@/lib/types";
 
 // POST /api/coupon { slug, code, items } - live coupon check for buyers.
 // Returns the discount the code would give on the current cart. Codes are
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
   }
   const { data: form } = await admin
     .from("forms")
-    .select("id")
+    .select("id, settings")
     .eq("slug", body.slug)
     .eq("status", "published")
     .single();
@@ -51,6 +51,7 @@ export async function POST(req: Request) {
     items: body.items ?? [],
     coupon: couponRow as Coupon,
     promotions: (promosRes.data ?? []) as Promotion[],
+    sale: (form.settings as FormSettings | null)?.sale ?? null,
   });
   if (priced.coupon_error) return NextResponse.json({ ok: false, error: priced.coupon_error });
   return NextResponse.json({

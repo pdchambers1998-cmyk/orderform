@@ -148,6 +148,70 @@ export const DEFAULT_THEME: FormTheme = {
 export type FormMode = "group_buy" | "storefront";
 export type StoreLayout = "stacked" | "grid";
 
+// ------------------------------------------------------------- form-wide sale
+/**
+ * How the form-wide sale combines with product/variant promos (product
+ * sale prices, bulk tiers, and Promotions) when both match, EZFormz Sales
+ * tab wording: "Keep only the better discount" / "Stack" / "Replace".
+ */
+export type SalePromoInteraction = "better" | "stack" | "replace";
+
+export interface SaleTierBase {
+  kind: "percent" | "fixed"; // percent off (1-100) or a fixed amount off (cents)
+  value: number;
+}
+
+/** "Spend at least $X, get Y off" (EZFormz: Subtotal tiers). */
+export interface SaleSubtotalTier extends SaleTierBase {
+  threshold_cents: number;
+}
+
+/** "Buy at least N items, get Y off" (EZFormz: Quantity tiers). */
+export interface SaleQuantityTier extends SaleTierBase {
+  min_quantity: number;
+}
+
+/**
+ * The form-wide sale (P0-5, EZFormz Sales tab). Lives in FormSettings JSON:
+ * a form has exactly one sale config, and settings already save wholesale
+ * through the builder, so no table is needed. All money is cents; the
+ * starts/ends window compares as instants, the same pattern product sale
+ * windows (sale_ends_at) already use.
+ */
+export interface FormSale {
+  active: boolean;
+  name: string; // e.g. "July 4th Sale" (shown to buyers)
+  starts_at: string | null; // ISO instant; null = no start bound
+  ends_at: string | null; // ISO instant; null = no end bound
+  promo_interaction: SalePromoInteraction;
+  allow_coupons: boolean; // "Allow coupons and advanced offers while this sale applies"
+  subtotal_tiers: SaleSubtotalTier[];
+  quantity_tiers: SaleQuantityTier[];
+  free_shipping_enabled: boolean;
+  free_shipping_threshold_cents: number | null; // shipping is $0 at/above this merchandise total
+}
+
+export const DEFAULT_FORM_SALE: FormSale = {
+  active: false,
+  name: "",
+  starts_at: null,
+  ends_at: null,
+  promo_interaction: "better",
+  allow_coupons: true,
+  subtotal_tiers: [],
+  quantity_tiers: [],
+  free_shipping_enabled: false,
+  free_shipping_threshold_cents: null,
+};
+
+/** True when the sale toggle is on and `now` is inside its window. */
+export function saleIsLive(sale: FormSale | null | undefined, now = new Date()): boolean {
+  if (!sale || !sale.active) return false;
+  if (sale.starts_at && new Date(sale.starts_at) > now) return false;
+  if (sale.ends_at && new Date(sale.ends_at) < now) return false;
+  return true;
+}
+
 export interface FormSettings {
   moq: number; // minimum total item quantity, 0 = none (ignored in storefront mode)
   currency: string;
@@ -156,6 +220,7 @@ export interface FormSettings {
   mode?: FormMode; // absent = "group_buy" (the original behavior)
   store_layout?: StoreLayout; // storefront catalog layout; absent = "stacked"
   cover_step?: boolean; // true = public form opens on a cover screen (Step 1 of 2)
+  sale?: FormSale; // form-wide sale (P0-5); absent = no sale configured
 }
 
 export const DEFAULT_SETTINGS: FormSettings = {
@@ -253,6 +318,16 @@ export function effectiveBasePrice(p: Product, now = new Date()): number {
     return p.sale_price_cents;
   }
   return p.price_cents;
+}
+
+/**
+ * The undiscounted unit price: variant price, or the product's list price.
+ * No product sale price, no bulk tiers. The pricing engine uses this as the
+ * base when the form-wide sale replaces (or out-bids) the catalog promos.
+ */
+export function listUnitPriceFor(p: Product, variantId: string | null): number {
+  const variant = p.variants.find((v) => v.id === variantId) ?? null;
+  return variant ? variant.price_cents : p.price_cents;
 }
 
 /** Unit price for a line: variant or sale/base price, then best bulk tier. */
@@ -416,6 +491,12 @@ export interface Submission {
   coupon_code: string | null;
   subtotal_cents: number;
   discount_cents: number;
+  // Form-wide sale breakdown (P0-5): the sale's name and the discount it
+  // contributed, so the order detail can show the sale as its own line
+  // instead of folding it into the combined discount total. Null/0 when no
+  // sale discount applied (free shipping alone still records the name).
+  sale_name: string | null;
+  sale_discount_cents: number;
   shipping_cents: number;
   total_cents: number;
   promo_summary: string | null;

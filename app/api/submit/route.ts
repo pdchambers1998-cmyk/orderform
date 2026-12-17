@@ -214,7 +214,14 @@ export async function POST(req: Request) {
     }
   }
 
-  const priced = priceOrder({ products, items, shippingOption, coupon, promotions });
+  const priced = priceOrder({
+    products,
+    items,
+    shippingOption,
+    coupon,
+    promotions,
+    sale: typedForm.settings?.sale ?? null,
+  });
   if (priced.coupon_error) {
     return NextResponse.json({ error: priced.coupon_error }, { status: 400 });
   }
@@ -293,28 +300,42 @@ export async function POST(req: Request) {
     coupon_code: priced.coupon ? priced.coupon.code : null,
     subtotal_cents: priced.subtotal_cents,
     discount_cents: priced.discount_cents,
+    sale_name: priced.sale_name,
+    sale_discount_cents: priced.sale_discount_cents,
     shipping_cents: priced.shipping_cents,
     total_cents: priced.total_cents,
-    promo_summary: priced.promo_summary.length ? priced.promo_summary.join("; ") : null,
+    promo_summary: [...priced.promo_summary, ...priced.sale_summary].length
+      ? [...priced.promo_summary, ...priced.sale_summary].join("; ")
+      : null,
     status: "new",
   };
   // Order numbers are unique per form; retry a few times on the rare
-  // collision (Postgres unique violation 23505).
+  // collision (Postgres unique violation 23505). If the sale-breakdown
+  // migration has not run yet, the sale columns do not exist: strip them
+  // and retry so orders keep flowing (the totals are unaffected; only
+  // the sale's own breakdown line is lost until the migration runs).
   let submission: Submission | null = null;
   let insertError: unknown = null;
+  let includeSale = true;
   for (let attempt = 0; attempt < 5; attempt++) {
-    const res = await writer
-      .from("submissions")
-      .insert({ ...baseRow, order_number: generateOrderNumber() })
-      .select("*")
-      .single();
+    const row = { ...baseRow, order_number: generateOrderNumber() };
+    if (!includeSale) {
+      delete (row as Record<string, unknown>).sale_name;
+      delete (row as Record<string, unknown>).sale_discount_cents;
+    }
+    const res = await writer.from("submissions").insert(row).select("*").single();
     if (!res.error && res.data) {
       submission = res.data as Submission;
       insertError = null;
       break;
     }
     insertError = res.error;
-    if ((res.error as { code?: string } | null)?.code !== "23505") break;
+    const code = (res.error as { code?: string } | null)?.code;
+    if (includeSale && (code === "42703" || code === "PGRST204")) {
+      includeSale = false;
+      continue;
+    }
+    if (code !== "23505") break;
   }
   if (insertError || !submission) {
     console.error("submit: insert failed", insertError);

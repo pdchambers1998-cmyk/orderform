@@ -5,6 +5,7 @@ import { getBrowserSupabase } from "@/lib/supabase/client";
 import { THEME_PRESETS } from "@/lib/themes";
 import {
   CONTENT_BLOCK_TYPES,
+  DEFAULT_FORM_SALE,
   FIELD_BLOCK_TYPES,
   SINGLETON_BLOCKS,
   methodConfirmation,
@@ -12,12 +13,15 @@ import {
   type Block,
   type BlockType,
   type Coupon,
+  type FormSale,
   type FormTheme,
   type PaymentMethod,
   type Product,
   type ProductVariant,
   type PricingTier,
   type Promotion,
+  type SaleQuantityTier,
+  type SaleSubtotalTier,
   type ShippingOption,
 } from "@/lib/types";
 
@@ -946,6 +950,283 @@ export function PromotionsEditor({
         ))}
         {promotions.length === 0 && <p className="text-sm text-neutral-500">No promotions.</p>}
       </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------- form-wide sale
+/**
+ * The Sales section (P0-5), mirroring the EZFormz Products > Sales tab
+ * (audit 2026-12-17 section 4): one form-wide sale with a name, a
+ * starts/ends window, subtotal and quantity tiers, a rule for how it
+ * combines with product/variant promos, a coupon gate, and a
+ * free-shipping threshold. The config lives in settings.sale and saves
+ * with the rest of the form; pricing is lib/pricing.ts.
+ */
+export function SalesEditor({
+  sale,
+  setSale,
+}: {
+  sale: FormSale | undefined;
+  setSale: (s: FormSale) => void;
+}) {
+  const current: FormSale = { ...DEFAULT_FORM_SALE, ...(sale ?? {}) };
+  function update(patch: Partial<FormSale>) {
+    setSale({ ...current, ...patch });
+  }
+  function updateSubtotalTier(idx: number, patch: Partial<SaleSubtotalTier>) {
+    update({
+      subtotal_tiers: current.subtotal_tiers.map((t, i) => (i === idx ? { ...t, ...patch } : t)),
+    });
+  }
+  function updateQuantityTier(idx: number, patch: Partial<SaleQuantityTier>) {
+    update({
+      quantity_tiers: current.quantity_tiers.map((t, i) => (i === idx ? { ...t, ...patch } : t)),
+    });
+  }
+  const tierValue = (
+    tier: { kind: "percent" | "fixed"; value: number },
+    onChange: (patch: { kind: "percent" | "fixed"; value: number }) => void,
+  ) => (
+    <div className="grid grid-cols-2 gap-2">
+      <select
+        value={tier.kind}
+        onChange={(e) => onChange({ kind: e.target.value as "percent" | "fixed", value: tier.value })}
+        className={inputCls}
+        aria-label="Discount type"
+      >
+        <option value="percent">% off</option>
+        <option value="fixed">$ off</option>
+      </select>
+      {tier.kind === "percent" ? (
+        <input
+          type="number"
+          min="0"
+          max="100"
+          value={tier.value}
+          onChange={(e) => onChange({ kind: tier.kind, value: Number(e.target.value) })}
+          className={inputCls}
+          aria-label="Percent off"
+        />
+      ) : (
+        <MoneyInput cents={tier.value} onChange={(v) => onChange({ kind: tier.kind, value: v ?? 0 })} />
+      )}
+    </div>
+  );
+
+  return (
+    <section className={sectionCls}>
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold">Form-wide sale</h2>
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={current.active}
+            onChange={(e) => update({ active: e.target.checked })}
+            className="h-4 w-4"
+          />
+          Form-wide sale active
+        </label>
+      </div>
+      <p className="mt-1 text-sm text-neutral-500">
+        One sale for the whole form, on top of (or instead of) product promos. Buyers see the
+        sale name and its discount as their own lines in the order summary.
+      </p>
+
+      {current.active && (
+        <div className="mt-4 space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className={labelCls}>
+              Sale name (shown to buyers)
+              <input
+                value={current.name}
+                onChange={(e) => update({ name: e.target.value })}
+                className={inputCls}
+                placeholder="July 4th Sale"
+              />
+            </label>
+            <label className={labelCls}>
+              Starts (optional)
+              <input
+                type="datetime-local"
+                value={current.starts_at ? current.starts_at.slice(0, 16) : ""}
+                onChange={(e) =>
+                  update({ starts_at: e.target.value ? new Date(e.target.value).toISOString() : null })
+                }
+                className={inputCls}
+              />
+            </label>
+            <label className={labelCls}>
+              Ends (optional)
+              <input
+                type="datetime-local"
+                value={current.ends_at ? current.ends_at.slice(0, 16) : ""}
+                onChange={(e) =>
+                  update({ ends_at: e.target.value ? new Date(e.target.value).toISOString() : null })
+                }
+                className={inputCls}
+              />
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className={labelCls}>
+              When product/variant promos also match
+              <select
+                value={current.promo_interaction}
+                onChange={(e) =>
+                  update({ promo_interaction: e.target.value as FormSale["promo_interaction"] })
+                }
+                className={inputCls}
+              >
+                <option value="better">Keep only the better discount</option>
+                <option value="stack">Stack</option>
+                <option value="replace">Replace</option>
+              </select>
+              <span className="mt-1 block text-xs font-normal text-neutral-500">
+                Better: the buyer gets whichever path is cheaper, catalog promos or this sale
+                alone. Stack: tiers apply to the post-promo subtotal, on top of promos. Replace:
+                this sale wipes out product sale prices, bulk tiers, and promotions.
+              </span>
+            </label>
+            <label className="flex items-start gap-2 pt-6 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={current.allow_coupons}
+                onChange={(e) => update({ allow_coupons: e.target.checked })}
+                className="mt-0.5 h-4 w-4"
+              />
+              <span>
+                Allow coupons and advanced offers while this sale applies
+                <span className="mt-0.5 block text-xs font-normal text-neutral-500">
+                  Off: coupon codes are refused while the sale is live.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Subtotal tiers</h3>
+              <button
+                onClick={() =>
+                  update({
+                    subtotal_tiers: [
+                      ...current.subtotal_tiers,
+                      { threshold_cents: 5000, kind: "percent", value: 10 },
+                    ],
+                  })
+                }
+                className={addBtnCls}
+              >
+                Add tier
+              </button>
+            </div>
+            <div className="mt-2 space-y-2">
+              {current.subtotal_tiers.map((t, idx) => (
+                <div key={idx} className="grid items-end gap-3 rounded-lg border border-neutral-200 p-3 sm:grid-cols-[1fr_1fr_auto]">
+                  <label className={labelCls}>
+                    Spend at least (USD)
+                    <MoneyInput cents={t.threshold_cents} onChange={(v) => updateSubtotalTier(idx, { threshold_cents: v ?? 0 })} />
+                  </label>
+                  <label className={labelCls}>
+                    Get
+                    {tierValue(t, (patch) => updateSubtotalTier(idx, patch))}
+                  </label>
+                  <button
+                    onClick={() => update({ subtotal_tiers: current.subtotal_tiers.filter((_, i) => i !== idx) })}
+                    className="pb-2 text-sm font-medium text-red-600"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              {current.subtotal_tiers.length === 0 && (
+                <p className="text-sm text-neutral-500">No subtotal tiers.</p>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Quantity tiers</h3>
+              <button
+                onClick={() =>
+                  update({
+                    quantity_tiers: [
+                      ...current.quantity_tiers,
+                      { min_quantity: 5, kind: "percent", value: 10 },
+                    ],
+                  })
+                }
+                className={addBtnCls}
+              >
+                Add tier
+              </button>
+            </div>
+            <div className="mt-2 space-y-2">
+              {current.quantity_tiers.map((t, idx) => (
+                <div key={idx} className="grid items-end gap-3 rounded-lg border border-neutral-200 p-3 sm:grid-cols-[1fr_1fr_auto]">
+                  <label className={labelCls}>
+                    Buy at least (items)
+                    <input
+                      type="number"
+                      min="0"
+                      value={t.min_quantity}
+                      onChange={(e) => updateQuantityTier(idx, { min_quantity: Number(e.target.value) })}
+                      className={inputCls}
+                    />
+                  </label>
+                  <label className={labelCls}>
+                    Get
+                    {tierValue(t, (patch) => updateQuantityTier(idx, patch))}
+                  </label>
+                  <button
+                    onClick={() => update({ quantity_tiers: current.quantity_tiers.filter((_, i) => i !== idx) })}
+                    className="pb-2 text-sm font-medium text-red-600"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              {current.quantity_tiers.length === 0 && (
+                <p className="text-sm text-neutral-500">No quantity tiers.</p>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-neutral-500">
+              When several tiers match, the buyer gets the single best one.
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex items-start gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={current.free_shipping_enabled}
+                onChange={(e) => update({ free_shipping_enabled: e.target.checked })}
+                className="mt-0.5 h-4 w-4"
+              />
+              <span>
+                Free shipping threshold
+                <span className="mt-0.5 block text-xs font-normal text-neutral-500">
+                  Shipping drops to $0 when the merchandise total after discounts reaches the
+                  threshold.
+                </span>
+              </span>
+            </label>
+            {current.free_shipping_enabled && (
+              <label className={labelCls}>
+                Free shipping at (USD)
+                <MoneyInput
+                  cents={current.free_shipping_threshold_cents}
+                  onChange={(v) => update({ free_shipping_threshold_cents: v })}
+                  placeholder="50.00"
+                />
+              </label>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

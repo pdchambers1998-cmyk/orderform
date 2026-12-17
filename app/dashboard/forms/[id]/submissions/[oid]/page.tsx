@@ -95,6 +95,14 @@ export default async function OrderDetailPage({
                 <dd>-{formatMoney(order.discount_cents)}</dd>
               </div>
             )}
+            {order.sale_discount_cents > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-neutral-500">
+                  Sale{order.sale_name ? `: ${order.sale_name}` : ""}
+                </dt>
+                <dd>-{formatMoney(order.sale_discount_cents)}</dd>
+              </div>
+            )}
             {order.promo_summary && (
               <p className="text-xs text-neutral-500">{order.promo_summary}</p>
             )}
