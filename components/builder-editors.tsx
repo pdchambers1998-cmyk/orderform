@@ -10,6 +10,7 @@ import {
   newCouponFields,
 } from "@/lib/coupons";
 import { priceOrder } from "@/lib/pricing";
+import { CONDITION_OPERATORS, conditionSourceKind } from "@/lib/conditions";
 import {
   CONTENT_BLOCK_TYPES,
   DEFAULT_FORM_SALE,
@@ -23,7 +24,10 @@ import {
   methodConfirmation,
   uid,
   type Block,
+  type BlockCondition,
+  type BlockConditions,
   type BlockType,
+  type ConditionOperator,
   type Coupon,
   type CouponKind,
   type CouponShippingDiscountKind,
@@ -75,6 +79,191 @@ export function MoneyInput({
       }
       className={inputCls}
     />
+  );
+}
+
+// ------------------------------------------------------- conditional logic
+const condSelectCls =
+  "rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-sm";
+
+/**
+ * CONDITIONAL LOGIC editor (P0-8, audit §3): every block's properties
+ * carry this section: "Show when ALL/ANY of these are true", + Add
+ * condition. Sources are the form's OTHER answer-bearing blocks (never
+ * the block itself), operators come from the shared engine
+ * (lib/conditions.ts) for the source's type, and choice sources offer
+ * their options as the compare value. Save validation blocks
+ * self-reference, loops, deleted sources, and stale values; the rows
+ * here still render those states readably so the seller can fix them.
+ */
+export function ConditionsEditor({
+  block,
+  blocks,
+  update,
+}: {
+  block: Block;
+  blocks: Block[];
+  update: (id: string, patch: Partial<Block>) => void;
+}) {
+  const sources = blocks.filter(
+    (b) => b.id !== block.id && conditionSourceKind(b) != null,
+  );
+  const set = block.conditions ?? null;
+  const rows: BlockCondition[] = set?.conditions ?? [];
+
+  function saveRows(nextRows: BlockCondition[], combine: BlockConditions["combine"] = set?.combine ?? "all") {
+    update(block.id, {
+      conditions: nextRows.length === 0 ? null : { combine, conditions: nextRows },
+    });
+  }
+  function addCondition() {
+    const source = sources[0];
+    if (!source) return;
+    const kind = conditionSourceKind(source);
+    if (!kind) return;
+    saveRows([
+      ...rows,
+      { source_id: source.id, operator: CONDITION_OPERATORS[kind][0].value, value: "" },
+    ]);
+  }
+  function patchRow(idx: number, patch: Partial<BlockCondition>) {
+    saveRows(rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  }
+  function changeSource(idx: number, sourceId: string) {
+    const source = blocks.find((b) => b.id === sourceId);
+    const kind = source ? conditionSourceKind(source) : null;
+    if (!source || !kind) return;
+    patchRow(idx, {
+      source_id: sourceId,
+      operator: CONDITION_OPERATORS[kind][0].value,
+      value: "",
+    });
+  }
+
+  return (
+    <div className="mt-4 border-t border-neutral-200 pt-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+        Conditional logic
+      </p>
+      {sources.length === 0 && rows.length === 0 ? (
+        <p className="mt-1 text-xs text-neutral-500">
+          Conditions check another field&apos;s answer. Add a question or a
+          confirmation block to this form first.
+        </p>
+      ) : (
+        <>
+          {rows.length > 0 && (
+            <label className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+              Show when
+              <select
+                value={set?.combine ?? "all"}
+                onChange={(e) =>
+                  saveRows(rows, e.target.value as BlockConditions["combine"])
+                }
+                className={condSelectCls}
+              >
+                <option value="all">ALL</option>
+                <option value="any">ANY</option>
+              </select>
+              of these are true
+            </label>
+          )}
+          {rows.map((row, idx) => {
+            const source = blocks.find((b) => b.id === row.source_id);
+            const kind = source ? conditionSourceKind(source) : null;
+            const specs = kind ? CONDITION_OPERATORS[kind] : [];
+            const spec = specs.find((s) => s.value === row.operator) ?? null;
+            const sourceOptions = (source?.options ?? []).filter(Boolean);
+            const sourceInList = sources.some((b) => b.id === row.source_id);
+            return (
+              <div key={idx} className="mt-2 flex flex-wrap items-center gap-2">
+                <select
+                  value={row.source_id}
+                  onChange={(e) => changeSource(idx, e.target.value)}
+                  className={condSelectCls}
+                  aria-label="Condition field"
+                >
+                  {!source && <option value={row.source_id}>(deleted field)</option>}
+                  {source && !sourceInList && (
+                    <option value={row.source_id}>
+                      {source.label?.trim() || BLOCK_LABELS[source.type]} (this block)
+                    </option>
+                  )}
+                  {sources.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label?.trim() || BLOCK_LABELS[b.type]}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={row.operator}
+                  onChange={(e) =>
+                    patchRow(idx, { operator: e.target.value as ConditionOperator })
+                  }
+                  className={condSelectCls}
+                  aria-label="Condition operator"
+                >
+                  {specs.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                  {!spec && <option value={row.operator}>{row.operator}</option>}
+                </select>
+                {spec?.needsValue &&
+                  (sourceOptions.length > 0 ? (
+                    <select
+                      value={row.value ?? ""}
+                      onChange={(e) => patchRow(idx, { value: e.target.value })}
+                      className={condSelectCls}
+                      aria-label="Condition value"
+                    >
+                      <option value="">Choose...</option>
+                      {sourceOptions.map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
+                      {row.value && !sourceOptions.includes(row.value) && (
+                        <option value={row.value}>{row.value} (removed)</option>
+                      )}
+                    </select>
+                  ) : (
+                    <input
+                      type={kind === "number" ? "number" : "text"}
+                      value={row.value ?? ""}
+                      onChange={(e) => patchRow(idx, { value: e.target.value })}
+                      placeholder="Value"
+                      className={`${condSelectCls} w-36`}
+                      aria-label="Condition value"
+                    />
+                  ))}
+                <button
+                  onClick={() => saveRows(rows.filter((_, i) => i !== idx))}
+                  className="px-1 text-sm font-medium text-red-600"
+                >
+                  Remove
+                </button>
+              </div>
+            );
+          })}
+          <button
+            onClick={addCondition}
+            disabled={sources.length === 0}
+            className="mt-2 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-neutral-100 disabled:opacity-50"
+          >
+            + Add condition
+          </button>
+          {rows.length > 0 && (
+            <p className="mt-1 text-xs text-neutral-500">
+              While the conditions don&apos;t pass, this block is hidden: buyers
+              aren&apos;t asked for it, it isn&apos;t required, and its answer
+              doesn&apos;t count.
+            </p>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -354,6 +543,8 @@ export function BlocksEditor({
             {block.type === "coupon" && (
               <p className="mt-2 text-sm text-neutral-500">Lets buyers enter a discount code (codes are managed in the Coupons section).</p>
             )}
+
+            <ConditionsEditor block={block} blocks={blocks} update={update} />
           </div>
         ))}
       </div>

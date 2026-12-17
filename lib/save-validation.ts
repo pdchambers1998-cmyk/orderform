@@ -1,4 +1,5 @@
 import type { Block, Coupon, FormSale } from "@/lib/types";
+import { conditionIssues } from "@/lib/conditions";
 
 /**
  * Save validation for the form builder (P0-2, BACKEND-PARITY.md).
@@ -298,6 +299,17 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
       );
   }
   group("coupons", "Review the coupons.", "builder-coupons", couponMessages);
+
+  // ---------------------------------------------------------- conditional logic
+  // P0-8: conditions that can never work as configured (deleted source,
+  // self-reference, reference loop, wrong operator, missing compare
+  // value, stale choice) block the save; the engine itself degrades
+  // them to "not met" if a form like that ever reaches a buyer.
+  const condMessages = conditionIssues(
+    input.blocks,
+    (b) => b.label?.trim() || b.heading?.trim() || b.type,
+  ).map((i) => i.message);
+  group("conditions", "Review the conditional logic.", "builder-blocks", condMessages);
 
   return groups;
 }

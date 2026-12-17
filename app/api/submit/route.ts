@@ -11,6 +11,7 @@ import {
   type CouponAdjustResult,
 } from "@/lib/coupons";
 import { applyOrderCoupons, loadCouponHistory } from "@/lib/coupons-server";
+import { effectiveAnswers, visibleBlockIds } from "@/lib/conditions";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
 import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 
@@ -102,11 +103,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "This form is not open or does not exist." }, { status: 404 });
   }
   const typedForm = form as EzForm;
-  const blockTypes = new Set(typedForm.blocks.map((b) => b.type));
 
   // Validate required field blocks and the address block.
   const answers = body.answers ?? {};
+  // Conditional visibility (P0-8): the shared engine decides which
+  // blocks are shown for THESE submitted answers. A hidden block is
+  // skipped entirely: no required check, no consent check, and (via
+  // effectiveAnswers below) its answer is not stored. This is the
+  // authoritative half of the rule; the renderers run the same engine
+  // so a buyer is never shown a field the server would reject them for.
+  const visibleIds = visibleBlockIds(typedForm.blocks, answers);
   for (const block of typedForm.blocks) {
+    if (!visibleIds.has(block.id)) continue;
     // Consent blocks: the client sends "yes" only when the box is checked.
     if (block.type === "confirmation") {
       if (answers[block.id] !== "yes") {
@@ -131,7 +139,8 @@ export async function POST(req: Request) {
       );
     }
   }
-  if (blockTypes.has("address")) {
+  const addressBlock = typedForm.blocks.find((b) => b.type === "address");
+  if (addressBlock && visibleIds.has(addressBlock.id)) {
     const addr = body.address ?? {};
     for (const key of ["name", "line1", "city", "postal", "country"]) {
       if (!String(addr[key] ?? "").trim()) {
@@ -160,9 +169,15 @@ export async function POST(req: Request) {
     paymentMethodPublished,
   );
   const payLater = Boolean(typedForm.settings?.request_payment_later);
+  // Conditional visibility (P0-8): a hidden payment block asks for no
+  // method, and a hidden proof block requires no upload. A proof block
+  // that is absent entirely keeps the historical behavior (proofVisible
+  // stays true), so only the present-but-hidden case changes anything.
+  const paymentVisible = !paymentBlock || visibleIds.has(paymentBlock.id);
+  const proofVisible = !proofBlock || visibleIds.has(proofBlock.id);
   let chosenMethod: PaymentMethod | null = null;
   const paymentVerification = (body.payment_verification ?? "").trim();
-  if (paymentMethods.length > 0) {
+  if (paymentMethods.length > 0 && paymentVisible) {
     chosenMethod =
       paymentMethods.find((m) => m.id === body.payment_method_id) ?? null;
     if (!chosenMethod) {
@@ -179,14 +194,19 @@ export async function POST(req: Request) {
             { status: 400 },
           );
         }
-      } else if (!body.payment_proof_url) {
+      } else if (proofVisible && !body.payment_proof_url) {
         return NextResponse.json(
           { error: "Please upload your payment proof." },
           { status: 400 },
         );
       }
     }
-  } else if (!payLater && proofBlock?.required && !body.payment_proof_url) {
+  } else if (
+    !payLater &&
+    proofBlock?.required &&
+    visibleIds.has(proofBlock.id) &&
+    !body.payment_proof_url
+  ) {
     return NextResponse.json(
       { error: "Please upload your payment proof." },
       { status: 400 },
@@ -346,7 +366,8 @@ export async function POST(req: Request) {
     buyer_contact: buyerContact.slice(0, 200),
     buyer_notes: body.buyer_notes?.slice(0, 2000) ?? null,
     address: body.address ?? null,
-    answers,
+    // Hidden blocks' answers do not count (P0-8): they are not stored.
+    answers: effectiveAnswers(typedForm.blocks, answers),
     shipping_option_id: shippingOption?.id ?? null,
     shipping_name: shippingOption?.name ?? null,
     payment_proof_url: body.payment_proof_url ?? null,

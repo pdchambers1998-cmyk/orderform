@@ -11,6 +11,7 @@ import {
   type PricedLine,
 } from "@/lib/pricing";
 import { MAX_COUPON_CODES } from "@/lib/coupons";
+import { effectiveAnswers, visibleBlockIds } from "@/lib/conditions";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
@@ -285,6 +286,15 @@ export default function PublicOrderForm({
     ? paymentAdjustmentSummary(selectedMethod, paymentAdjCents)
     : null;
   const moq = form.settings?.moq ?? 0;
+
+  // Conditional visibility (P0-8): the shared engine decides which
+  // blocks show for the current answers. Hidden blocks render nothing,
+  // skip validation, and their answers are pruned from the submit
+  // payload (effectiveAnswers); the server re-runs the same engine.
+  const visibleIds = useMemo(
+    () => visibleBlockIds(form.blocks, answers),
+    [form.blocks, answers],
+  );
 
   const draftShape: DraftShape = useMemo(
     () => ({
@@ -567,6 +577,7 @@ export default function PublicOrderForm({
     const push = (key: string, label: string, message: string) =>
       errs.push({ key, label, message });
     for (const block of form.blocks) {
+      if (!visibleIds.has(block.id)) continue; // hidden blocks never trap the buyer
       switch (block.type) {
         case "products":
           if (items.length === 0)
@@ -672,7 +683,7 @@ export default function PublicOrderForm({
           buyer_contact: buyerContact.trim(),
           buyer_notes: buyerNotes.trim() || null,
           address: form.blocks.some((b) => b.type === "address") ? address : null,
-          answers,
+          answers: effectiveAnswers(form.blocks, answers),
           items,
           shipping_option_id: shippingId,
           coupon_codes:
@@ -1315,7 +1326,7 @@ export default function PublicOrderForm({
         </div>
       )}
 
-      {form.blocks.map((block) => renderBlock(block))}
+      {form.blocks.map((block) => (visibleIds.has(block.id) ? renderBlock(block) : null))}
 
       <div className="rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
         <dl className="space-y-1 text-sm">

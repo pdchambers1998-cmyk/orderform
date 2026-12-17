@@ -11,6 +11,7 @@ import {
   type PricedLine,
 } from "@/lib/pricing";
 import { MAX_COUPON_CODES } from "@/lib/coupons";
+import { effectiveAnswers, visibleBlockIds } from "@/lib/conditions";
 import { isManifestTheme, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
   FieldError,
@@ -181,6 +182,15 @@ export default function CheckoutForm({
   const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
   const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
 
+  // Conditional visibility (P0-8): the shared engine decides which
+  // blocks show for the current answers, exactly as in the group-buy
+  // renderer and the submit route. Hidden blocks render nothing, skip
+  // validation, and their answers are pruned from the submit payload.
+  const visibleIds = useMemo(
+    () => visibleBlockIds(form.blocks, answers),
+    [form.blocks, answers],
+  );
+
   const fingerprint = useMemo(
     () => computeFingerprint(items, shippingId),
     [items, shippingId],
@@ -349,6 +359,7 @@ export default function CheckoutForm({
       errs.push({ key, label, message });
     if (items.length === 0) push("cart", "Your cart", "Your cart is empty.");
     for (const block of form.blocks) {
+      if (!visibleIds.has(block.id)) continue; // hidden blocks never trap the buyer
       switch (block.type) {
         case "form_header":
         case "products":
@@ -452,7 +463,7 @@ export default function CheckoutForm({
           buyer_contact: buyerContact.trim(),
           buyer_notes: buyerNotes.trim() || null,
           address: form.blocks.some((b) => b.type === "address") ? address : null,
-          answers,
+          answers: effectiveAnswers(form.blocks, answers),
           items,
           shipping_option_id: shippingId,
           coupon_codes:
@@ -945,7 +956,7 @@ export default function CheckoutForm({
         <FieldError message={fieldErrors.cart} />
       </section>
 
-      {form.blocks.map((block) => renderBlock(block))}
+      {form.blocks.map((block) => (visibleIds.has(block.id) ? renderBlock(block) : null))}
 
       <div className="rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
         <dl className="space-y-1 text-sm">

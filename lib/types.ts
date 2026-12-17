@@ -259,9 +259,57 @@ export function methodConfirmation(m: PaymentMethod): "hash" | "screenshot" {
   return "screenshot";
 }
 
+// ------------------------------------------------------- conditional logic
+/**
+ * Conditional logic (P0-8, BACKEND-PARITY.md item 8; audit §3): a block
+ * may carry "Show when ALL/ANY of these are true" conditions on OTHER
+ * blocks' answers. The operator vocabulary is fixed here; which
+ * operators fit which source field type, and how they evaluate, live in
+ * lib/conditions.ts (the one shared engine: builder, both renderers,
+ * preview, and the submit route all use it).
+ */
+export type ConditionOperator =
+  // text sources
+  | "equals"
+  | "not_equals"
+  | "contains"
+  | "starts_with"
+  | "ends_with"
+  // single-choice sources
+  | "is"
+  | "is_not"
+  // multi-choice sources
+  | "includes_any"
+  // number sources (equals / not_equals above are shared)
+  | "greater_than"
+  | "less_than"
+  | "greater_or_equal"
+  | "less_or_equal"
+  // any value-bearing source
+  | "is_empty"
+  | "is_not_empty"
+  // confirmation (toggle) sources
+  | "is_checked"
+  | "is_not_checked";
+
+/** One condition: the source block's answer, an operator, a compare value. */
+export interface BlockCondition {
+  source_id: string; // id of another block on the same form
+  operator: ConditionOperator;
+  /** Comparison value; absent for value-less operators (is_empty, is_checked, ...). */
+  value?: string;
+}
+
+export interface BlockConditions {
+  combine: "all" | "any"; // "Show when ALL/ANY of these are true"
+  conditions: BlockCondition[];
+}
+
 export interface Block {
   id: string;
   type: BlockType;
+  /** Conditional visibility (P0-8); absent/null/empty = always shown. */
+  conditions?: BlockConditions | null;
   // field blocks
   label?: string;
   required?: boolean;
