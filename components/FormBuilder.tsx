@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import {
@@ -34,6 +34,8 @@ import {
   type ShippingOption,
 } from "@/lib/types";
 import { writePreviewSnapshot, type PreviewSnapshot } from "@/lib/preview";
+import { validateFormSave, type SaveIssueGroup } from "@/lib/save-validation";
+import { SaveIssuesAlert, SaveStatePill } from "@/components/save-ux";
 
 interface CollaboratorRow {
   id: string;
@@ -92,6 +94,138 @@ export default function FormBuilder({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [saveIssues, setSaveIssues] = useState<SaveIssueGroup[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+
+  // -------------------------------------------- save state (P0-2, no autosave)
+  // EZFormz semantics: changes are saved ONLY when the seller clicks Save.
+  // Dirty = the current document differs from the last saved (or initial)
+  // signature. The baseline is the signature of the state as it was when
+  // the last save succeeded, so post-save the pill reads "Saved" even
+  // though the save writes normalized values (trimmed names, dropped
+  // blank coupon rows) that differ slightly from the in-memory drafts.
+  function docSignature(d: {
+    title: string;
+    slug: string;
+    description: string;
+    status: string;
+    blocks: Block[];
+    theme: FormTheme;
+    settings: FormSettings;
+    products: ProductDraft[];
+    shipping: ShippingDraft[];
+    coupons: CouponDraft[];
+    promotions: PromoDraft[];
+  }): string {
+    return JSON.stringify({
+      title: d.title,
+      slug: d.slug,
+      description: d.description,
+      status: d.status,
+      blocks: d.blocks,
+      theme: d.theme,
+      settings: d.settings,
+      products: d.products,
+      shipping: d.shipping,
+      coupons: d.coupons,
+      promotions: d.promotions,
+    });
+  }
+  const currentDoc = {
+    title, slug, description, status, blocks, theme, settings,
+    products, shipping, coupons, promotions,
+  };
+  const currentSignature = docSignature(currentDoc);
+  const savedSignatureRef = useRef<string | null>(null);
+  if (savedSignatureRef.current === null) savedSignatureRef.current = currentSignature;
+  // A brand-new form is always "unsaved" until its first save creates it.
+  const dirty = !initialForm || currentSignature !== savedSignatureRef.current;
+
+  useEffect(() => {
+    if (dirty) setSavedNote(null);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (saveIssues.length) alertRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [saveIssues]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  function jumpToSection(anchor: string) {
+    document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // ------------------------------------------------------------- undo history
+  // In-memory snapshot stack over the collection state (blocks, products,
+  // shipping, coupons, promotions). Every tracked setter records the
+  // pre-change snapshot (bursts within 500 ms coalesce into one entry, so
+  // typing does not flood the stack). Covers block add/delete/reorder and
+  // product delete, plus every other edit made through those setters.
+  // Title/theme/settings edits are not tracked (see PARITY P0-2 report).
+  interface HistorySnapshot {
+    blocks: Block[];
+    products: ProductDraft[];
+    shipping: ShippingDraft[];
+    coupons: CouponDraft[];
+    promotions: PromoDraft[];
+  }
+  const historyRef = useRef<HistorySnapshot[]>([]);
+  const lastHistoryPushRef = useRef(0);
+  const [historyDepth, setHistoryDepth] = useState(0);
+
+  function pushHistory() {
+    const now = Date.now();
+    if (now - lastHistoryPushRef.current < 500) return;
+    lastHistoryPushRef.current = now;
+    historyRef.current.push({ blocks, products, shipping, coupons, promotions });
+    if (historyRef.current.length > 50) historyRef.current.shift();
+    setHistoryDepth(historyRef.current.length);
+  }
+
+  function setBlocksTracked(next: Block[]) {
+    if (JSON.stringify(next) === JSON.stringify(blocks)) return;
+    pushHistory();
+    setBlocks(next);
+  }
+  function setProductsTracked(next: ProductDraft[]) {
+    if (JSON.stringify(next) === JSON.stringify(products)) return;
+    pushHistory();
+    setProducts(next);
+  }
+  function setShippingTracked(next: ShippingDraft[]) {
+    if (JSON.stringify(next) === JSON.stringify(shipping)) return;
+    pushHistory();
+    setShipping(next);
+  }
+  function setCouponsTracked(next: CouponDraft[]) {
+    if (JSON.stringify(next) === JSON.stringify(coupons)) return;
+    pushHistory();
+    setCoupons(next);
+  }
+  function setPromotionsTracked(next: PromoDraft[]) {
+    if (JSON.stringify(next) === JSON.stringify(promotions)) return;
+    pushHistory();
+    setPromotions(next);
+  }
+
+  function onUndo() {
+    const snap = historyRef.current.pop();
+    if (!snap) return;
+    setHistoryDepth(historyRef.current.length);
+    // The restore itself must not be recorded as a fresh edit.
+    lastHistoryPushRef.current = Date.now();
+    setBlocks(snap.blocks);
+    setProducts(snap.products);
+    setShipping(snap.shipping);
+    setCoupons(snap.coupons);
+    setPromotions(snap.promotions);
+    setToast("Undone");
+  }
 
   useEffect(() => {
     if (!initialForm) return;
@@ -137,12 +271,13 @@ export default function FormBuilder({
     setError(null);
     setSavedNote(null);
     const finalSlug = slugify(slug || title);
-    if (!title.trim()) return setError("Give the form a title.");
-    if (!finalSlug) return setError("The form needs a valid link slug.");
-    if (!blocks.some((b) => b.type === "products"))
-      return setError("Add a Product list block so buyers can order.");
-    if (!blocks.some((b) => b.type === "customer_info"))
-      return setError("Add a Customer info block so you know who ordered.");
+    // Save validation (P0-2): a blocked save writes nothing and lists the
+    // problems in the alert area, EZFormz style. This replaces the old
+    // behavior of silently dropping blank-named rows and clamping
+    // negative prices to 0.
+    const issues = validateFormSave({ title, slug: finalSlug, blocks, products, shipping });
+    setSaveIssues(issues);
+    if (issues.length) return;
     setBusy(true);
     try {
       const targetStatus = newStatus ?? status;
@@ -246,6 +381,10 @@ export default function FormBuilder({
         }),
         initialPromotions ?? [],
       );
+
+      // The save landed: the current state (with the target status) is
+      // the new clean baseline for the save-state pill.
+      savedSignatureRef.current = docSignature({ ...currentDoc, status: targetStatus });
 
       if (initialForm) {
         setSavedNote("Saved.");
@@ -423,7 +562,49 @@ export default function FormBuilder({
 
   return (
     <div className="space-y-8">
-      <section className={sectionCls}>
+      <div className="sticky top-0 z-30 flex flex-wrap items-center gap-3 rounded-xl bg-white/95 p-3 shadow-sm backdrop-blur">
+        <SaveStatePill state={busy ? "saving" : dirty ? "dirty" : "saved"} />
+        <span className="text-xs text-neutral-500">
+          Changes are saved only when you click Save changes.
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            onClick={onUndo}
+            disabled={busy || historyDepth === 0}
+            title={
+              busy && historyDepth > 0
+                ? "Resolve Save before using editor Undo"
+                : "Undo the last edit"
+            }
+            className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50"
+          >
+            ↶ Undo
+          </button>
+          <button
+            onClick={() => onSave()}
+            disabled={busy || !dirty}
+            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            {busy ? "Saving…" : initialForm ? "Save changes" : "Create form (draft)"}
+          </button>
+        </div>
+      </div>
+
+      {saveIssues.length > 0 && (
+        <div ref={alertRef} className="scroll-mt-28">
+          <SaveIssuesAlert groups={saveIssues} onJump={jumpToSection} />
+        </div>
+      )}
+      {error && !saveIssues.length && (
+        <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>
+      )}
+      {toast && (
+        <div className="fixed right-4 top-4 z-50 rounded-lg bg-sky-100 px-4 py-2 text-sm font-medium text-sky-900 shadow">
+          {toast}
+        </div>
+      )}
+
+      <section id="builder-form-details" className={`${sectionCls} scroll-mt-28`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-semibold">Form details</h2>
           <span
@@ -570,11 +751,17 @@ export default function FormBuilder({
         </div>
       </section>
 
-      <BlocksEditor blocks={blocks} setBlocks={setBlocks} />
-      <ProductsEditor userId={userId} products={products} setProducts={setProducts} onError={setError} />
-      <ShippingEditor options={shipping} setOptions={setShipping} />
-      <CouponsEditor coupons={coupons} setCoupons={setCoupons} />
-      <PromotionsEditor promotions={promotions} setPromotions={setPromotions} products={products} />
+      <div id="builder-blocks" className="scroll-mt-28">
+        <BlocksEditor blocks={blocks} setBlocks={setBlocksTracked} />
+      </div>
+      <div id="builder-products" className="scroll-mt-28">
+        <ProductsEditor userId={userId} products={products} setProducts={setProductsTracked} onError={setError} />
+      </div>
+      <div id="builder-shipping" className="scroll-mt-28">
+        <ShippingEditor options={shipping} setOptions={setShippingTracked} />
+      </div>
+      <CouponsEditor coupons={coupons} setCoupons={setCouponsTracked} />
+      <PromotionsEditor promotions={promotions} setPromotions={setPromotionsTracked} products={products} />
       <ThemeEditor theme={theme} setTheme={setTheme} userId={userId} onError={setError} />
 
       <section className={sectionCls}>
@@ -672,16 +859,15 @@ export default function FormBuilder({
         </section>
       )}
 
-      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {savedNote && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{savedNote}</p>}
 
       <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={() => onSave()}
-          disabled={busy}
+          disabled={busy || !dirty}
           className="rounded-xl bg-emerald-600 px-5 py-2.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
         >
-          {busy ? "Saving..." : initialForm ? "Save changes" : "Create form (draft)"}
+          {busy ? "Saving…" : initialForm ? "Save changes" : "Create form (draft)"}
         </button>
         {initialForm ? (
           <button
