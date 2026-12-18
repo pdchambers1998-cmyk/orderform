@@ -142,6 +142,25 @@ export default function BlockPreview({
     }
     case "moq_progress": {
       const moq = settings.moq ?? 0;
+      // Launch-test fix #8: with no MOQ set there is no "0 / 0" dead
+      // bar - the preview explains where the block's public content
+      // comes from (per-product Sold goals) instead.
+      if (moq <= 0) {
+        const goalProducts = ctx.products.filter(
+          (p) => p.sold_goal != null && p.sold_goal > 0 && (p.name ?? "").trim(),
+        );
+        return (
+          <div>
+            <p className="text-sm font-medium">{block.heading || "Group Buy Progress"}</p>
+            <p className="mt-2 text-xs text-neutral-500">
+              {block.text ||
+                (goalProducts.length > 0
+                  ? `No minimum order. On the public page this section lists each Sold goal product's progress (${goalProducts.map((p) => `${p.name} - goal ${p.sold_goal}`).join(", ")}).`
+                  : "No minimum order, and no products have a Sold goal yet. Set a minimum order in this panel, or turn on Sold goal for a product, and buyers see its progress here.")}
+            </p>
+          </div>
+        );
+      }
       return (
         <div>
           <div className="flex justify-between text-sm font-medium">
@@ -152,7 +171,7 @@ export default function BlockPreview({
             <div className="h-full w-0 rounded-full bg-emerald-600" />
           </div>
           <p className="mt-2 text-xs text-neutral-500">
-            {block.text || (moq > 0 ? `Add ${moq} more items to order.` : "Set an MOQ in the panel and this bar tracks the buyer's cart.")}
+            {block.text || `Add ${moq} more items to order.`}
           </p>
         </div>
       );

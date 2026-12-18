@@ -82,6 +82,7 @@ import {
   methodConfirmation,
   paymentMethodPublished,
   productImages,
+  verificationLabelFor,
   resolveProductDisplay,
   sortProductsTagsFirst,
   unitPriceFor,
@@ -1000,19 +1001,24 @@ export default function PublicOrderForm({
                 push("payment_method", "Payment method", "Please choose a payment method.");
             } else if (paymentLimitErr) {
               push("payment_method", "Payment method", paymentLimitErr);
-            } else if (selectedConfirmation === "hash" && selectedMethod.verification_label) {
+            } else if (selectedConfirmation === "hash") {
+              // Launch-test fix #29: a hash method requires its TXID
+              // whether or not the seller set a custom label; the
+              // effective label (custom or the platform default) names
+              // the field in messages.
+              const vLabel = verificationLabelFor(selectedMethod);
               if (!payLater && !verification.trim())
                 push(
                   "payment_verification",
-                  selectedMethod.verification_label,
-                  `${selectedMethod.verification_label} is required.`,
+                  vLabel,
+                  `${vLabel} is required.`,
                 );
               else if (verification.trim()) {
                 // Fix 1 (FIXES.md): shared TXID format check; the
                 // server repeats it authoritatively at submit.
                 const err = validatePaymentVerification(selectedMethod, verification);
                 if (err)
-                  push("payment_verification", selectedMethod.verification_label, err);
+                  push("payment_verification", vLabel, err);
               }
             }
           }
@@ -1234,7 +1240,7 @@ export default function PublicOrderForm({
     return (
       <div className={cardCls} style={cardStyle}>
         <p className="text-4xl">✅</p>
-        <h2 className="mt-3 text-xl font-bold">Order placed</h2>
+        <h2 className="mt-3 text-xl font-bold">{form.settings?.thank_you_heading || "Order placed"}</h2>
         {placedInfo?.orderNumber && (
           <p className="mt-1 text-lg font-bold" style={{ color: accent }}>
             Order {formatOrderNumber(placedInfo.orderNumber)}

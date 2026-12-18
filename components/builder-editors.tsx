@@ -1814,6 +1814,10 @@ export function PaymentMethodsEditor({
   onSaveToAccount?: (m: PaymentMethod) => void;
 }) {
   const [savedPick, setSavedPick] = useState("");
+  // Launch-test fix #11: when a type change flips how buyers confirm
+  // the method (hash <-> screenshot), the seller gets a one-line note
+  // under that method instead of the mode changing silently.
+  const [confirmNotes, setConfirmNotes] = useState<Record<string, string>>({});
   function update(idx: number, patch: Partial<PaymentMethod>) {
     onChange(methods.map((m, i) => (i === idx ? { ...m, ...patch } : m)));
   }
@@ -1824,6 +1828,17 @@ export function PaymentMethodsEditor({
     // Keep the label in sync until the seller names the method themselves.
     if (type !== "custom" && (!m.label.trim() || m.label === prevTypeLabel)) {
       patch.label = PAYMENT_METHOD_TYPES.find((t) => t.value === type)?.label ?? m.label;
+    }
+    const before = methodConfirmation(m);
+    const after = methodConfirmation({ ...m, ...patch });
+    if (before !== after) {
+      setConfirmNotes((prev) => ({
+        ...prev,
+        [m.id]:
+          after === "hash"
+            ? "Heads up: with this type, buyers confirm payment with a transaction hash / TXID (required) instead of a screenshot upload."
+            : "Heads up: with this type, buyers confirm payment with a screenshot upload (required) instead of a transaction hash / TXID.",
+      }));
     }
     update(idx, patch);
   }
@@ -1937,10 +1952,18 @@ export function PaymentMethodsEditor({
               </label>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <label className={labelCls}>
-                Network (optional)
-                <input value={m.network ?? ""} onChange={(e) => update(idx, { network: e.target.value })} className={inputCls} placeholder="Ethereum" />
-              </label>
+              {/* Launch-test fix #16: the Network field only means
+                  anything for crypto methods; other types do not show
+                  it (its "Ethereum" placeholder misled sellers into
+                  filling it in for Cash App / Venmo / Zelle). A legacy
+                  non-crypto method that already carries a network
+                  keeps the field so the value stays editable. */}
+              {(m.type === "crypto" || Boolean(m.network?.trim())) && (
+                <label className={labelCls}>
+                  Network (optional)
+                  <input value={m.network ?? ""} onChange={(e) => update(idx, { network: e.target.value })} className={inputCls} placeholder="Ethereum" />
+                </label>
+              )}
               <label className={labelCls}>
                 Logo
                 <select
@@ -2010,7 +2033,14 @@ export function PaymentMethodsEditor({
               Confirmation
               <select
                 value={methodConfirmation(m)}
-                onChange={(e) => update(idx, { confirmation: e.target.value as PaymentMethod["confirmation"] })}
+                onChange={(e) => {
+                  setConfirmNotes((prev) => {
+                    const next = { ...prev };
+                    delete next[m.id];
+                    return next;
+                  });
+                  update(idx, { confirmation: e.target.value as PaymentMethod["confirmation"] });
+                }}
                 className={inputCls}
               >
                 <option value="hash">Transaction hash / TXID</option>
@@ -2021,6 +2051,11 @@ export function PaymentMethodsEditor({
                   ? "The verification field above is required; the payment proof upload becomes optional for this method."
                   : "A payment proof screenshot becomes required (the upload card names this method); the verification field above becomes optional."}
               </span>
+              {confirmNotes[m.id] && (
+                <span className="mt-1 block rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">
+                  {confirmNotes[m.id]}
+                </span>
+              )}
             </label>
             <div className="mt-3 rounded-lg bg-neutral-50 p-3">
               <p className="text-sm font-medium">Limits &amp; payment adjustment</p>
@@ -2160,7 +2195,8 @@ function VariantRowEditor({
     }`;
 
   return (
-    <div className="rounded-lg border border-neutral-200 p-3">
+    <div className="overflow-x-auto rounded-lg border border-neutral-200">
+      <div className="min-w-[560px] p-3">
       <div className="grid gap-2 sm:grid-cols-[1fr_130px_auto] sm:items-end">
         <label className={labelCls}>
           Variant name
@@ -2453,6 +2489,7 @@ function VariantRowEditor({
           </label>
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -2705,6 +2742,22 @@ export function ProductsEditor({
       pricing_tiers: [...p.pricing_tiers, { min_qty: 5, price_cents: p.price_cents } as PricingTier],
     });
   }
+  // A fresh product starts blank (launch-test fix #2): empty name and
+  // description, no label/badge, no variants or tiers, unlimited stock,
+  // and the Sold goal OFF. (The sample-looking values in the launch
+  // log were this editor's old placeholders, now neutral.)
+  function addProduct() {
+    setProducts([
+      ...products,
+      {
+        name: "", description: "", image_url: "", image_urls: [], label: "", category: "",
+        price_cents: 0, compare_at_cents: null, sale_price_cents: null,
+        sale_ends_at: null, variants: [], pricing_tiers: [],
+        stock_quantity: null, sort_order: products.length, is_active: true,
+        volume_size: "", links: [], tags: [], sold_goal: null,
+      },
+    ]);
+  }
   async function uploadPhoto(idx: number, file: File) {
     const supabase = getBrowserSupabase();
     if (!supabase) return;
@@ -2729,21 +2782,7 @@ export function ProductsEditor({
     <section className={sectionCls}>
       <div className="flex items-center justify-between">
         <h2 className="font-semibold">Products</h2>
-        <button
-          onClick={() =>
-            setProducts([
-              ...products,
-              {
-                name: "", description: "", image_url: "", image_urls: [], label: "", category: "",
-                price_cents: 0, compare_at_cents: null, sale_price_cents: null,
-                sale_ends_at: null, variants: [], pricing_tiers: [],
-                stock_quantity: null, sort_order: products.length, is_active: true,
-                volume_size: "", links: [], tags: [], sold_goal: null,
-              },
-            ])
-          }
-          className={addBtnCls}
-        >
+        <button onClick={addProduct} className={addBtnCls}>
           Add product
         </button>
       </div>
@@ -2759,11 +2798,11 @@ export function ProductsEditor({
             <div className="grid gap-3 sm:grid-cols-2">
               <label className={labelCls}>
                 Name
-                <input value={p.name} onChange={(e) => update(idx, { name: e.target.value })} className={inputCls} placeholder="KLOW 80 kit" />
+                <input value={p.name} onChange={(e) => update(idx, { name: e.target.value })} className={inputCls} placeholder="Product name" />
               </label>
               <label className={labelCls}>
                 Label / badge (optional)
-                <input value={p.label ?? ""} onChange={(e) => update(idx, { label: e.target.value })} className={inputCls} placeholder="Best seller" />
+                <input value={p.label ?? ""} onChange={(e) => update(idx, { label: e.target.value })} className={inputCls} placeholder="e.g. New arrival" />
               </label>
             </div>
             <label className={`${labelCls} mt-3`}>
@@ -2824,15 +2863,15 @@ export function ProductsEditor({
               </p>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <label className={labelCls}>
+              <label className={`${labelCls} min-w-0`}>
                 Price (USD)
                 <MoneyInput cents={p.price_cents} onChange={(c) => update(idx, { price_cents: c ?? 0 })} />
               </label>
-              <label className={labelCls}>
+              <label className={`${labelCls} min-w-0`}>
                 Sale price (optional)
                 <MoneyInput cents={p.sale_price_cents} onChange={(c) => update(idx, { sale_price_cents: c })} placeholder="No sale" />
               </label>
-              <label className={labelCls}>
+              <label className={`${labelCls} min-w-0`}>
                 Compare-at price (the struck-through &quot;was&quot;)
                 <MoneyInput cents={p.compare_at_cents} onChange={(c) => update(idx, { compare_at_cents: c })} placeholder="None" />
               </label>
@@ -2870,16 +2909,38 @@ export function ProductsEditor({
               <div className="mt-2 space-y-2">
                 {(p.image_urls ?? (p.image_url ? [p.image_url] : [])).map((url, imgIdx, arr) => (
                   <div key={imgIdx} className="flex items-center gap-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={url} alt="" className="h-10 w-10 shrink-0 rounded object-cover" />
+                    {url.trim() ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={url} alt="" className="h-10 w-10 shrink-0 rounded object-cover" />
+                    ) : (
+                      // Launch-test fix #3: an empty slot is a neutral
+                      // placeholder, never a broken-image icon.
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-neutral-100 text-[10px] font-medium text-neutral-400">
+                        No image
+                      </span>
+                    )}
                     <input
                       value={url}
                       onChange={(e) => {
                         const urls = arr.map((u, j) => (j === imgIdx ? e.target.value : u));
                         update(idx, { image_urls: urls, image_url: urls[0] ?? null });
                       }}
-                      className={inputCls}
+                      className={`${inputCls} min-w-0 flex-1`}
+                      placeholder="Paste an image URL"
+                      aria-label={`Photo ${imgIdx + 1} image URL`}
+                      title={url || "Paste an image URL"}
                     />
+                    <button
+                      type="button"
+                      onClick={(e) =>
+                        (
+                          e.currentTarget.parentElement?.querySelector("input") as HTMLInputElement | null
+                        )?.blur()
+                      }
+                      className="shrink-0 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-sm font-medium hover:bg-neutral-50"
+                    >
+                      Apply
+                    </button>
                     {imgIdx === 0 && (
                       <span className="shrink-0 rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
                         Cover
@@ -3024,6 +3085,13 @@ export function ProductsEditor({
           </div>
         ))}
       </div>
+      {products.length > 0 && (
+        <div className="mt-4">
+          <button onClick={addProduct} className={addBtnCls}>
+            Add product
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -3318,8 +3386,8 @@ export function CouponsEditor({
                   {c.is_active ? "" : " — paused"}
                 </span>
               </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-4">
-                <label className={labelCls}>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className={`${labelCls} min-w-0`}>
                   Name (optional)
                   <input
                     value={c.name ?? ""}
@@ -3328,22 +3396,23 @@ export function CouponsEditor({
                     placeholder="Audit 10"
                   />
                   <span className="mt-1 block text-xs font-normal text-neutral-500">
-                    Seller-facing only. The name and code will not be shown to buyers.
+                    Seller-facing only: buyers never see this name. They do see the code
+                    itself when they apply it at checkout.
                   </span>
                 </label>
-                <label className={labelCls}>
+                <label className={`${labelCls} min-w-0`}>
                   Code
                   <input
                     value={c.code}
                     onChange={(e) => update(idx, { code: e.target.value.toUpperCase() })}
-                    className={inputCls}
+                    className={`${inputCls} font-mono`}
                     placeholder="GROUP10"
                   />
                   <span className="mt-1 block text-xs font-normal text-neutral-500">
                     One code per coupon. Duplicate the coupon for another code.
                   </span>
                 </label>
-                <label className={labelCls}>
+                <label className={`${labelCls} min-w-0`}>
                   Campaign (optional)
                   <input
                     value={c.campaign_name ?? ""}
@@ -3352,7 +3421,7 @@ export function CouponsEditor({
                     placeholder="Holiday drive"
                   />
                 </label>
-                <label className={labelCls}>
+                <label className={`${labelCls} min-w-0`}>
                   Type
                   <select
                     value={c.kind}
@@ -4030,35 +4099,43 @@ export function SalesEditor({
             </p>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex items-start gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={current.free_shipping_enabled}
-                onChange={(e) => update({ free_shipping_enabled: e.target.checked })}
-                className="mt-0.5 h-4 w-4"
-              />
-              <span>
-                Free shipping threshold
-                <span className="mt-0.5 block text-xs font-normal text-neutral-500">
-                  Shipping drops to $0 when the merchandise total after discounts reaches the
-                  threshold.
-                </span>
-              </span>
-            </label>
-            {current.free_shipping_enabled && (
-              <label className={labelCls}>
-                Free shipping at (USD)
-                <MoneyInput
-                  cents={current.free_shipping_threshold_cents}
-                  onChange={(v) => update({ free_shipping_threshold_cents: v })}
-                  placeholder="50.00"
-                />
-              </label>
-            )}
-          </div>
         </div>
       )}
+
+      <div className="mt-4 border-t border-neutral-100 pt-4">
+        <p className="text-sm font-semibold">Free shipping</p>
+        <p className="mt-1 text-sm text-neutral-500">
+          Its own store policy (launch-test fix #12): it applies whenever it is switched
+          on and the threshold is met, whether or not the form-wide sale above is active.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="flex items-start gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={current.free_shipping_enabled}
+              onChange={(e) => update({ free_shipping_enabled: e.target.checked })}
+              className="mt-0.5 h-4 w-4"
+            />
+            <span>
+              Free shipping threshold
+              <span className="mt-0.5 block text-xs font-normal text-neutral-500">
+                Shipping drops to $0 when the merchandise total after discounts reaches the
+                threshold.
+              </span>
+            </span>
+          </label>
+          {current.free_shipping_enabled && (
+            <label className={labelCls}>
+              Free shipping at (USD)
+              <MoneyInput
+                cents={current.free_shipping_threshold_cents}
+                onChange={(v) => update({ free_shipping_threshold_cents: v })}
+                placeholder="50.00"
+              />
+            </label>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

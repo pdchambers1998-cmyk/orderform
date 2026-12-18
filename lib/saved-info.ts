@@ -11,11 +11,14 @@
  *  - Prefill is a starting state only. Every prefilled value stays
  *    editable at checkout, and editing at checkout NEVER writes back
  *    to the profile.
- *  - The profile is written in exactly two places: the Settings save,
- *    and the fill-if-empty stamp in the submit route - after a
- *    signed-in checkout, when the saved record is COMPLETELY empty,
- *    what the buyer just entered becomes the saved record. Non-empty
- *    records are never auto-touched.
+ *  - The profile is written in exactly one place: the Settings save.
+ *    An earlier fill-if-empty stamp in the submit route copied a
+ *    signed-in buyer's just-entered order details into an empty saved
+ *    record; the launch test showed a booth OWNER's test-order details
+ *    ("Goal Check", a guest name and address typed for a test) landing
+ *    in his profile and pre-filling every later checkout on every
+ *    booth (LAUNCH-TEST-2026-12-18 #23/#28). The stamp was removed:
+ *    checkout never writes the profile, full stop.
  * Everything here is pure (parse / map / split), so the mapping is
  * unit-testable without a database.
  */
@@ -142,41 +145,6 @@ export function checkoutPrefill(
     first_name: first,
     last_name: last,
     contact: info.email || info.phone || (accountEmail ?? ""),
-    address,
-  };
-}
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-/**
- * The saved record built from a just-placed order's entered values,
- * for the submit route's fill-if-empty stamp. The order's contact
- * becomes the saved email only when it IS an email; a handle or phone
- * contact lands in the phone slot only when it is not email-shaped
- * (handles are not phones, but the record has two contact slots and
- * the email one must stay truthful - a non-email contact is therefore
- * kept out of `email` and, when it is not email-shaped, also out of
- * `phone` unless it looks like a phone number).
- */
-export function savedInfoFromCheckout(input: {
-  buyerName: string;
-  buyerContact: string;
-  address?: Record<string, string> | null;
-}): SavedBuyerInfo {
-  const contact = (input.buyerContact ?? "").trim();
-  const isEmail = EMAIL_RE.test(contact);
-  let address: SavedAddress | null = null;
-  if (input.address) {
-    const parsed = { ...EMPTY_SAVED_ADDRESS };
-    for (const key of ADDRESS_KEYS) {
-      parsed[key] = cleanString(input.address[key], 200);
-    }
-    if (ADDRESS_KEYS.some((k) => parsed[k])) address = parsed;
-  }
-  return {
-    full_name: cleanString(input.buyerName, 200),
-    email: isEmail ? contact.slice(0, 200) : "",
-    phone: !isEmail && /^[+()\-.\s\d]{7,}$/.test(contact) ? contact.slice(0, 100) : "",
     address,
   };
 }

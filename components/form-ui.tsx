@@ -7,8 +7,10 @@ import {
   agreementItemAnswerKey,
   formatMoney,
   paymentLogoFor,
+  paymentMethodDisplayLabel,
   productLinks,
   productTags,
+  verificationLabelFor,
   type Block,
   type PaymentMethod,
   type Product,
@@ -131,10 +133,13 @@ export function PaymentLogoChip({ method }: { method: PaymentMethod }) {
   const logo = paymentLogoFor(method);
   if (!logo) return null;
   const mark = PAYMENT_LOGO_MARKS[logo];
+  // Decorative: the method's name sits right beside the chip as real
+  // text, so the mark stays out of the accessibility tree and out of
+  // text extraction (it used to duplicate the label: "Cash App Cash
+  // App", LAUNCH-TEST-2026-12-18 #24).
   return (
     <span
-      title={mark.name}
-      aria-label={mark.name}
+      aria-hidden="true"
       className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-neutral-900 px-1 text-[11px] font-bold text-white"
     >
       {mark.glyph}
@@ -222,8 +227,7 @@ export function PaymentMethodsPanel({
               style={{ accentColor: accent }}
             />
             <PaymentLogoChip method={m} />
-            <span className="font-medium">{m.label}</span>
-            {m.network && <span className="text-xs text-neutral-500">{m.network}</span>}
+            <span className="font-medium">{paymentMethodDisplayLabel(m)}</span>
             {m.note && <span className="text-xs text-neutral-500">{m.note}</span>}
           </label>
         ))}
@@ -233,12 +237,7 @@ export function PaymentMethodsPanel({
         <div className="mt-3 rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-neutral-900">
           <p className="flex items-center gap-2 text-sm font-semibold">
             <PaymentLogoChip method={selected} />
-            Pay with {selected.label}
-            {selected.network && (
-              <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
-                {selected.network}
-              </span>
-            )}
+            Pay with {paymentMethodDisplayLabel(selected)}
           </p>
           {selected.note && (
             <p className="mt-1 text-sm font-medium text-neutral-700">{selected.note}</p>
@@ -264,16 +263,16 @@ export function PaymentMethodsPanel({
               payment after your order is in.
             </p>
           )}
-          {selected.verification_label && (
+          {verificationLabelFor(selected) && (
             <div className="mt-3" data-err="payment_verification">
               <label className="block text-sm font-medium">
-                {selected.verification_label}{" "}
+                {verificationLabelFor(selected)}{" "}
                 {verificationRequired && <span className="text-red-600">*</span>}
                 <input
                   value={verification}
                   onChange={(e) => onVerification(e.target.value)}
                   className={inputCls}
-                  placeholder={selected.verification_label}
+                  placeholder={verificationLabelFor(selected)}
                 />
               </label>
               {selected.verification_help && (
@@ -330,12 +329,7 @@ export function PaymentMethodSummary({
       <div className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-left text-neutral-900">
         <p className="flex items-center gap-2 text-sm font-semibold">
           <PaymentLogoChip method={method} />
-          Paid with {method.label}
-          {method.network && (
-            <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
-              {method.network}
-            </span>
-          )}
+          Paid with {paymentMethodDisplayLabel(method)}
         </p>
         {adjustmentSummary && (
           <p className="mt-3 text-sm font-medium text-neutral-700">{adjustmentSummary}</p>
@@ -362,12 +356,7 @@ export function PaymentMethodSummary({
     <div className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-left text-neutral-900">
       <p className="flex items-center gap-2 text-sm font-semibold">
         <PaymentLogoChip method={method} />
-        Pay with {method.label}
-        {method.network && (
-          <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
-            {method.network}
-          </span>
-        )}
+        Pay with {paymentMethodDisplayLabel(method)}
       </p>
       {method.note && (
         <p className="mt-1 text-sm font-medium text-neutral-700">{method.note}</p>
@@ -390,9 +379,9 @@ export function PaymentMethodSummary({
           Payment will be requested later. The seller will reach out when it is time to pay.
         </p>
       )}
-      {method.verification_label && (
+      {verificationLabelFor(method) && (
         <p className="mt-1 text-sm text-neutral-600 [overflow-wrap:anywhere]">
-          Include your {method.verification_label}
+          Include your {verificationLabelFor(method)}
           {verification ? (
             <>
               {" "}

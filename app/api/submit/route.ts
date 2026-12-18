@@ -2,11 +2,6 @@ import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
-import {
-  parseSavedBuyerInfo,
-  savedInfoFromCheckout,
-  savedInfoIsEmpty,
-} from "@/lib/saved-info";
 import { notifyNewSubmission } from "@/lib/notify";
 import { isRateLimited } from "@/lib/rate-limit";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
@@ -20,7 +15,7 @@ import { effectiveAnswers, visibleBlockIds, withFieldDefaults } from "@/lib/cond
 import { withCalculationAnswers } from "@/lib/calculations";
 import { agreementMissingRequired } from "@/lib/types";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
-import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, variantPublished, type Coupon, type BoothForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
+import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, variantPublished, verificationLabelFor, type Coupon, type BoothForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 import { normalizePaymentVerification, validatePaymentVerification } from "@/lib/payment-verification";
 import { isValidFieldUploadPath } from "@/lib/file-upload";
 import { addressFieldRequired, customerInfoConfig } from "@/lib/builder-model";
@@ -281,9 +276,13 @@ export async function POST(req: Request) {
     }
     if (chosenMethod && !payLater) {
       if (methodConfirmation(chosenMethod) === "hash") {
-        if (chosenMethod.verification_label?.trim() && !paymentVerification) {
+        // Launch-test fix #29: the TXID requirement follows the
+        // method's confirmation mode, never the presence of a custom
+        // verification label - a hash method with no custom label
+        // still requires its TXID (under the default label).
+        if (!paymentVerification) {
           return NextResponse.json(
-            { error: `${chosenMethod.verification_label.trim()} is required.` },
+            { error: `${verificationLabelFor(chosenMethod)} is required.` },
             { status: 400 },
           );
         }
@@ -725,40 +724,13 @@ export async function POST(req: Request) {
     }
   }
 
-  // Saved buyer info, fill-if-empty (P1-12): after a signed-in
-  // checkout, what the buyer just entered becomes their saved checkout
-  // info ONLY when the saved record is completely empty. A non-empty
-  // record is never auto-touched - checkout edits are per-order unless
-  // the buyer saves them in Settings themselves. Pre-migration the
-  // column read errors and this whole step quietly skips.
-  if (buyerUserId && admin) {
-    try {
-      const { data: profile, error: profileError } = await admin
-        .from("profiles")
-        .select("saved_buyer_info")
-        .eq("id", buyerUserId)
-        .single();
-      if (
-        !profileError &&
-        profile &&
-        savedInfoIsEmpty(parseSavedBuyerInfo(profile.saved_buyer_info))
-      ) {
-        const entered = savedInfoFromCheckout({
-          buyerName,
-          buyerContact,
-          address: body.address ?? null,
-        });
-        if (!savedInfoIsEmpty(entered)) {
-          await admin
-            .from("profiles")
-            .update({ saved_buyer_info: entered })
-            .eq("id", buyerUserId);
-        }
-      }
-    } catch {
-      // Best-effort like the notifications below; never fails the order.
-    }
-  }
+  // Saved buyer info is written ONLY from account Settings
+  // (lib/saved-info.ts). The fill-if-empty stamp that used to live
+  // here copied a signed-in buyer's order details into an empty saved
+  // record; the launch test showed a booth owner's test-order details
+  // landing in his profile and pre-filling later checkouts
+  // (LAUNCH-TEST-2026-12-18 #23/#28), so the stamp is gone: submit
+  // never writes the profile.
 
   // Seller profile for notification routing (email + own Telegram chat).
   let sellerEmail: string | null = null;

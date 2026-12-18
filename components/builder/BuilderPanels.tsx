@@ -536,7 +536,11 @@ export default function BuilderPanels({ block, ctx }: { block: Block; ctx: Panel
             <div className="grid gap-3">
               <Toggle
                 label="Required"
-                hint="Off lets buyers order without choosing a method; a chosen method's own rules still apply."
+                hint={
+                  block.required !== false
+                    ? "On: buyers must choose a payment method to place an order."
+                    : "Off: buyers can order without choosing a method; a chosen method's own rules still apply."
+                }
                 checked={block.required !== false}
                 onChange={(v) => update(block.id, { required: v })}
               />

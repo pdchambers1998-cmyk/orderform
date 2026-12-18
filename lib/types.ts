@@ -296,6 +296,45 @@ export function methodConfirmation(m: PaymentMethod): "hash" | "screenshot" {
   return "screenshot";
 }
 
+/** The default verification field label for hash-confirmation methods. */
+export const DEFAULT_VERIFICATION_LABEL = "Transaction hash / TXID";
+
+/**
+ * The label the buyer-facing verification (TXID) field carries for this
+ * method: the seller's custom verification_label when they set one, and
+ * the platform default for hash-confirmation methods otherwise. Before
+ * the launch-test fix round, every surface gated the TXID field (and its
+ * required check, client and server) on a non-empty custom label, so a
+ * crypto method created in the builder - whose label starts empty -
+ * collected no TXID at all (LAUNCH-TEST-2026-12-18 #29).
+ */
+export function verificationLabelFor(m: PaymentMethod): string {
+  const custom = m.verification_label?.trim();
+  if (custom) return custom;
+  return methodConfirmation(m) === "hash" ? DEFAULT_VERIFICATION_LABEL : "";
+}
+
+/**
+ * The buyer-facing name of a payment method, composed once for every
+ * surface (checkout radios, confirmation screens): the method's label
+ * (falling back to its type's name), with the network appended only
+ * when it adds information - a network already named in the label is
+ * not repeated (LAUNCH-TEST-2026-12-18 #24: "Bitcoin Crypto/Bitcoin
+ * Bitcoin", "Cash App Cash App").
+ */
+export function paymentMethodDisplayLabel(m: PaymentMethod): string {
+  const typeLabel =
+    PAYMENT_METHOD_TYPES.find((t) => t.value === m.type)?.label ?? "";
+  const name = (m.label ?? "").trim() || typeLabel || "Payment method";
+  const network = (m.network ?? "").trim();
+  if (!network) return name;
+  const lowerName = name.toLowerCase();
+  const lowerNetwork = network.toLowerCase();
+  if (lowerName.includes(lowerNetwork) || lowerNetwork.includes(lowerName))
+    return name;
+  return `${name} (${network})`;
+}
+
 // ------------------------------------------------------- conditional logic
 /**
  * Conditional logic (P0-8, BACKEND-PARITY.md item 8; audit §3): a block
@@ -769,6 +808,8 @@ export interface ProductDisplaySettings {
   show_tags?: boolean;
   /** Tags tab: products carrying this tag label sort first on public pages. Absent = catalog order. */
   tags_first?: string;
+  /** Store grid column count (launch-test fix #15): 1, 2, or 3. Null/absent = the responsive default (2, then 3 on wide screens). */
+  columns?: 1 | 2 | 3 | null;
 }
 
 export interface ResolvedProductDisplay {
@@ -778,6 +819,7 @@ export interface ResolvedProductDisplay {
   quantity_style: QuantityInputStyle;
   show_tags: boolean;
   tags_first: string | null;
+  columns: 1 | 2 | 3 | null;
 }
 
 export function resolveProductDisplay(
@@ -795,6 +837,7 @@ export function resolveProductDisplay(
     show_tags: d?.show_tags !== false,
     tags_first:
       typeof d?.tags_first === "string" && d.tags_first.trim() ? d.tags_first.trim() : null,
+    columns: d?.columns === 1 || d?.columns === 2 || d?.columns === 3 ? d.columns : null,
   };
 }
 
@@ -841,6 +884,8 @@ export interface FormSettings {
   currency: string;
   seller_email_notify: boolean;
   success_message?: string;
+  /** Thank You heading (launch-test fix #18): the success screen's heading, above success_message. Absent = "Order placed". */
+  thank_you_heading?: string;
   /**
    * Legacy mode flag, kept only as the fallback for product_layout on
    * forms saved before the unification. New saves write product_layout

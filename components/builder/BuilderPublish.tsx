@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 
 /**
  * The PUBLISH tab (reference §7): Share Link / QR Code / Embed /
- * Share over the booth's public URL. Saving publishes (the booth's
- * status flag is the Publishing toggle in Settings); this tab is the
- * distribution surface for the live link.
+ * Share over the booth's public URL. This tab never publishes
+ * anything itself: a draft goes live with Save and publish in
+ * Settings > Publishing, and once published, every save updates the
+ * live form immediately. This tab is the distribution surface for
+ * the live link.
  *
  * QR rendering: the repo carries no QR library, so the code image
  * comes from the public QR Server API with the URL encoded in the
@@ -105,7 +107,9 @@ export default function BuilderPublish({
             {status !== "published" && (
               <p className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
                 This booth is a draft. The link below is its address, but buyers see a
-                not-available page until you publish it in Settings &gt; Publishing.
+                not-available page until you take it live with Save and publish in
+                Settings &gt; Publishing. Once it is published, saving edits updates the
+                live form immediately.
               </p>
             )}
 

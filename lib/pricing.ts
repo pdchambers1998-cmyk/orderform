@@ -561,10 +561,15 @@ export function priceOrder(args: {
   // merchandise total after every discount above (promos, sale,
   // coupons); coupon shipping discounts then come off what remains.
   const baseShipping = args.shippingOption ? args.shippingOption.price_cents : 0;
+  // Launch-test fix #12: the free-shipping threshold is its own
+  // always-on store policy. It used to require the form-wide sale to be
+  // live (saleLive), and its only controls sat inside the sale's
+  // "active" section, so a seller who wanted free shipping over $150
+  // without running a sale could not set it up at all. The threshold
+  // now applies whenever it is enabled and met, sale or no sale.
   const saleFreesShipping = (merchTotal: number) =>
     Boolean(
       sale &&
-        saleLive &&
         sale.free_shipping_enabled &&
         sale.free_shipping_threshold_cents != null &&
         sale.free_shipping_threshold_cents >= 0 &&
@@ -629,8 +634,8 @@ export function priceOrder(args: {
       freeShippingApplied = true;
     }
   }
-  if (freeShippingApplied && saleName) {
-    saleSummary.push(`${saleName}: free shipping`);
+  if (freeShippingApplied) {
+    saleSummary.push(saleName ? `${saleName}: free shipping` : "Free shipping");
   }
 
   const couponDiscount = pending.reduce((s, a) => s + a.merchandise_cents, 0);

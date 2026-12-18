@@ -328,11 +328,20 @@ export default function FormBuilder({
     try {
       const targetStatus = newStatus ?? status;
       let formId = initialForm?.id;
+      // Launch-test fix #17: one description. When the booth has a
+      // Form Header section, its subheading is the description (the
+      // public header renders it first), and the forms.description
+      // column is saved as its mirror so the no-header fallback and
+      // external readers see the same text.
+      const headerBlock = blocks.find((b) => b.type === "form_header");
+      const effectiveDescription = headerBlock
+        ? (headerBlock.subheading ?? "").trim() || null
+        : description.trim() || null;
       const payload = {
         owner_id: initialForm?.owner_id ?? userId,
         slug: finalSlug,
         title: title.trim(),
-        description: description.trim() || null,
+        description: effectiveDescription,
         status: targetStatus,
         blocks,
         theme,
@@ -480,11 +489,14 @@ export default function FormBuilder({
    */
   function openPreview() {
     if (!initialForm) return;
+    const previewHeader = blocks.find((b) => b.type === "form_header");
     const form: BoothForm = {
       ...initialForm,
       title: title.trim() || initialForm.title,
       slug: slugify(slug || title) || initialForm.slug,
-      description: description.trim() || null,
+      description: previewHeader
+        ? (previewHeader.subheading ?? "").trim() || null
+        : description.trim() || null,
       status,
       blocks,
       theme,
@@ -864,9 +876,10 @@ export default function FormBuilder({
             <button
               disabled
               title="Save the form first to preview it."
+              aria-label="Preview (save the form first to preview it)"
               className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold opacity-50"
             >
-              Preview
+              Preview (save first)
             </button>
           )}
           <button

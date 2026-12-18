@@ -13,8 +13,9 @@ import {
   ProductTagBadges,
   ProductVolumeLine,
   QuantityControl,
+  SoldGoalSection,
 } from "@/components/form-ui";
-import type { SoldCounts } from "@/lib/sold-goals";
+import { goalProducts, type SoldCounts } from "@/lib/sold-goals";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
 import type { CheckoutPrefill } from "@/lib/saved-info";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
@@ -208,12 +209,27 @@ export default function Storefront({
       };
 
   const headerBlock = form.blocks.find((b) => b.type === "form_header");
+  // Launch-test fix #9: the MOQ Progress block (cart load bar + the
+  // per-product Sold goal section) renders on the store page too, not
+  // only at checkout - the list layout has always rendered it inline.
+  const moqBlock = form.blocks.find((b) => b.type === "moq_progress");
+  const moq = form.settings?.moq ?? 0;
+  const hasGoalProducts = soldCounts ? goalProducts(products).length > 0 : false;
+  const showMoqSection = Boolean(moqBlock) && (hasGoalProducts || moq > 0);
+  // Launch-test fix #15: the seller's store-grid column setting;
+  // unset keeps the responsive default (2, then 3 on wide screens).
+  const gridCls =
+    display.columns === 1
+      ? "grid grid-cols-1 gap-4"
+      : display.columns === 2
+        ? "grid grid-cols-2 gap-4"
+        : "grid grid-cols-2 gap-4 lg:grid-cols-3";
 
   if (view === "placed") {
     return (
       <div className="bg-white p-5 text-neutral-900" style={cardStyle}>
         <p className="text-4xl">✅</p>
-        <h2 className="mt-3 text-xl font-bold">Order placed</h2>
+        <h2 className="mt-3 text-xl font-bold">{form.settings?.thank_you_heading || "Order placed"}</h2>
         {placedDetails?.orderNumber && (
           <p className="mt-1 text-lg font-bold" style={{ color: accent }}>
             Order {formatOrderNumber(placedDetails.orderNumber)}
@@ -409,6 +425,36 @@ export default function Storefront({
           </p>
         )}
 
+      {showMoqSection && moqBlock && (
+        <section className="mb-4 bg-white p-5 text-neutral-900" style={cardStyle}>
+          {hasGoalProducts && (
+            <SoldGoalSection
+              products={products}
+              soldCounts={soldCounts}
+              accent={accent}
+              manifest={manifest}
+              heading={moqBlock.heading || "Group Buy Progress"}
+              helperText={moqBlock.text || "Progress by product."}
+            />
+          )}
+          {moq > 0 && (
+            <div className={hasGoalProducts ? "mt-5" : undefined}>
+              <LoadBar
+                value={priced.total_quantity}
+                max={moq}
+                label={`Load ${priced.total_quantity} / ${moq}`}
+                met={priced.total_quantity >= moq}
+              />
+              <p className="mt-2 text-xs font-medium text-neutral-500">
+                {priced.total_quantity >= moq
+                  ? "Minimum reached, you can place your order."
+                  : `Add ${moq - priced.total_quantity} more item${moq - priced.total_quantity === 1 ? "" : "s"} to order.`}
+              </p>
+            </div>
+          )}
+        </section>
+      )}
+
       {visible.length === 0 ? (
         <p className="bg-white p-5 text-neutral-900" style={cardStyle}>
           {products.length === 0
@@ -416,7 +462,7 @@ export default function Storefront({
             : "Nothing matches that search. Try a different category or term."}
         </p>
       ) : layout === "grid" ? (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+        <div className={gridCls}>
           {visible.map((product) => (
             <StoreCard
               key={product.id}
@@ -729,6 +775,7 @@ function StoreCard({
             alt={product.name}
             className={galleryCls.box}
             imgClassName={galleryCls.img}
+            onImageClick={onOpen}
           />
         ) : (
           <button type="button" onClick={onOpen} className="block w-full text-left">
@@ -761,7 +808,7 @@ function StoreCard({
           )}
           <ProductVolumeLine product={product} />
           {product.description && (
-            <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
+            <p className="mt-0.5 line-clamp-4 text-sm text-neutral-500">{product.description}</p>
           )}
         </button>
         <ProductLinksList product={product} />
@@ -832,7 +879,7 @@ function StoreCard({
             className={`mt-2.5 w-full py-2 text-sm font-semibold text-white disabled:opacity-40 ${manifest ? "mf-btn" : "rounded-lg"}`}
             style={{ backgroundColor: accent }}
           >
-            {hasVariants ? "Add (first option)" : "Add to cart"}
+            {hasVariants && publishedVariants[0] ? `Add ${publishedVariants[0].name} — ${formatMoney(variantBasePrice(publishedVariants[0], now))}` : "Add to cart"}
           </button>
         </div>
       </div>
@@ -909,6 +956,7 @@ function StoreListCard({
             alt={product.name}
             className="absolute inset-0 overflow-hidden"
             imgClassName="h-full w-full cursor-pointer object-cover"
+            onImageClick={onOpen}
           />
         ) : (
           <button
@@ -942,7 +990,7 @@ function StoreListCard({
           )}
           <ProductVolumeLine product={product} />
           {product.description && (
-            <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
+            <p className="mt-0.5 line-clamp-4 text-sm text-neutral-500">{product.description}</p>
           )}
         </button>
         <ProductLinksList product={product} />
@@ -1016,7 +1064,7 @@ function StoreListCard({
               className={`px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 ${manifest ? "mf-btn" : "rounded-lg"}`}
               style={{ backgroundColor: accent }}
             >
-              {hasVariants ? "Add (first option)" : "Add to cart"}
+              {hasVariants && publishedVariants[0] ? `Add ${publishedVariants[0].name} — ${formatMoney(variantBasePrice(publishedVariants[0], now))}` : "Add to cart"}
             </button>
           </div>
         </div>

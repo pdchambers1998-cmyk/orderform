@@ -63,6 +63,24 @@ export default function BuilderSettings({ ctx }: { ctx: SettingsCtx }) {
   const [copied, setCopied] = useState(false);
   const { settings, setSettings } = ctx;
   const proofBlock = ctx.blocks.find((b) => b.type === "payment_proof");
+  // Launch-test fix #17: the booth has ONE description. The public
+  // header renders the Form Header section's subheading (falling back
+  // to the form description only when there is no header text), so the
+  // Publishing field below edits that same subheading whenever a
+  // header section exists - the two editors can no longer disagree.
+  const headerBlock = ctx.blocks.find((b) => b.type === "form_header");
+  const descriptionValue = headerBlock
+    ? (headerBlock.subheading ?? "")
+    : ctx.description;
+  const setDescriptionValue = (v: string) => {
+    if (headerBlock) {
+      ctx.setBlocks(
+        ctx.blocks.map((b) => (b.id === headerBlock.id ? { ...b, subheading: v } : b)),
+      );
+    } else {
+      ctx.setDescription(v);
+    }
+  };
 
   const toggle = (
     label: string,
@@ -124,8 +142,9 @@ export default function BuilderSettings({ ctx }: { ctx: SettingsCtx }) {
                     </button>
                   )}
                   <p className="mt-2 text-xs text-neutral-500">
-                    Saving a published booth updates the live form immediately; there is no
-                    separate publish step.
+                    One model, everywhere: a draft goes live with Save and publish above.
+                    Once a booth is published, every Save changes updates the live form
+                    immediately - there is no second publish step after that.
                   </p>
                 </div>
               )}
@@ -163,11 +182,17 @@ export default function BuilderSettings({ ctx }: { ctx: SettingsCtx }) {
             <label className={labelCls}>
               Description (shown under the header)
               <textarea
-                value={ctx.description}
-                onChange={(e) => ctx.setDescription(e.target.value)}
+                value={descriptionValue}
+                onChange={(e) => setDescriptionValue(e.target.value)}
                 rows={2}
                 className={inputCls}
               />
+              {headerBlock && (
+                <span className="mt-1 block text-xs font-normal text-neutral-500">
+                  This is the same text as the Form Header section&apos;s subheading;
+                  editing it here edits it there.
+                </span>
+              )}
             </label>
             {ctx.publicUrl && (
               <div>
@@ -224,7 +249,7 @@ export default function BuilderSettings({ ctx }: { ctx: SettingsCtx }) {
                     onClick={() => setDiscardConfirm(true)}
                     className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold hover:bg-neutral-50"
                   >
-                    Discard unpublished changes
+                    Discard unsaved changes
                   </button>
                 )}
               </div>
@@ -247,6 +272,19 @@ export default function BuilderSettings({ ctx }: { ctx: SettingsCtx }) {
         {menu === "thankyou" && (
           <div className="space-y-4">
             <p className="font-semibold">Thank You Page</p>
+            <label className={labelCls}>
+              Thank-you heading
+              <input
+                value={settings.thank_you_heading ?? ""}
+                onChange={(e) => setSettings({ ...settings, thank_you_heading: e.target.value })}
+                className={inputCls}
+                placeholder="Order placed"
+              />
+              <span className="mt-1 block text-xs font-normal text-neutral-500">
+                The heading at the top of the buyer&apos;s success screen. Blank keeps
+                &quot;Order placed&quot;.
+              </span>
+            </label>
             <label className={labelCls}>
               Order success message
               <input

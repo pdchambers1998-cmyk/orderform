@@ -19,9 +19,72 @@ import {
  * theme + settings system. Every control writes a field the public
  * shell or renderers actually read; where the reference has a control
  * our design system has no equivalent for (a separate free-shipping
- * message, per-phone column counts), the tab says so instead of
- * faking it (see BUILDER-REBUILD-NOTES.md).
+ * message), the tab says so instead of faking it (see
+ * BUILDER-REBUILD-NOTES.md). (Per-breakpoint column counts from the
+ * reference are a single store-grid columns setting here.)
  */
+/**
+ * A color control with BOTH the native well and a hex text field
+ * (launch-test fix #14): sellers think in hex values from their brand
+ * palette, and the well alone gave them no way to enter an exact one.
+ * The text field accepts #RRGGBB (the # is optional) and applies on
+ * every valid keystroke; an invalid draft simply waits for more input
+ * and reverts on blur.
+ */
+function ColorField({
+  label,
+  value,
+  onChange,
+  onAuto,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  onAuto?: () => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label className={labelCls}>
+      {label}
+      <span className="mt-1 flex items-center gap-2">
+        <input
+          type="color"
+          value={/^#[0-9a-fA-F]{6}$/.test(value) ? value : "#000000"}
+          onChange={(e) => {
+            setDraft(null);
+            onChange(e.target.value);
+          }}
+          className="h-10 w-14 shrink-0 rounded-lg border border-neutral-300 bg-white px-1 py-1"
+        />
+        <input
+          value={draft ?? value}
+          onFocus={() => setDraft(value)}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setDraft(raw);
+            const m = raw.trim().match(/^#?([0-9a-fA-F]{6})$/);
+            if (m) onChange(`#${m[1].toLowerCase()}`);
+          }}
+          onBlur={() => setDraft(null)}
+          className={`${inputCls} min-w-0 flex-1 font-mono`}
+          placeholder="#0F766E"
+          aria-label={`${label} hex value`}
+          spellCheck={false}
+        />
+        {onAuto && (
+          <button
+            type="button"
+            onClick={onAuto}
+            className="shrink-0 text-xs font-medium text-neutral-500 underline"
+          >
+            Auto
+          </button>
+        )}
+      </span>
+    </label>
+  );
+}
+
 export default function BuilderAppearance({
   theme,
   setTheme,
@@ -131,32 +194,23 @@ export default function BuilderAppearance({
               </div>
             ))}
             <div className="grid gap-4 sm:grid-cols-3">
-              <label className={labelCls}>
-                Brand color
-                <input type="color" value={theme.primary_color} onChange={(e) => update({ primary_color: e.target.value })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
-              </label>
-              <label className={labelCls}>
-                Text color
-                <span className="mt-1 flex items-center gap-2">
-                  <input type="color" value={theme.text_color ?? "#171717"} onChange={(e) => update({ text_color: e.target.value })} className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
-                  {theme.text_color && (
-                    <button type="button" onClick={() => update({ text_color: undefined })} className="shrink-0 text-xs font-medium text-neutral-500 underline">
-                      Auto
-                    </button>
-                  )}
-                </span>
-              </label>
-              <label className={labelCls}>
-                Surface color (floating card)
-                <span className="mt-1 flex items-center gap-2">
-                  <input type="color" value={theme.surface_color ?? "#ffffff"} onChange={(e) => update({ surface_color: e.target.value })} className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
-                  {theme.surface_color && (
-                    <button type="button" onClick={() => update({ surface_color: undefined })} className="shrink-0 text-xs font-medium text-neutral-500 underline">
-                      Auto
-                    </button>
-                  )}
-                </span>
-              </label>
+              <ColorField
+                label="Brand color"
+                value={theme.primary_color}
+                onChange={(v) => update({ primary_color: v })}
+              />
+              <ColorField
+                label="Text color"
+                value={theme.text_color ?? "#171717"}
+                onChange={(v) => update({ text_color: v })}
+                onAuto={theme.text_color ? () => update({ text_color: undefined }) : undefined}
+              />
+              <ColorField
+                label="Surface color (floating card)"
+                value={theme.surface_color ?? "#ffffff"}
+                onChange={(v) => update({ surface_color: v })}
+                onAuto={theme.surface_color ? () => update({ surface_color: undefined }) : undefined}
+              />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <label className={labelCls}>
@@ -233,6 +287,36 @@ export default function BuilderAppearance({
                 ))}
               </div>
               <p className="mt-1 text-xs text-neutral-500">Applies when the product layout is Store.</p>
+            </div>
+            <div>
+              <p className={labelCls}>Store grid columns</p>
+              <div className="mt-2 flex gap-2">
+                {(
+                  [
+                    [null, "Default"],
+                    [1, "1"],
+                    [2, "2"],
+                    [3, "3"],
+                  ] as const
+                ).map(([v, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => setDisplay({ columns: v })}
+                    className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
+                      (settings.product_display?.columns ?? null) === v
+                        ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                        : "border-neutral-300 hover:bg-neutral-50"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-neutral-500">
+                How many product columns the store grid shows. Default follows the
+                responsive layout (2, then 3 on wide screens).
+              </p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <label className={labelCls}>
@@ -325,8 +409,8 @@ export default function BuilderAppearance({
               </label>
             </div>
             <p className="text-xs text-neutral-500">
-              Free-shipping offers come from Promotions (Products panel &gt; Sales); the
-              store grid&apos;s column count is responsive and not separately settable.
+              Free shipping is its own toggle in the Products panel &gt; Sales tab (it
+              does not need a form-wide sale running).
             </p>
           </div>
         )}
@@ -362,10 +446,11 @@ export default function BuilderAppearance({
                   {uploadBtn((url) => update({ background: { ...theme.background, value: url } }))}
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <label className={labelCls}>
-                    Overlay color
-                    <input type="color" value={theme.bg_overlay_color ?? "#ffffff"} onChange={(e) => update({ bg_overlay_color: e.target.value })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
-                  </label>
+                  <ColorField
+                    label="Overlay color"
+                    value={theme.bg_overlay_color ?? "#ffffff"}
+                    onChange={(v) => update({ bg_overlay_color: v })}
+                  />
                   <label className={labelCls}>
                     Overlay strength ({theme.bg_overlay_opacity ?? 0}%)
                     <input type="range" min="0" max="100" value={theme.bg_overlay_opacity ?? 0} onChange={(e) => update({ bg_overlay_opacity: Number(e.target.value) })} className="mt-2 w-full" />
@@ -386,15 +471,17 @@ export default function BuilderAppearance({
               </>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className={labelCls}>
-                  Background color
-                  <input type="color" value={theme.background.value || "#ffffff"} onChange={(e) => update({ background: { ...theme.background, value: e.target.value } })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
-                </label>
+                <ColorField
+                  label="Background color"
+                  value={theme.background.value || "#ffffff"}
+                  onChange={(v) => update({ background: { ...theme.background, value: v } })}
+                />
                 {theme.background.kind === "gradient" && (
-                  <label className={labelCls}>
-                    Gradient end color
-                    <input type="color" value={theme.background.value2 || "#ffffff"} onChange={(e) => update({ background: { ...theme.background, value2: e.target.value } })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
-                  </label>
+                  <ColorField
+                    label="Gradient end color"
+                    value={theme.background.value2 || "#ffffff"}
+                    onChange={(v) => update({ background: { ...theme.background, value2: v } })}
+                  />
                 )}
               </div>
             )}
@@ -408,10 +495,13 @@ export default function BuilderAppearance({
               <p className="mt-1 text-sm text-neutral-500">
                 Buttons use the brand color and the theme font.
               </p>
-              <label className={`${labelCls} mt-3 max-w-xs`}>
-                Button / brand color
-                <input type="color" value={theme.primary_color} onChange={(e) => update({ primary_color: e.target.value })} className="mt-1 h-10 w-full rounded-lg border border-neutral-300 bg-white px-1 py-1" />
-              </label>
+              <div className="mt-3 max-w-xs">
+                <ColorField
+                  label="Button / brand color"
+                  value={theme.primary_color}
+                  onChange={(v) => update({ primary_color: v })}
+                />
+              </div>
             </div>
             <div>
               <p className="font-semibold">Product Cards &amp; Input Fields</p>
