@@ -109,3 +109,83 @@ with the commit that fixes it.
   framing ("Paid with", value shown only as "you submitted", seller
   confirming shortly); pay-later and nothing-collected layouts are
   unchanged. Seller notification untouched, as specified.
+
+## 3. Date/time inputs overflow their card (found 2026-12-18)
+
+- **Symptom (Peyton's screenshot, Delta Provisions Co. extras page):**
+  the "Preferred delivery date" and "Preferred delivery time" inputs
+  render wider than their card: the input box extends past the card's
+  right edge and is clipped, most visibly at phone widths.
+- **Root cause:** native date/time inputs carry an intrinsic minimum
+  width. The shared `inputCls` in both buyer renderers set `w-full`
+  but no `min-w-0`, so the input's automatic minimum size won over the
+  100% width and the box overflowed its container.
+- **Scope:** every native input sharing `inputCls` in the field
+  renderers (date, time, text, number, email, tel, plus select and
+  textarea) in both `PublicOrderForm` and `CheckoutForm`; the builder
+  preview renders through the same components and inherits it. The
+  file input is a hidden element inside `ProofUpload` and cannot
+  overflow; the coupon text input in the group-buy renderer had the
+  same missing `min-w-0` in its own class and is fixed alongside.
+- **Fix spec:** add `min-w-0 box-border` to `inputCls` (both theme
+  variants, both renderers) so inputs fit their container at narrow
+  widths, without changing the Manifest card look.
+- **Status:** FIXED 2026-12-18 in commit `ecffa8b`. Verified by SSR
+  render of the group-buy renderer (manifest and plain themes): the
+  date, time, text, number, email and tel field inputs all carry
+  `w-full min-w-0 box-border`. Visual confirmation at mobile width on
+  the live deploy is still owed.
+
+## 4. Product tag badges break mid-pill (found 2026-12-18)
+
+- **Symptom (Peyton's screenshot, Delta Provisions Co.):** the "Best
+  Seller" badge beside the River Roast Coffee Beans title wraps
+  INSIDE the pill, "Best" on one line and "Seller" on the next, and
+  the pill is clipped at the card's right edge.
+- **Root cause:** `ProductTagBadges` rendered each tag as a plain
+  inline `<span>` inside the product heading. Inline boxes may
+  line-break between words, so a badge that did not fit split
+  mid-pill instead of moving to the next line whole.
+- **Scope:** everywhere product tags render (the shared
+  `ProductTagBadges` in `components/form-ui.tsx`: group-buy card,
+  storefront grid and stacked cards, storefront detail modal). The
+  product label pill beside the title in the same four headings has
+  the identical class pattern and defect, and is fixed alongside.
+- **Fix spec:** each pill becomes `inline-block whitespace-nowrap`,
+  an atomic box: unbreakable, and the badge group wraps as whole
+  pills onto the next line when the title row runs out of room, at
+  mobile and desktop widths.
+- **Status:** FIXED 2026-12-18 in commit `fb830b3`. Verified by SSR
+  render of `ProductTagBadges`: both pills carry `inline-block` and
+  `whitespace-nowrap`. Visual confirmation at mobile width on the
+  live deploy is still owed.
+
+## 5. Duplicate validation messages on page advance (found 2026-12-18)
+
+- **Symptom (Peyton's screenshot, Delta Provisions Co.):** tapping
+  Next with an empty cart shows TWO messages for the same failure at
+  once: the inline red text "Add at least one product to your order."
+  above, and a red banner inside the pagination bar reading "Please
+  complete: Products."
+- **Root cause:** `showErrors()` in `PublicOrderForm` (and the inline
+  copy in `CheckoutForm`'s submit handler) set BOTH the per-field
+  inline error map and a summary banner for every failure set. With
+  exactly one error, the banner merely restated the inline message in
+  other words.
+- **Scope:** page advance (`goNextPage`) and submit in the group-buy
+  renderer, and submit in the storefront checkout; both share the
+  presentation decision now. Server/submit failures are unaffected:
+  they still set the banner directly, alone.
+- **Fix spec:** one message per failure, in one place. New shared
+  `lib/field-errors.ts`: every error renders inline at its own
+  field/block (every key `validate()` produces has an inline home in
+  both renderers), and the bar banner becomes a roll-up that appears
+  only for 2+ errors, where the count is information the inline
+  messages do not carry. Behavior is unchanged: products are still
+  required to advance, and the inline wording stays specific ("Add
+  at least one product to your order.").
+- **Status:** FIXED 2026-12-18 in commit `250515f`. Verified by a
+  22-check matrix: the lib's banner/map selection for 0, 1, 2 and 3
+  errors (single error yields no banner and exactly its inline
+  message; the banner never repeats a single message verbatim), plus
+  the SSR checks for fixes 3 and 4 above.

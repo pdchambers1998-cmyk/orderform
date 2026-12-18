@@ -18,6 +18,11 @@ import {
 import { effectiveAnswers, visibleBlockIds, withFieldDefaults } from "@/lib/conditions";
 import { formatCalculationResult, withCalculationAnswers } from "@/lib/calculations";
 import { activePageIndexes, pageIndexOfBlock, splitPages } from "@/lib/pages";
+import {
+  inlineErrorMap,
+  validationBanner,
+  type FieldErr,
+} from "@/lib/field-errors";
 import { sliderAnswerValue } from "@/lib/slider";
 import { blockStyleCss } from "@/lib/block-style";
 import { countdownTargetMs } from "@/lib/countdown";
@@ -106,12 +111,6 @@ const FIELD_BLOCK_TYPE_LIST = [
   // never required). Agreement validates in its own switch case.
   "date", "time", "slider", "multi_select", "image_choice", "poll",
 ];
-
-interface FieldErr {
-  key: string;
-  label: string;
-  message: string;
-}
 
 interface DraftShape {
   lines: Record<string, CartLine>;
@@ -877,14 +876,11 @@ export default function PublicOrderForm({
   }
 
   function showErrors(errs: FieldErr[]) {
-    const map: Record<string, string> = {};
-    for (const err of errs) map[err.key] = err.message;
-    setFieldErrors(map);
-    setSummary(
-      errs.length === 1
-        ? `Please complete: ${errs[0].label}.`
-        : `Please complete: ${errs[0].label} and ${errs.length - 1} more required fields.`,
-    );
+    // Fix 5 (FIXES.md): one message per failure. Every error renders
+    // inline at its field; the bar banner is a roll-up that only
+    // appears for 2+ errors (lib/field-errors.ts decides).
+    setFieldErrors(inlineErrorMap(errs));
+    setSummary(validationBanner(errs));
     // Add Page: if the first error lives on another page, go there.
     if (paginated) {
       const owner = blockIdForErrorKey(errs[0].key);
@@ -996,9 +992,14 @@ export default function PublicOrderForm({
               : {}),
       };
   const cardCls = manifest ? "text-neutral-900 p-5" : "bg-white text-neutral-900 p-5";
+  // min-w-0 + box-border (FIXES.md fix 3): native date/time inputs
+  // carry an intrinsic minimum width that otherwise forces them past
+  // the card's right edge at narrow widths; every native input, select
+  // and textarea in this renderer shares this class, so one fix covers
+  // them all.
   const inputCls = manifest
-    ? "mt-1 w-full rounded-xl border-2 border-[#12263A] px-3 py-2 bg-[#FFF6E8] text-neutral-900"
-    : "mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
+    ? "mt-1 w-full min-w-0 box-border rounded-xl border-2 border-[#12263A] px-3 py-2 bg-[#FFF6E8] text-neutral-900"
+    : "mt-1 w-full min-w-0 box-border rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
   const inputFlatCls = inputCls.replace("mt-1 ", "");
 
   if (placed) {
@@ -1548,7 +1549,7 @@ export default function PublicOrderForm({
               <input
                 value={couponInput}
                 onChange={(e) => setCouponInput(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3 py-2 uppercase"
+                className="w-full min-w-0 box-border rounded-lg border border-neutral-300 px-3 py-2 uppercase"
                 placeholder="CODE"
               />
               <button
@@ -2134,7 +2135,7 @@ function ProductCard({
             {product.name}
             {product.label && (
               <span
-                className="ml-2 rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+                className="ml-2 inline-block whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
                 style={{ backgroundColor: accent }}
               >
                 {product.label}

@@ -21,6 +21,11 @@ import { sliderAnswerValue } from "@/lib/slider";
 import { blockStyleCss } from "@/lib/block-style";
 import { countdownTargetMs } from "@/lib/countdown";
 import {
+  inlineErrorMap,
+  validationBanner,
+  type FieldErr,
+} from "@/lib/field-errors";
+import {
   FIELD_UPLOAD_ACCEPT,
   FIELD_UPLOAD_TYPES_LINE,
 } from "@/lib/file-upload";
@@ -104,12 +109,6 @@ export interface PlacedDetails {
   proofSubmitted: boolean;
   payLater: boolean;
   adjustmentSummary: string | null;
-}
-
-interface FieldErr {
-  key: string;
-  label: string;
-  message: string;
 }
 
 interface AppliedCoupon {
@@ -563,14 +562,10 @@ export default function CheckoutForm({
     if (preview) return;
     const errs = validate();
     if (errs.length > 0) {
-      const map: Record<string, string> = {};
-      for (const err of errs) map[err.key] = err.message;
-      setFieldErrors(map);
-      setSummary(
-        errs.length === 1
-          ? `Please complete: ${errs[0].label}.`
-          : `Please complete: ${errs[0].label} and ${errs.length - 1} more required fields.`,
-      );
+      // Fix 5 (FIXES.md): same single-message discipline as the
+      // group-buy renderer; lib/field-errors.ts decides.
+      setFieldErrors(inlineErrorMap(errs));
+      setSummary(validationBanner(errs));
       const firstKey = errs[0].key;
       window.setTimeout(() => {
         document
@@ -659,9 +654,12 @@ export default function CheckoutForm({
               : {}),
       };
   const cardCls = manifest ? "text-neutral-900 p-5" : "bg-white text-neutral-900 p-5";
+  // min-w-0 + box-border (FIXES.md fix 3): see PublicOrderForm; the
+  // shared class keeps native date/time (and every other) input
+  // inside its card at narrow widths.
   const inputCls = manifest
-    ? "mt-1 w-full rounded-xl border-2 border-[#12263A] px-3 py-2 bg-[#FFF6E8] text-neutral-900"
-    : "mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
+    ? "mt-1 w-full min-w-0 box-border rounded-xl border-2 border-[#12263A] px-3 py-2 bg-[#FFF6E8] text-neutral-900"
+    : "mt-1 w-full min-w-0 box-border rounded-lg border border-neutral-300 px-3 py-2 bg-white text-neutral-900";
   const inputFlatCls = inputCls.replace("mt-1 ", "");
 
   function renderFieldBlock(block: Block) {

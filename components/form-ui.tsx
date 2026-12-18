@@ -687,7 +687,13 @@ export function QuantityControl({
   );
 }
 
-/** Tag badges for a product (P1-10), rendered beside the product label. */
+/**
+ * Tag badges for a product (P1-10), rendered beside the product label.
+ * Each pill is inline-block + whitespace-nowrap (FIXES.md fix 4): a
+ * plain inline span can line-break mid-pill ("Best" / "Seller") and
+ * clip at the card edge; as atomic boxes the pills wrap whole onto
+ * the next line when the title row runs out of room.
+ */
 export function ProductTagBadges({
   product,
   accent,
@@ -702,7 +708,7 @@ export function ProductTagBadges({
       {tags.map((t) => (
         <span
           key={t}
-          className="ml-2 rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+          className="ml-2 inline-block whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
           style={{ backgroundColor: accent }}
         >
           {t}

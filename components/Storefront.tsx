@@ -686,7 +686,7 @@ function StoreCard({
             {product.name}
             {product.label && (
               <span
-                className="ml-2 rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+                className="ml-2 inline-block whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
                 style={{ backgroundColor: accent }}
               >
                 {product.label}
@@ -857,7 +857,7 @@ function StoreListCard({
             {product.name}
             {product.label && (
               <span
-                className="ml-2 rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+                className="ml-2 inline-block whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
                 style={{ backgroundColor: accent }}
               >
                 {product.label}
@@ -1028,7 +1028,7 @@ function ProductDetail({
               {product.name}
               {product.label && (
                 <span
-                  className="ml-2 rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+                  className="ml-2 inline-block whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
                   style={{ backgroundColor: accent }}
                 >
                   {product.label}
