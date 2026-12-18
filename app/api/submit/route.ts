@@ -14,6 +14,7 @@ import { applyOrderCoupons, loadCouponHistory } from "@/lib/coupons-server";
 import { effectiveAnswers, visibleBlockIds } from "@/lib/conditions";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
 import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
+import { normalizePaymentVerification, validatePaymentVerification } from "@/lib/payment-verification";
 
 interface SubmitBody {
   slug?: string;
@@ -176,7 +177,7 @@ export async function POST(req: Request) {
   const paymentVisible = !paymentBlock || visibleIds.has(paymentBlock.id);
   const proofVisible = !proofBlock || visibleIds.has(proofBlock.id);
   let chosenMethod: PaymentMethod | null = null;
-  const paymentVerification = (body.payment_verification ?? "").trim();
+  let paymentVerification = (body.payment_verification ?? "").trim();
   if (paymentMethods.length > 0 && paymentVisible) {
     chosenMethod =
       paymentMethods.find((m) => m.id === body.payment_method_id) ?? null;
@@ -200,6 +201,24 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
+    }
+    // Fix 1 (FIXES.md): a supplied TXID is format-checked for hash
+    // methods (the panel's own payment address pasted into the field is
+    // the classic failure) and stored in normalized form. This runs
+    // even under request-payment-later: the waiver makes the TXID
+    // optional, not exempt from a sanity check when one is supplied.
+    if (paymentVerification && methodConfirmation(chosenMethod) === "hash") {
+      const verificationError = validatePaymentVerification(
+        chosenMethod,
+        paymentVerification,
+      );
+      if (verificationError) {
+        return NextResponse.json({ error: verificationError }, { status: 400 });
+      }
+      paymentVerification = normalizePaymentVerification(
+        chosenMethod,
+        paymentVerification,
+      );
     }
   } else if (
     !payLater &&

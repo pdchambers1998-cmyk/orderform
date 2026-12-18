@@ -205,6 +205,7 @@ export default function Storefront({
             method={placedDetails.method}
             totalCents={placedDetails.totalCents}
             verification={placedDetails.verification || undefined}
+            proofSubmitted={placedDetails.proofSubmitted}
             payLater={placedDetails.payLater}
             adjustmentSummary={placedDetails.adjustmentSummary}
           />

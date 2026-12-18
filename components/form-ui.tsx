@@ -8,6 +8,7 @@ import {
   paymentLogoFor,
   type PaymentMethod,
 } from "@/lib/types";
+import { paymentStanding } from "@/lib/payment-verification";
 
 /**
  * Shared building blocks for the public order forms (group-buy renderer and
@@ -272,24 +273,74 @@ export function PaymentMethodsPanel({
 
 /**
  * Read-only copy of the chosen method's payment panel for the confirmation
- * screen, so the buyer can pay without going back: label, network, copyable
- * address, amount, and the reminder to include their verification info.
+ * screen. The framing follows what was actually collected at submit
+ * (FIXES.md fix 2): an order cannot be submitted until its payment
+ * verification has been provided (the TXID for crypto, the payment
+ * screenshot for Venmo / Cash App / Zelle / PayPal), so when either is
+ * on the order the panel is a record of that payment - the value shown
+ * only as "you submitted", the seller confirming shortly - and never
+ * another request to pay. When nothing was collected, the panel keeps
+ * its payable-from layout: under "Request payment later" the payment
+ * is still to come, and for a method that collects nothing at submit
+ * it genuinely remains open.
  */
 export function PaymentMethodSummary({
   method,
   totalCents,
   verification,
+  proofSubmitted = false,
   payLater = false,
   adjustmentSummary,
 }: {
   method: PaymentMethod;
   totalCents: number;
   verification?: string;
+  /** A payment-proof screenshot was uploaded with the order (Fix 2). */
+  proofSubmitted?: boolean;
   /** "Request payment later" was on (P0-7): payment is still outstanding. */
   payLater?: boolean;
   /** The method's adjustment line (P0-7), from the pricing engine. */
   adjustmentSummary?: string | null;
 }) {
+  const standing = paymentStanding({
+    verification,
+    proofSubmitted,
+    paymentDue: payLater && !verification?.trim() && !proofSubmitted,
+  });
+  if (standing === "submitted") {
+    const recordLabel = method.verification_label?.trim() || "TXID";
+    return (
+      <div className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-left text-neutral-900">
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <PaymentLogoChip method={method} />
+          Paid with {method.label}
+          {method.network && (
+            <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-[11px] font-semibold text-white">
+              {method.network}
+            </span>
+          )}
+        </p>
+        {adjustmentSummary && (
+          <p className="mt-3 text-sm font-medium text-neutral-700">{adjustmentSummary}</p>
+        )}
+        <p className="mt-3 text-base font-bold">Total {formatMoney(totalCents)}</p>
+        {verification?.trim() && (
+          <p className="mt-1 text-sm text-neutral-600 [overflow-wrap:anywhere]">
+            {recordLabel} you submitted:{" "}
+            <span className="font-mono break-all">{verification.trim()}</span>
+          </p>
+        )}
+        {proofSubmitted && (
+          <p className="mt-1 text-sm text-neutral-600">
+            Your payment screenshot is attached to your order.
+          </p>
+        )}
+        <p className="mt-1 text-sm text-neutral-600">
+          The seller will confirm your payment shortly.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-left text-neutral-900">
       <p className="flex items-center gap-2 text-sm font-semibold">

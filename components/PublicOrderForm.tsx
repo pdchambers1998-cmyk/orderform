@@ -11,6 +11,10 @@ import {
   type PricedLine,
 } from "@/lib/pricing";
 import { MAX_COUPON_CODES } from "@/lib/coupons";
+import {
+  normalizePaymentVerification,
+  validatePaymentVerification,
+} from "@/lib/payment-verification";
 import { effectiveAnswers, visibleBlockIds } from "@/lib/conditions";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
@@ -121,6 +125,7 @@ interface PlacedInfo {
   lines: PricedLine[];
   method: PaymentMethod | null;
   verification: string;
+  proofSubmitted: boolean;
   payLater: boolean;
   adjustmentSummary: string | null;
 }
@@ -605,17 +610,21 @@ export default function PublicOrderForm({
               push("payment_method", "Payment method", "Please choose a payment method.");
             else if (paymentLimitErr)
               push("payment_method", "Payment method", paymentLimitErr);
-            else if (
-              !payLater &&
-              selectedConfirmation === "hash" &&
-              selectedMethod.verification_label &&
-              !verification.trim()
-            )
-              push(
-                "payment_verification",
-                selectedMethod.verification_label,
-                `${selectedMethod.verification_label} is required.`,
-              );
+            else if (selectedConfirmation === "hash" && selectedMethod.verification_label) {
+              if (!payLater && !verification.trim())
+                push(
+                  "payment_verification",
+                  selectedMethod.verification_label,
+                  `${selectedMethod.verification_label} is required.`,
+                );
+              else if (verification.trim()) {
+                // Fix 1 (FIXES.md): shared TXID format check; the
+                // server repeats it authoritatively at submit.
+                const err = validatePaymentVerification(selectedMethod, verification);
+                if (err)
+                  push("payment_verification", selectedMethod.verification_label, err);
+              }
+            }
           }
           break;
         case "payment_proof": {
@@ -698,7 +707,9 @@ export default function PublicOrderForm({
               : couponInput.trim() || null,
           payment_proof_url: proofPath,
           payment_method_id: selectedMethod?.id ?? null,
-          payment_verification: selectedMethod ? verification.trim() || null : null,
+          payment_verification: selectedMethod
+            ? normalizePaymentVerification(selectedMethod, verification) || null
+            : null,
           website: honeypot,
         }),
       });
@@ -713,7 +724,10 @@ export default function PublicOrderForm({
         totalCents: data.total_cents ?? displayTotal,
         lines: priced.lines,
         method: selectedMethod,
-        verification: verification.trim(),
+        verification: selectedMethod
+          ? normalizePaymentVerification(selectedMethod, verification)
+          : "",
+        proofSubmitted: Boolean(proofPath),
         payLater,
         adjustmentSummary: paymentAdjSummary,
       });
@@ -785,6 +799,7 @@ export default function PublicOrderForm({
             method={placedInfo.method}
             totalCents={placedInfo.totalCents}
             verification={placedInfo.verification || undefined}
+            proofSubmitted={placedInfo.proofSubmitted}
             payLater={placedInfo.payLater}
             adjustmentSummary={placedInfo.adjustmentSummary}
           />

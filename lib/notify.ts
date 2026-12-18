@@ -41,6 +41,27 @@ function paymentLines(payload: NotifyPayload): string[] {
       `Payment will be requested later for your ${m.label} payment of ${formatMoney(payload.submission.total_cents)}. The seller will reach out when it is time to pay.`,
     ];
   }
+  // Fix 2 (FIXES.md): the order could not be submitted until its
+  // payment verification was provided (TXID for crypto, payment
+  // screenshot for Venmo / Cash App / Zelle / PayPal), so when either
+  // is on the submission the payment is already made. The email
+  // acknowledges it as a record; it never re-asks for it.
+  const verification = payload.submission.payment_verification?.trim();
+  if (verification || payload.submission.payment_proof_url) {
+    const lines = [
+      "",
+      `Payment submitted with your order (${m.label}${m.network ? `, ${m.network}` : ""}).`,
+    ];
+    if (verification) {
+      lines.push(
+        `${m.verification_label?.trim() || "Transaction hash / TXID"} on record: ${verification}`,
+      );
+    }
+    if (payload.submission.payment_proof_url) {
+      lines.push("Your payment screenshot is attached to your order.");
+    }
+    return lines;
+  }
   const lines = [
     "",
     `Pay with ${m.label}${m.network ? ` (${m.network})` : ""}:`,
@@ -144,8 +165,20 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
 
   // Buyer confirmation, only when the contact is an email address. Includes
   // the order number and, when a structured payment method was chosen, the
-  // payment details so the email itself is payable-from (items 15-17).
+  // payment details. The framing follows what was collected at submit
+  // (FIXES.md fix 2): verification or proof on the order means payment is
+  // already made, so the email acknowledges it and calls the total
+  // "Total", never "Total due"; the payable-from details and the
+  // "Send your payment" closing remain only for a method that collected
+  // nothing at submit, where payment genuinely remains open. The
+  // payment_due branch stays the only payment-still-to-come copy.
   if (EMAIL_RE.test(payload.submission.buyer_contact)) {
+    const paymentSubmitted =
+      !payload.submission.payment_due &&
+      Boolean(
+        payload.submission.payment_verification?.trim() ||
+          payload.submission.payment_proof_url,
+      );
     const buyerText = [
       `Thanks for your order on "${payload.formTitle}".`,
       ...(payload.submission.order_number
@@ -159,14 +192,18 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
       ...(payload.submission.discount_cents > 0
         ? [`Discounts: -${formatMoney(payload.submission.discount_cents)}`]
         : []),
-      `Total due: ${formatMoney(payload.submission.total_cents)}`,
+      paymentSubmitted
+        ? `Total: ${formatMoney(payload.submission.total_cents)}`
+        : `Total due: ${formatMoney(payload.submission.total_cents)}`,
       ...paymentLines(payload),
       "",
       payload.submission.payment_due
         ? "No payment is due yet: the seller will request it later."
-        : payload.paymentMethod
-          ? "Send your payment using the details above, and keep your order number handy."
-          : "The seller will reach out with payment and delivery details.",
+        : paymentSubmitted
+          ? "The seller will confirm your payment shortly and follow up with delivery details."
+          : payload.paymentMethod
+            ? "Send your payment using the details above, and keep your order number handy."
+            : "The seller will reach out with payment and delivery details.",
     ].join("\n");
     jobs.push(
       resendSend(
