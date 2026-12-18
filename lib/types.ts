@@ -19,10 +19,16 @@ export type FieldBlockType =
   | "radio"
   | "number"
   | "email"
-  | "phone";
+  | "phone"
+  // P1-9 tranche 1: price = "Currency Amount" reference field (never part
+  // of order math), rating = 5-star pick, file_upload = buyer file stored
+  // in the private proofs bucket (see lib/file-upload.ts).
+  | "price"
+  | "rating"
+  | "file_upload";
 
 /** Non-singleton content blocks: consent checkboxes and read-only panels. */
-export type ContentBlockType = "confirmation" | "text_panel";
+export type ContentBlockType = "confirmation" | "text_panel" | "countdown";
 
 export type BlockType = SingletonBlockType | FieldBlockType | ContentBlockType;
 
@@ -305,17 +311,55 @@ export interface BlockConditions {
   conditions: BlockCondition[];
 }
 
+/**
+ * The shared STYLE panel (P1-9 tranche 1; audit §3). One optional style
+ * object on any text-bearing block; absent fields mean "inherit the form
+ * theme", so an unstyled block renders exactly as it did before styles
+ * existed. `font` is a font NAME from STYLE_FONT_GROUPS (lib/block-style
+ * .ts); the CSS stack for a name lives there too, next to the next/font
+ * variables that serve it. Ranges follow the audit: text size 10-64,
+ * opacity 0-100 (a percent). Renderers convert through blockStyleCss(),
+ * which clamps and drops anything it does not recognize, so a hand-edited
+ * or stale style object can never break a public page.
+ */
+export interface BlockStyle {
+  font?: string;
+  font_size?: number; // px, 10-64
+  bold?: boolean; // Weight: Default (absent/false) / Bold (true)
+  align?: "left" | "center" | "right";
+  letter_spacing?: number; // px
+  line_height?: number; // unitless multiplier
+  color?: string; // font color, #rrggbb
+  background?: string; // #rrggbb
+  decoration?: "none" | "underline" | "strikethrough" | "italic";
+  opacity?: number; // percent, 0-100
+}
+
 export interface Block {
   id: string;
   type: BlockType;
   /** Conditional visibility (P0-8); absent/null/empty = always shown. */
   conditions?: BlockConditions | null;
+  /** Shared STYLE panel (P1-9); absent/null = theme defaults. */
+  style?: BlockStyle | null;
   // field blocks
   label?: string;
   required?: boolean;
   options?: string[];
   placeholder?: string;
   help_text?: string;
+  // price field (P1-9): seller-set preset the buyer sees prefilled and can
+  // change. A display string like "25.00"; the buyer's final value rides
+  // in answers like any field and NEVER enters pricing (lib/pricing.ts
+  // does not read answers at all).
+  default_value?: string;
+  // countdown block (P1-9): wall-clock target in a named zone. target_date
+  // is "YYYY-MM-DD", target_time is "HH:MM" (24h), target_tz is a value
+  // from COUNTDOWN_TIMEZONES (lib/countdown.ts). All three must be set for
+  // the timer to run; otherwise the block shows the unset text.
+  target_date?: string;
+  target_time?: string;
+  target_tz?: string;
   // form_header
   heading?: string;
   subheading?: string;
@@ -351,9 +395,12 @@ export const FIELD_BLOCK_TYPES: FieldBlockType[] = [
   "number",
   "email",
   "phone",
+  "price",
+  "rating",
+  "file_upload",
 ];
 
-export const CONTENT_BLOCK_TYPES: ContentBlockType[] = ["confirmation", "text_panel"];
+export const CONTENT_BLOCK_TYPES: ContentBlockType[] = ["confirmation", "text_panel", "countdown"];
 
 export const DEFAULT_USERNAME_LABEL = "Username (Telegram / Discord / WhatsApp)";
 

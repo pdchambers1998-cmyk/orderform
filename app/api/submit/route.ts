@@ -15,6 +15,7 @@ import { effectiveAnswers, visibleBlockIds } from "@/lib/conditions";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
 import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 import { normalizePaymentVerification, validatePaymentVerification } from "@/lib/payment-verification";
+import { isValidFieldUploadPath } from "@/lib/file-upload";
 
 interface SubmitBody {
   slug?: string;
@@ -136,6 +137,23 @@ export async function POST(req: Request) {
     if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) {
       return NextResponse.json(
         { error: `"${block.label ?? block.type}" is required.` },
+        { status: 400 },
+      );
+    }
+  }
+  // File Upload fields (P1-9): the answer is a storage path minted by
+  // /api/upload-file for THIS form. Presence is enforced by the required
+  // check above, the same way payment_proof_url is enforced; here a
+  // non-empty value must be a well-formed reference under this form's
+  // field-uploads prefix, so an order cannot carry an arbitrary string
+  // or another form's file as its "upload".
+  for (const block of typedForm.blocks) {
+    if (block.type !== "file_upload" || !visibleIds.has(block.id)) continue;
+    const v = answers[block.id];
+    if (v == null || v === "") continue;
+    if (!isValidFieldUploadPath(v, slug)) {
+      return NextResponse.json(
+        { error: `"${block.label ?? "File upload"}" has an invalid file. Please upload it again.` },
         { status: 400 },
       );
     }

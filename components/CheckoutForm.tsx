@@ -15,12 +15,21 @@ import {
   normalizePaymentVerification,
   validatePaymentVerification,
 } from "@/lib/payment-verification";
-import { effectiveAnswers, visibleBlockIds } from "@/lib/conditions";
+import { effectiveAnswers, visibleBlockIds, withFieldDefaults } from "@/lib/conditions";
+import { blockStyleCss } from "@/lib/block-style";
+import { countdownTargetMs } from "@/lib/countdown";
+import {
+  FIELD_UPLOAD_ACCEPT,
+  FIELD_UPLOAD_TYPES_LINE,
+} from "@/lib/file-upload";
 import { isManifestTheme, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
+  CountdownBlock,
   FieldError,
+  PRICE_REFERENCE_NOTE,
   PaymentMethodsPanel,
   ProofUpload,
+  RatingInput,
   US_STATES,
 } from "@/components/form-ui";
 import {
@@ -66,6 +75,7 @@ const ADDRESS_FIELDS: {
 
 const FIELD_BLOCK_TYPE_LIST = [
   "short_text", "long_text", "dropdown", "checkboxes", "radio", "number", "email", "phone",
+  "price", "rating", "file_upload",
 ];
 
 export interface PlacedDetails {
@@ -158,6 +168,11 @@ export default function CheckoutForm({
   const [proofPath, setProofPath] = useState<string | null>(null);
   const [proofName, setProofName] = useState<string | null>(null);
   const [proofMsg, setProofMsg] = useState<string | null>(null);
+  // File Upload fields (P1-9): per-block upload state; the stored path
+  // rides in `answers` like any other field value.
+  const [fileStates, setFileStates] = useState<
+    Record<string, { name: string | null; uploading: boolean; msg: string | null }>
+  >({});
   const [honeypot, setHoneypot] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [summary, setSummary] = useState<string | null>(null);
@@ -358,6 +373,51 @@ export default function CheckoutForm({
     setProofMsg(null);
   }
 
+  async function uploadFieldFile(block: Block, file: File) {
+    if (preview) {
+      setFileStates((s) => ({
+        ...s,
+        [block.id]: { name: null, uploading: false, msg: "File uploads are disabled in preview." },
+      }));
+      return;
+    }
+    setFileStates((s) => ({
+      ...s,
+      [block.id]: { name: file.name, uploading: true, msg: null },
+    }));
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("slug", form.slug);
+    try {
+      const res = await fetch("/api/upload-file", { method: "POST", body: fd });
+      const data = (await res.json()) as { path?: string; error?: string };
+      if (!res.ok || !data.path) throw new Error(data.error ?? "Upload failed.");
+      clearError(block.id);
+      setAnswers((a) => ({ ...a, [block.id]: data.path as string }));
+      setFileStates((s) => ({
+        ...s,
+        [block.id]: { name: file.name, uploading: false, msg: null },
+      }));
+    } catch (err) {
+      setFileStates((s) => ({
+        ...s,
+        [block.id]: {
+          name: null,
+          uploading: false,
+          msg: err instanceof Error ? err.message : "Upload failed.",
+        },
+      }));
+    }
+  }
+
+  function removeFieldFile(block: Block) {
+    setAnswers((a) => ({ ...a, [block.id]: "" }));
+    setFileStates((s) => ({
+      ...s,
+      [block.id]: { name: null, uploading: false, msg: null },
+    }));
+  }
+
   function validate(): FieldErr[] {
     const errs: FieldErr[] = [];
     const push = (key: string, label: string, message: string) =>
@@ -423,7 +483,12 @@ export default function CheckoutForm({
           break;
         default:
           if (block.required && FIELD_BLOCK_TYPE_LIST.includes(block.type)) {
-            const v = answers[block.id];
+            // A price field's seller preset counts as its value (the
+            // buyer sees it prefilled; withFieldDefaults records it).
+            const v =
+              block.type === "price"
+                ? answers[block.id] || block.default_value || ""
+                : answers[block.id];
             if (v == null || v === "" || (Array.isArray(v) && v.length === 0))
               push(block.id, block.label || "Field", `${block.label || "This field"} is required.`);
           }
@@ -472,7 +537,7 @@ export default function CheckoutForm({
           buyer_contact: buyerContact.trim(),
           buyer_notes: buyerNotes.trim() || null,
           address: form.blocks.some((b) => b.type === "address") ? address : null,
-          answers: effectiveAnswers(form.blocks, answers),
+          answers: withFieldDefaults(form.blocks, effectiveAnswers(form.blocks, answers)),
           items,
           shipping_option_id: shippingId,
           coupon_codes:
@@ -543,7 +608,7 @@ export default function CheckoutForm({
       setAnswers((a) => ({ ...a, [block.id]: v }));
     };
     return (
-      <div key={block.id} data-err={block.id}>
+      <div key={block.id} data-err={block.id} style={blockStyleCss(block.style)}>
         <label className="block text-sm font-medium">
           {block.label}
           {block.required && <span className="text-red-600"> *</span>}
@@ -566,6 +631,53 @@ export default function CheckoutForm({
             placeholder={block.placeholder}
             className={inputCls}
           />
+        )}
+        {block.type === "price" && (
+          <div>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500">
+                $
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={((value as string) ?? "") || block.default_value || ""}
+                onChange={(e) => set(e.target.value.replace(/[^0-9.]/g, ""))}
+                placeholder={block.placeholder || "0.00"}
+                className={`${inputCls} pl-7`}
+                aria-label={block.label || "Amount"}
+              />
+            </div>
+            <p className="mt-1 text-xs text-neutral-500">{PRICE_REFERENCE_NOTE}</p>
+          </div>
+        )}
+        {block.type === "rating" && (
+          <RatingInput
+            value={Number.parseInt((value as string) ?? "", 10) || 0}
+            onChange={(n) => set(n === 0 ? "" : String(n))}
+            accent={accent}
+          />
+        )}
+        {block.type === "file_upload" && (
+          <div>
+            <ProofUpload
+              fileName={
+                fileStates[block.id]?.name ??
+                (typeof value === "string" && value ? value.split("/").pop() ?? "Uploaded file" : null)
+              }
+              uploading={Boolean(fileStates[block.id]?.uploading)}
+              onFile={(f) => void uploadFieldFile(block, f)}
+              onRemove={() => removeFieldFile(block)}
+              accent={accent}
+              typesLine={FIELD_UPLOAD_TYPES_LINE}
+              accept={FIELD_UPLOAD_ACCEPT}
+            />
+            {fileStates[block.id]?.msg && (
+              <p className="mt-1 text-sm font-medium text-red-600" role="alert">
+                {fileStates[block.id]?.msg}
+              </p>
+            )}
+          </div>
         )}
         {block.type === "long_text" && (
           <textarea
@@ -892,7 +1004,7 @@ export default function CheckoutForm({
       case "confirmation": {
         const checked = answers[block.id] === "yes";
         return (
-          <section key={block.id} className={cardCls} style={cardStyle} data-err={block.id}>
+          <section key={block.id} className={cardCls} style={{ ...cardStyle, ...blockStyleCss(block.style) }} data-err={block.id}>
             <label className="flex cursor-pointer items-start gap-3 text-sm">
               <input
                 type="checkbox"
@@ -913,11 +1025,21 @@ export default function CheckoutForm({
       case "text_panel":
         if (!block.text && !block.heading) return null;
         return (
-          <section key={block.id} className={cardCls} style={cardStyle}>
+          <section key={block.id} className={cardCls} style={{ ...cardStyle, ...blockStyleCss(block.style) }}>
             {block.heading && <h2 className="font-semibold">{block.heading}</h2>}
             {block.text && (
               <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
             )}
+          </section>
+        );
+      case "countdown":
+        return (
+          <section key={block.id} className={cardCls} style={{ ...cardStyle, ...blockStyleCss(block.style) }}>
+            <CountdownBlock
+              title={block.heading}
+              text={block.text}
+              targetMs={countdownTargetMs(block.target_date, block.target_time, block.target_tz)}
+            />
           </section>
         );
       default:

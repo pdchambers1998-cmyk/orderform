@@ -1,4 +1,10 @@
 import type { Block, Coupon, FormSale } from "@/lib/types";
+import { isKnownStyleFont } from "@/lib/block-style";
+import {
+  countdownTimezone,
+  isValidCountdownDate,
+  isValidCountdownTime,
+} from "@/lib/countdown";
 import { conditionIssues } from "@/lib/conditions";
 
 /**
@@ -99,6 +105,39 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
   if (!input.blocks.some((b) => b.type === "customer_info"))
     blockMessages.push("Add a Customer info block so you know who ordered.");
   group("blocks", "Review the form blocks.", "builder-blocks", blockMessages);
+
+  // -------------------------------------------- styles + countdown (P1-9)
+  // The renderers clamp/drop anything out of range, so these messages are
+  // seller guidance, in the same spirit as the rest of this file: flag the
+  // values that would not render the way the seller picked them.
+  const styleMessages: string[] = [];
+  for (const block of input.blocks) {
+    const who = block.label?.trim() || block.heading?.trim() || "A block";
+    const s = block.style;
+    if (s) {
+      if (s.font && !isKnownStyleFont(s.font))
+        styleMessages.push(`${who} uses a font that isn't in the style list. Pick one from the Font dropdown.`);
+      if (typeof s.font_size === "number" && (s.font_size < 10 || s.font_size > 64))
+        styleMessages.push(`${who} has a text size outside 10-64. It will be clamped to that range.`);
+      if (typeof s.opacity === "number" && (s.opacity < 0 || s.opacity > 100))
+        styleMessages.push(`${who} has an opacity outside 0-100%. It will be clamped to that range.`);
+    }
+    if (block.type === "countdown") {
+      const anyTarget = Boolean(block.target_date || block.target_time || block.target_tz);
+      const fullTarget = Boolean(block.target_date && block.target_time && block.target_tz);
+      if (anyTarget && !fullTarget)
+        styleMessages.push(
+          "The countdown timer needs a target date, a target time, and a time zone. Until all three are set it shows the unset message.",
+        );
+      if (block.target_date && !isValidCountdownDate(block.target_date))
+        styleMessages.push("The countdown timer's target date isn't a valid date.");
+      if (block.target_time && !isValidCountdownTime(block.target_time))
+        styleMessages.push("The countdown timer's target time isn't a valid time.");
+      if (block.target_tz && !countdownTimezone(block.target_tz))
+        styleMessages.push("The countdown timer's time zone isn't in the list. Pick one from the dropdown.");
+    }
+  }
+  group("styles", "Review the block styles.", "builder-blocks", styleMessages);
 
   // ---------------------------------------------------------- payment methods
   const paymentMessages: string[] = [];

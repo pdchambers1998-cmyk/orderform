@@ -114,7 +114,13 @@ export function conditionSourceKind(block: Block): ConditionSourceKind | null {
     case "phone":
       return "text";
     case "number":
+    case "price": // a currency amount compares numerically (P1-9)
+    case "rating": // a 1-5 star pick compares numerically (P1-9)
       return "number";
+    case "file_upload":
+      // The answer is a storage path; only the empty/not-empty operators
+      // are meaningful, but they ride the text family like other strings.
+      return "text";
     case "dropdown":
     case "radio":
       return "choice";
@@ -325,6 +331,31 @@ export function effectiveAnswers(blocks: Block[], answers: AnswerMap): AnswerMap
   const out: AnswerMap = {};
   for (const [key, value] of Object.entries(answers)) {
     if (!hiddenIds.has(key)) out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Price field presets (P1-9): a price block may carry a seller-set
+ * default_value. The renderers display it prefilled; this fills it into
+ * the answers a submit actually sends when the buyer never touched the
+ * field, so what the buyer saw is what the order records. Only visible
+ * blocks are filled (call after effectiveAnswers-style pruning, or pass
+ * the raw answers and let visibility be recomputed here). The value is a
+ * reference amount only: nothing in pricing ever reads it.
+ */
+export function withFieldDefaults(blocks: Block[], answers: AnswerMap): AnswerMap {
+  const visible = visibleBlockIds(blocks, answers);
+  let out = answers;
+  for (const block of blocks) {
+    if (block.type !== "price" || !visible.has(block.id)) continue;
+    const preset = block.default_value?.trim();
+    if (!preset) continue;
+    const current = answers[block.id];
+    if (current == null || current === "") {
+      if (out === answers) out = { ...answers };
+      out[block.id] = preset;
+    }
   }
   return out;
 }

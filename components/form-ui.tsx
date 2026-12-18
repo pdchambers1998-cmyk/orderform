@@ -9,6 +9,7 @@ import {
   type PaymentMethod,
 } from "@/lib/types";
 import { paymentStanding } from "@/lib/payment-verification";
+import { COUNTDOWN_UNSET_TEXT, countdownParts } from "@/lib/countdown";
 
 /**
  * Shared building blocks for the public order forms (group-buy renderer and
@@ -605,6 +606,8 @@ export function ProofUpload({
   onFile,
   onRemove,
   accent,
+  typesLine = PROOF_TYPES_LINE,
+  accept = PROOF_ACCEPT,
 }: {
   /** Name of the uploaded file, non-null once an upload has succeeded. */
   fileName: string | null;
@@ -612,6 +615,9 @@ export function ProofUpload({
   onFile: (file: File) => void;
   onRemove: () => void;
   accent?: string;
+  /** Accepted-types caption; the File Upload field passes its own line. */
+  typesLine?: string;
+  accept?: string;
 }) {
   const [dragOver, setDragOver] = useState(false);
 
@@ -659,10 +665,10 @@ export function ProofUpload({
       <span className="mt-2 text-sm font-semibold text-neutral-800">
         {uploading ? "Uploading..." : "Click or drag to upload"}
       </span>
-      <span className="mt-1 text-xs text-neutral-500">{PROOF_TYPES_LINE}</span>
+      <span className="mt-1 text-xs text-neutral-500">{typesLine}</span>
       <input
         type="file"
-        accept={PROOF_ACCEPT}
+        accept={accept}
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -673,6 +679,112 @@ export function ProofUpload({
     </label>
   );
 }
+
+// ------------------------------------------------- P1-9 field components
+/**
+ * Countdown Timer block (P1-9): four boxes, Days / Hours / Minutes /
+ * Seconds, ticking once a second toward the target instant computed by
+ * lib/countdown.ts. An unset target renders exactly the audit's unset
+ * text; an expired timer renders zeros. `now` starts at mount time on
+ * both server and client renders (the component is only ever rendered
+ * client-side in the buyer forms), and the first tick aligns it.
+ */
+export function CountdownBlock({
+  title,
+  text,
+  targetMs,
+}: {
+  title?: string;
+  text?: string;
+  /** Target instant from countdownTargetMs(); null = unset. */
+  targetMs: number | null;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (targetMs == null) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [targetMs]);
+
+  if (targetMs == null) {
+    return (
+      <div>
+        {title && <h2 className="font-semibold">{title}</h2>}
+        {text && <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{text}</p>}
+        <p className="mt-2 text-sm text-neutral-600">{COUNTDOWN_UNSET_TEXT}</p>
+      </div>
+    );
+  }
+  const parts = countdownParts(targetMs, now);
+  const boxes: { value: number; label: string }[] = [
+    { value: parts.days, label: "Days" },
+    { value: parts.hours, label: "Hours" },
+    { value: parts.minutes, label: "Minutes" },
+    { value: parts.seconds, label: "Seconds" },
+  ];
+  return (
+    <div>
+      {title && <h2 className="font-semibold">{title}</h2>}
+      {text && <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{text}</p>}
+      <div className="mt-3 flex gap-2" role="timer" aria-label="Countdown">
+        {boxes.map((b) => (
+          <div
+            key={b.label}
+            className="min-w-16 flex-1 rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-3 text-center"
+          >
+            <div className="text-2xl font-bold tabular-nums">
+              {b.label === "Days" ? String(b.value) : String(b.value).padStart(2, "0")}
+            </div>
+            <div className="mt-0.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
+              {b.label}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Rating field (P1-9): five stars, click to pick 1-5, click the current
+ * value again to clear. The value rides in answers as "1".."5" (or ""
+ * when cleared), like every other field.
+ */
+export function RatingInput({
+  value,
+  onChange,
+  accent,
+}: {
+  value: number; // 0 = no rating
+  onChange: (v: number) => void;
+  accent?: string;
+}) {
+  return (
+    <div className="mt-1 flex gap-1" role="radiogroup" aria-label="Rating">
+      {[1, 2, 3, 4, 5].map((n) => {
+        const filled = n <= value;
+        return (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={value === n}
+            aria-label={`${n} star${n === 1 ? "" : "s"}`}
+            onClick={() => onChange(value === n ? 0 : n)}
+            className="text-3xl leading-none transition-transform hover:scale-110"
+            style={filled && accent ? { color: accent } : undefined}
+          >
+            <span className={filled ? "text-amber-500" : "text-neutral-300"}>{filled ? "★" : "☆"}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The Price field's fixed helper line (audit §3, verbatim). */
+export const PRICE_REFERENCE_NOTE =
+  "Reference amount only - does not add to the order total or Profit & Loss";
 
 // -------------------------------------------------------------- scroll buttons
 /**

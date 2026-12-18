@@ -350,7 +350,13 @@ export default function SubmissionsTable({
                         return (
                           <div key={b.id} className="flex gap-2">
                             <dt className="font-medium text-neutral-500">{b.label}:</dt>
-                            <dd>{Array.isArray(v) ? v.join(", ") : v}</dd>
+                            <dd>
+                              {b.type === "file_upload" && typeof v === "string"
+                                ? (v.split("/").pop() ?? v)
+                                : Array.isArray(v)
+                                  ? v.join(", ")
+                                  : v}
+                            </dd>
                           </div>
                         );
                       })}

@@ -10,6 +10,7 @@ import {
   type EzForm,
   type Submission,
 } from "@/lib/types";
+import { FIELD_UPLOAD_BUCKET } from "@/lib/file-upload";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,27 @@ export default async function OrderDetailPage({
         .from("payment-proofs")
         .createSignedUrl(order.payment_proof_url, 3600);
       proofUrl = data?.signedUrl ?? null;
+    }
+  }
+
+  // File Upload answers (P1-9) are storage paths in the same private
+  // bucket: mint a signed URL per uploaded file so the seller can open
+  // them from the answers list below, exactly like the proof above.
+  const fileUploadUrls = new Map<string, string>();
+  {
+    const uploadBlocks = typedForm.blocks.filter((b) => b.type === "file_upload");
+    if (uploadBlocks.length > 0) {
+      const admin = getAdminSupabase();
+      if (admin) {
+        for (const b of uploadBlocks) {
+          const v = order.answers?.[b.id];
+          if (typeof v !== "string" || !v) continue;
+          const { data } = await admin.storage
+            .from(FIELD_UPLOAD_BUCKET)
+            .createSignedUrl(v, 3600);
+          if (data?.signedUrl) fileUploadUrls.set(b.id, data.signedUrl);
+        }
+      }
     }
   }
 
@@ -156,10 +178,24 @@ export default async function OrderDetailPage({
                 {fieldBlocks.map((b) => {
                   const v = order.answers[b.id];
                   if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) return null;
+                  const signed = b.type === "file_upload" ? fileUploadUrls.get(b.id) : undefined;
                   return (
                     <div key={b.id} className="flex gap-2">
                       <dt className="font-medium text-neutral-500">{b.label}:</dt>
-                      <dd>{Array.isArray(v) ? v.join(", ") : v}</dd>
+                      <dd>
+                        {signed ? (
+                          <a
+                            href={signed}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-medium text-emerald-700 underline"
+                          >
+                            View uploaded file
+                          </a>
+                        ) : (
+                          <>{Array.isArray(v) ? v.join(", ") : v}</>
+                        )}
+                      </dd>
                     </div>
                   );
                 })}

@@ -11,6 +11,9 @@ import {
 } from "@/lib/coupons";
 import { priceOrder } from "@/lib/pricing";
 import { CONDITION_OPERATORS, conditionSourceKind } from "@/lib/conditions";
+import { STYLE_FONT_GROUPS, blockStyleCss } from "@/lib/block-style";
+import { COUNTDOWN_TIMEZONES, countdownTargetMs } from "@/lib/countdown";
+import { CountdownBlock } from "@/components/form-ui";
 import {
   CONTENT_BLOCK_TYPES,
   DEFAULT_FORM_SALE,
@@ -24,6 +27,7 @@ import {
   methodConfirmation,
   uid,
   type Block,
+  type BlockStyle,
   type BlockCondition,
   type BlockConditions,
   type BlockType,
@@ -267,6 +271,212 @@ export function ConditionsEditor({
   );
 }
 
+// ------------------------------------------------------------- STYLE panel
+/**
+ * The shared STYLE panel (P1-9; audit §3): the same controls on every
+ * text-bearing block. Values write straight onto block.style; a field
+ * left at its default stays ABSENT from the object, so clearing the
+ * panel returns the block to theme defaults exactly. A live preview line
+ * under the controls renders the block's own label/heading through the
+ * same blockStyleCss() the buyer renderers use.
+ */
+export function StyleEditor({
+  block,
+  update,
+}: {
+  block: Block;
+  update: (id: string, patch: Partial<Block>) => void;
+}) {
+  const style: BlockStyle = block.style ?? {};
+  const set = (patch: Partial<BlockStyle>) => {
+    const next: BlockStyle = { ...style, ...patch };
+    for (const k of Object.keys(next) as (keyof BlockStyle)[]) {
+      if (next[k] === undefined || next[k] === "" || next[k] === null) delete next[k];
+    }
+    update(block.id, { style: Object.keys(next).length ? next : null });
+  };
+  const num = (v: string) => (v === "" ? undefined : Number(v));
+  const previewText =
+    block.label?.trim() || block.heading?.trim() || block.text?.trim() || "Style preview";
+
+  return (
+    <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Style</p>
+      <div className="mt-2 grid gap-3 sm:grid-cols-2">
+        <label className={labelCls}>
+          Font
+          <select
+            value={style.font ?? ""}
+            onChange={(e) => set({ font: e.target.value || undefined })}
+            className={inputCls}
+          >
+            <option value="">Default (form theme)</option>
+            {STYLE_FONT_GROUPS.map((g) => (
+              <optgroup key={g.group} label={g.group}>
+                {g.fonts.map((f) => (
+                  <option key={f.name} value={f.name}>
+                    {f.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        <label className={labelCls}>
+          Text size (10-64)
+          <input
+            type="number"
+            min={10}
+            max={64}
+            value={style.font_size ?? ""}
+            onChange={(e) => set({ font_size: num(e.target.value) })}
+            className={inputCls}
+            placeholder="Default"
+          />
+        </label>
+        <label className={labelCls}>
+          Weight
+          <select
+            value={style.bold ? "bold" : "default"}
+            onChange={(e) => set({ bold: e.target.value === "bold" ? true : undefined })}
+            className={inputCls}
+          >
+            <option value="default">Default</option>
+            <option value="bold">Bold</option>
+          </select>
+        </label>
+        <label className={labelCls}>
+          Alignment
+          <select
+            value={style.align ?? ""}
+            onChange={(e) =>
+              set({ align: (e.target.value || undefined) as BlockStyle["align"] })
+            }
+            className={inputCls}
+          >
+            <option value="">Default</option>
+            <option value="left">Left</option>
+            <option value="center">Center</option>
+            <option value="right">Right</option>
+          </select>
+        </label>
+        <label className={labelCls}>
+          Letter spacing (px)
+          <input
+            type="number"
+            step="0.5"
+            value={style.letter_spacing ?? ""}
+            onChange={(e) => set({ letter_spacing: num(e.target.value) })}
+            className={inputCls}
+            placeholder="Default"
+          />
+        </label>
+        <label className={labelCls}>
+          Line height
+          <input
+            type="number"
+            step="0.1"
+            min="0.8"
+            max="3"
+            value={style.line_height ?? ""}
+            onChange={(e) => set({ line_height: num(e.target.value) })}
+            className={inputCls}
+            placeholder="Default"
+          />
+        </label>
+        <label className={labelCls}>
+          Font color
+          <span className="mt-1 flex items-center gap-2">
+            <input
+              type="color"
+              value={style.color ?? "#333333"}
+              onChange={(e) => set({ color: e.target.value })}
+              className="h-9 w-12 shrink-0 cursor-pointer rounded border border-neutral-300 bg-white p-0.5"
+            />
+            <input
+              value={style.color ?? ""}
+              onChange={(e) => set({ color: e.target.value || undefined })}
+              className={inputCls}
+              placeholder="#333333"
+            />
+          </span>
+        </label>
+        <label className={labelCls}>
+          Background
+          <span className="mt-1 flex items-center gap-2">
+            <input
+              type="color"
+              value={style.background ?? "#ffffff"}
+              onChange={(e) => set({ background: e.target.value })}
+              className="h-9 w-12 shrink-0 cursor-pointer rounded border border-neutral-300 bg-white p-0.5"
+            />
+            <input
+              value={style.background ?? ""}
+              onChange={(e) => set({ background: e.target.value || undefined })}
+              className={inputCls}
+              placeholder="#ffffff"
+            />
+          </span>
+        </label>
+        <label className={labelCls}>
+          Decoration
+          <select
+            value={style.decoration ?? "none"}
+            onChange={(e) =>
+              set({
+                decoration:
+                  e.target.value === "none"
+                    ? undefined
+                    : (e.target.value as BlockStyle["decoration"]),
+              })
+            }
+            className={inputCls}
+          >
+            <option value="none">None</option>
+            <option value="underline">Underline</option>
+            <option value="strikethrough">Strikethrough</option>
+            <option value="italic">Italic</option>
+          </select>
+        </label>
+        <label className={labelCls}>
+          Opacity ({style.opacity ?? 100}%)
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={style.opacity ?? 100}
+            onChange={(e) =>
+              set({ opacity: Number(e.target.value) === 100 ? undefined : Number(e.target.value) })
+            }
+            className="mt-2 w-full"
+          />
+        </label>
+      </div>
+      <div className="mt-3 rounded-lg bg-neutral-50 px-3 py-2" style={blockStyleCss(block.style)}>
+        {previewText}
+      </div>
+      {block.style && (
+        <button
+          type="button"
+          onClick={() => update(block.id, { style: null })}
+          className="mt-2 text-xs font-medium text-red-600 underline"
+        >
+          Clear style
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Block types the shared STYLE panel applies to (P1-9). */
+export const STYLEABLE_BLOCK_TYPES: string[] = [
+  "form_header",
+  "text_panel",
+  "confirmation",
+  "countdown",
+  ...FIELD_BLOCK_TYPES,
+];
+
 // ------------------------------------------------------------------- blocks
 const BLOCK_LABELS: Record<BlockType, string> = {
   form_header: "Form header",
@@ -285,8 +495,12 @@ const BLOCK_LABELS: Record<BlockType, string> = {
   number: "Number question",
   email: "Email question",
   phone: "Phone question",
+  price: "Price (Currency Amount)",
+  rating: "Rating",
+  file_upload: "File upload",
   confirmation: "Confirmation (consent checkbox)",
   text_panel: "Instructions panel",
+  countdown: "Countdown timer",
 };
 
 export function BlocksEditor({
@@ -337,6 +551,13 @@ export function BlocksEditor({
     if (addType === "text_panel") {
       base.heading = "";
       base.text = "";
+    }
+    if (addType === "countdown") {
+      base.heading = "";
+      base.text = "";
+      base.target_date = "";
+      base.target_time = "";
+      base.target_tz = "CT";
     }
     setBlocks([...blocks, base]);
   }
@@ -461,6 +682,49 @@ export function BlocksEditor({
               </div>
             )}
 
+            {block.type === "countdown" && (
+              <div className="mt-3 grid gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className={labelCls}>
+                    Title
+                    <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Sale ends in" />
+                  </label>
+                  <label className={labelCls}>
+                    Text
+                    <input value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} className={inputCls} placeholder="Order before the timer runs out" />
+                  </label>
+                  <label className={labelCls}>
+                    Target date
+                    <input type="date" value={block.target_date ?? ""} onChange={(e) => update(block.id, { target_date: e.target.value })} className={inputCls} />
+                  </label>
+                  <label className={labelCls}>
+                    Target time
+                    <input type="time" value={block.target_time ?? ""} onChange={(e) => update(block.id, { target_time: e.target.value })} className={inputCls} />
+                  </label>
+                  <label className={labelCls}>
+                    Time zone
+                    <select value={block.target_tz ?? "CT"} onChange={(e) => update(block.id, { target_tz: e.target.value })} className={inputCls}>
+                      {COUNTDOWN_TIMEZONES.map((tz) => (
+                        <option key={tz.value} value={tz.value}>{tz.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                  <CountdownBlock
+                    title={block.heading || undefined}
+                    text={block.text || undefined}
+                    targetMs={countdownTargetMs(block.target_date, block.target_time, block.target_tz)}
+                  />
+                </div>
+                <p className="text-xs text-neutral-500">
+                  Buyers see four boxes (Days / Hours / Minutes / Seconds) counting down to the
+                  target in the chosen time zone. With no complete target set, the block shows
+                  &quot;Set a target date and time in the builder.&quot;
+                </p>
+              </div>
+            )}
+
             {block.type === "payment_proof" && (
               <div className="mt-3 grid gap-3">
                 <label className="flex items-center gap-2 text-sm font-medium">
@@ -499,11 +763,40 @@ export function BlocksEditor({
                     />
                   </label>
                 )}
-                <div className="grid gap-3 sm:grid-cols-2">
+                {block.type === "price" && (
                   <label className={labelCls}>
-                    Placeholder
-                    <input value={block.placeholder ?? ""} onChange={(e) => update(block.id, { placeholder: e.target.value })} className={inputCls} />
+                    Preset amount (optional, buyer can change it)
+                    <input
+                      value={block.default_value ?? ""}
+                      onChange={(e) => update(block.id, { default_value: e.target.value.replace(/[^0-9.]/g, "") })}
+                      className={inputCls}
+                      placeholder="0.00"
+                      inputMode="decimal"
+                    />
+                    <span className="mt-1 block text-xs font-normal text-neutral-500">
+                      Reference amount only - it never adds to the order total or Profit &amp; Loss.
+                    </span>
                   </label>
+                )}
+                {block.type === "file_upload" && (
+                  <p className="text-xs text-neutral-500">
+                    Buyers upload one image or PDF (max 25MB). The file is stored privately and
+                    appears as a link on the order. There are no type or size settings for this
+                    field.
+                  </p>
+                )}
+                {block.type === "rating" && (
+                  <p className="text-xs text-neutral-500">
+                    Buyers pick 1-5 stars. The pick is stored with the order like any other answer.
+                  </p>
+                )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {block.type !== "rating" && block.type !== "file_upload" && (
+                    <label className={labelCls}>
+                      Placeholder
+                      <input value={block.placeholder ?? ""} onChange={(e) => update(block.id, { placeholder: e.target.value })} className={inputCls} />
+                    </label>
+                  )}
                   <label className={labelCls}>
                     Help text
                     <input value={block.help_text ?? ""} onChange={(e) => update(block.id, { help_text: e.target.value })} className={inputCls} />
@@ -542,6 +835,10 @@ export function BlocksEditor({
             )}
             {block.type === "coupon" && (
               <p className="mt-2 text-sm text-neutral-500">Lets buyers enter a discount code (codes are managed in the Coupons section).</p>
+            )}
+
+            {STYLEABLE_BLOCK_TYPES.includes(block.type) && (
+              <StyleEditor block={block} update={update} />
             )}
 
             <ConditionsEditor block={block} blocks={blocks} update={update} />
