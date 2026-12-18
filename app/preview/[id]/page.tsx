@@ -4,7 +4,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/client";
 import FormPreview from "@/components/FormPreview";
 import SetupNotice from "@/components/SetupNotice";
 import type { PreviewSnapshot } from "@/lib/preview";
-import type { EzForm, Product, Promotion, ShippingOption } from "@/lib/types";
+import type { BoothForm, Product, Promotion, ShippingOption } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -45,7 +45,7 @@ export default async function FormPreviewPage({
 
   const { data: form } = await supabase.from("forms").select("*").eq("id", id).single();
   if (!form) notFound();
-  const typedForm = form as EzForm;
+  const typedForm = form as BoothForm;
 
   const [products, shipping, promotions] = await Promise.all([
     supabase

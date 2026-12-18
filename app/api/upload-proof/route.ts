@@ -32,7 +32,7 @@ export async function POST(req: Request) {
   if (file.size > 25 * 1024 * 1024) {
     return NextResponse.json({ error: "File is too large (25 MB max)." }, { status: 400 });
   }
-  // Images (the EZFormz set: JPG, PNG, GIF, WebP, HEIC, HEIF) or a PDF.
+  // Images (the reference set: JPG, PNG, GIF, WebP, HEIC, HEIF) or a PDF.
   // HEIC/HEIF files often arrive with an empty or generic MIME type, so fall
   // back to the file extension when the type tells us nothing.
   const rawExt = (file.name.split(".").pop() ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");

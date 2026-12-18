@@ -1,6 +1,6 @@
-# EZFormz parity build (Dec 17, 2026)
+# Reference parity build (Dec 17, 2026)
 
-Built from a live click-through audit of ezformz.net/f/ptx-order. Everything
+Built from a live click-through audit of the reference product's PTX order form. Everything
 new is opt-in per form/product: forms and products that do not use the new
 fields render exactly as before. Local commits only; nothing pushed or
 deployed. One migration file was written but NOT run:
@@ -56,7 +56,7 @@ there and order submission will fail; run it before deploying this code.
    yours." with Resume and Discard. Cleared on successful submit.
    Storefront cart persistence untouched.
 9. **Validation UX: built.** Failed submits mark each invalid field inline
-   (red border + message under the field, EZFormz-style wording such as
+   (red border + message under the field, reference-style wording such as
    "First name is required."), show the red summary banner "Please complete:
    <first field> and N more required fields." above the submit button, and
    auto-scroll to the first error. Applies to both public renderers.

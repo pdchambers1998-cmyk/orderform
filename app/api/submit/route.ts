@@ -20,7 +20,7 @@ import { effectiveAnswers, visibleBlockIds, withFieldDefaults } from "@/lib/cond
 import { withCalculationAnswers } from "@/lib/calculations";
 import { agreementAllChecked, agreementItemAnswerKey } from "@/lib/types";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
-import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, variantPublished, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
+import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, variantPublished, type Coupon, type BoothForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 import { normalizePaymentVerification, validatePaymentVerification } from "@/lib/payment-verification";
 import { isValidFieldUploadPath } from "@/lib/file-upload";
 
@@ -111,7 +111,7 @@ export async function POST(req: Request) {
   if (!form) {
     return NextResponse.json({ error: "This form is not open or does not exist." }, { status: 404 });
   }
-  const typedForm = form as EzForm;
+  const typedForm = form as BoothForm;
 
   // Validate required field blocks and the address block.
   const answers = body.answers ?? {};
@@ -311,7 +311,7 @@ export async function POST(req: Request) {
 
   // Coupons (P0-6): the buyer may send several codes (coupon_codes;
   // coupon_code stays as the legacy single-code field). With the form's
-  // multiple-codes toggle off, only the last code counts (EZFormz:
+  // multiple-codes toggle off, only the last code counts (the reference product:
   // "a new coupon replaces the current one"). Codes load through the
   // service role (RLS hides them from anon); without it, coupons are
   // skipped entirely, the existing graceful degradation.

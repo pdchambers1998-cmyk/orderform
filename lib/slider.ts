@@ -2,7 +2,7 @@ import type { Block } from "@/lib/types";
 
 /**
  * Slider field math (P1-9 tranche 2; BACKEND-PARITY.md item 9, audit
- * §3). The documented EZFormz settings are Min / Max / Step / Start
+ * §3). The documented reference settings are Min / Max / Step / Start
  * Value / a show-value toggle; they ride on the block as slider_min /
  * slider_max / slider_step / slider_start / slider_show_value.
  *

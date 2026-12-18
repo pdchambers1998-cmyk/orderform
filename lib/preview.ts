@@ -1,9 +1,9 @@
-import type { EzForm, Product, Promotion, ShippingOption } from "@/lib/types";
+import type { BoothForm, Product, Promotion, ShippingOption } from "@/lib/types";
 
 /**
  * Builder -> preview handoff (P0-1).
  *
- * EZFormz's builder Preview renders only the SAVED form. Ours beats that:
+ * the reference product's builder Preview renders only the SAVED form. Ours beats that:
  * clicking Preview in the builder serializes the CURRENT builder state
  * (unsaved edits included) into a snapshot in localStorage, keyed by form
  * id, and opens /preview/<id>. The preview page always loads the saved DB
@@ -18,13 +18,13 @@ import type { EzForm, Product, Promotion, ShippingOption } from "@/lib/types";
  * - its base_updated_at equals the saved form's current updated_at (if
  *   the form was saved after the snapshot was taken, the saved state is
  *   newer than the snapshot and wins).
- * Otherwise the preview renders the saved DB state, exactly like EZFormz.
+ * Otherwise the preview renders the saved DB state, exactly like the reference product.
  */
 export interface PreviewSnapshot {
   version: 1;
   saved_at: number; // epoch ms when the snapshot was written
   base_updated_at: string; // forms.updated_at the snapshot was taken against
-  form: EzForm;
+  form: BoothForm;
   products: Product[];
   shipping_options: ShippingOption[];
   promotions: Promotion[];

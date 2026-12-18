@@ -28,7 +28,7 @@ import {
   slugify,
   type Block,
   type Coupon,
-  type EzForm,
+  type BoothForm,
   type FormSettings,
   type FormTheme,
   type PaymentMethod,
@@ -49,7 +49,7 @@ interface CollaboratorRow {
 
 interface Props {
   userId: string;
-  initialForm?: EzForm | null;
+  initialForm?: BoothForm | null;
   initialProducts?: Product[];
   initialShipping?: ShippingOption[];
   initialCoupons?: Coupon[];
@@ -102,7 +102,7 @@ export default function FormBuilder({
   const alertRef = useRef<HTMLDivElement>(null);
 
   // -------------------------------------------- save state (P0-2, no autosave)
-  // EZFormz semantics: changes are saved ONLY when the seller clicks Save.
+  // the reference product semantics: changes are saved ONLY when the seller clicks Save.
   // Dirty = the current document differs from the last saved (or initial)
   // signature. The baseline is the signature of the state as it was when
   // the last save succeeded, so post-save the pill reads "Saved" even
@@ -314,7 +314,7 @@ export default function FormBuilder({
     setSavedNote(null);
     const finalSlug = slugify(slug || title);
     // Save validation (P0-2): a blocked save writes nothing and lists the
-    // problems in the alert area, EZFormz style. This replaces the old
+    // problems in the alert area, the reference product style. This replaces the old
     // behavior of silently dropping blank-named rows and clamping
     // negative prices to 0.
     const issues = validateFormSave({ title, slug: finalSlug, blocks, products, shipping, sale: settings.sale, coupons });
@@ -463,7 +463,7 @@ export default function FormBuilder({
 
   /**
    * Preview (P0-1): serialize the CURRENT builder state (unsaved edits
-   * included, which EZFormz's saved-only preview cannot do) into a
+   * included, which the reference product's saved-only preview cannot do) into a
    * localStorage snapshot and open the preview route in a new tab. The
    * preview page falls back to the saved DB state when the snapshot is
    * missing, stale, or was taken against an older save (lib/preview.ts).
@@ -473,7 +473,7 @@ export default function FormBuilder({
    */
   function openPreview() {
     if (!initialForm) return;
-    const form: EzForm = {
+    const form: BoothForm = {
       ...initialForm,
       title: title.trim() || initialForm.title,
       slug: slugify(slug || title) || initialForm.slug,
@@ -756,7 +756,7 @@ export default function FormBuilder({
               >
                 <span className="block text-sm font-semibold">Stacked list</span>
                 <span className="mt-0.5 block text-xs text-neutral-500">
-                  One wide card per product, flowing down the page. The EZFormz look.
+                  One wide card per product, flowing down the page. The reference look.
                 </span>
               </button>
               <button

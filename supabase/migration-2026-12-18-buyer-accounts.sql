@@ -15,7 +15,7 @@
 --     the two halves of that lookup - My Purchases lists orders by
 --     account id and by lower(buyer_contact), newest first per buyer.
 --   profiles.saved_buyer_info: the account's saved checkout info
---     (EZFormz's Saved Checkout Info): { full_name, email, phone,
+--     (the reference product's Saved Checkout Info): { full_name, email, phone,
 --     address: { name, line1, line2, city, state, postal, country } }.
 --     A jsonb column (not a table), the same storage pattern as
 --     profiles.saved_payment_methods (P0-7): the record is always read

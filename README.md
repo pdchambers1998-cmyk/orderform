@@ -1,12 +1,12 @@
 # OrderForm
 
-A full-featured group-buy order form platform (EZFormz-class feature set, original
+A full-featured group-buy order form platform (reference-class feature set, original
 design and branding; the name "OrderForm" is a placeholder you can rename).
 Sellers build forms from ordered blocks, share a public link like
 `/f/december-group-buy`, and buyers order with no account: product cards, variants,
 bulk tiers, sales with countdowns, coupons and promotions, shipping options,
 payment instructions, and payment-proof uploads. There is **no payment
-processing** (sellers collect payment themselves, exactly like EZFormz) and it is
+processing** (sellers collect payment themselves, exactly like the reference product) and it is
 **free forever**: no paid tier.
 
 **Stack:** Next.js (App Router, TypeScript) on Vercel, Supabase (Postgres + Auth +
@@ -244,13 +244,13 @@ npm run start
 ## Push to GitHub
 
 ```bash
-cd ezform-mvp
+cd boothform
 git init            # already initialized in this repo
 git add .
 git commit -m "OrderForm full build"
-gh repo create ezform-mvp --private --source=. --push
+gh repo create boothform --private --source=. --push
 # or create the repo on github.com and:
-# git remote add origin git@github.com:<you>/ezform-mvp.git
+# git remote add origin git@github.com:<you>/boothform.git
 # git push -u origin main
 ```
 

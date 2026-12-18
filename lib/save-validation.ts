@@ -11,7 +11,7 @@ import { calculationIssues } from "@/lib/calculations";
 /**
  * Save validation for the form builder (P0-2, BACKEND-PARITY.md).
  *
- * EZFormz semantics: there is NO autosave, and a save can be BLOCKED by
+ * the reference product semantics: there is NO autosave, and a save can be BLOCKED by
  * inline validation alerts that name the problem (audit 2026-12-17 §3: an
  * unnamed shipping option blocked the save with "Add a name for this
  * shipping choice." under "Review the name and price of each shipping
@@ -26,7 +26,7 @@ import { calculationIssues } from "@/lib/calculations";
 export interface SaveIssueGroup {
   /** Stable id, also used as the report key. */
   id: string;
-  /** Group heading, EZFormz style ("Review the name and price of ..."). */
+  /** Group heading, the reference product style ("Review the name and price of ..."). */
   heading: string;
   /** DOM id of the builder section the group points at. */
   anchor: string;
@@ -97,7 +97,7 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
   const groups: SaveIssueGroup[] = [];
   const group = (id: string, heading: string, anchor: string, messages: string[]) => {
     // Dedupe identical messages (e.g. two unnamed shipping choices produce
-    // the same sentence; EZFormz shows the alert once per problem kind).
+    // the same sentence; the reference product shows the alert once per problem kind).
     const unique = [...new Set(messages)];
     if (unique.length) groups.push({ id, heading, anchor, messages: unique });
   };

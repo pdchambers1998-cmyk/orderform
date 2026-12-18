@@ -1,18 +1,18 @@
-# OrderForm vs EZFormz: Backend Parity Assessment (public sources + interactive audit)
+# OrderForm vs Reference Product: Backend Parity Assessment (public sources + interactive audit)
 
 Date: 2026-12-17. Companion to `PARITY.md` (buyer-facing) and `DESIGN.md`.
 
 ## Method and limits
 
-- **Public sources.** EZFormz help center articles (read in full, URLs cited
-  per claim), the public OpenAPI document at https://ezformz.net/openapi.json
+- **Public sources.** the reference product help center articles (read in full, URLs cited
+  per claim), the reference product's public OpenAPI document
   (HTTP 200, 145,924 bytes, OpenAPI 3.1.0, API v2.2.0; 27 paths, 45 operations,
-  40 component schemas), and https://ezformz.net/api-docs.
+  40 component schemas), and the reference product's API docs page.
 - **Interactive audit [A].** Completed 2026-12-17 (final report 3:20-3:33 PM
   CT), signed in as the account owner, read-only: no change was saved to the
   existing form; all experiments ran on one scratch form ("ZZ Audit
   Scratch"), deleted at the end. Full report:
-  `EZFORMZ-BACKEND-AUDIT-2026-12-17.md`, cited below as (audit section).
+  `REFERENCE-BACKEND-AUDIT-2026-12-17.md`, cited below as (audit section).
   Sign-in note: Cloudflare Turnstile failed deterministically in the first
   browser (agent and user retries) and passed in a fresh browser environment
   on the first Continue (audit Provenance).
@@ -41,18 +41,18 @@ Date: 2026-12-17. Companion to `PARITY.md` (buyer-facing) and `DESIGN.md`.
   and 12); (g) buyer self-service exists: the confirmation email carries
   "Pay & Upload Proof", "Edit Your Order", and "View My Purchases" buttons
   (audit section 9).
-- **Version skew warning:** `experimental.ezformz.net` articles run ~41 days old,
-  `www.ezformz.net` equivalents ~16 days old. Known divergences: www pricing
+- **Version skew warning:** the reference help center's experimental-domain articles run ~41 days old,
+  the main-domain equivalents ~16 days old. Known divergences: www pricing
   mentions payment-method surcharge/discount inside Pricing, the experimental
   full text does not; www Orders says inline P&L profit is available on Orders,
   experimental P&L says it is "temporarily paused." Inline-profit status is
   still unresolved: the audit could not settle it either (no orders).
-- OrderForm status is from the codebase at `~/workspace/projects/ezform-mvp/`
+- OrderForm status is from the codebase in the local project directory
   (Next.js 16.5.3 / React 19 / Supabase), file evidence cited per row. "Missing"
   means grepped and not found, not merely unnoticed.
 - Sources that could not be read in full:
-  https://www.ezformz.net/help/articles/payment-instructions and
-  https://experimental.ezformz.net/help/articles/request-payment-balances
+  reference help article "payment-instructions" and
+  reference help article "request-payment-balances"
   (browser read failed, not retried). Payment-fee and collect-later detail
   below is therefore partly [S]; the audit confirmed the fee controls and
   the collect-later toggle live (audit section 5) but not the
@@ -60,7 +60,7 @@ Date: 2026-12-17. Companion to `PARITY.md` (buyer-facing) and `DESIGN.md`.
 
 ## Headline numbers
 
-| Surface | EZFormz [V] | OrderForm | Audit |
+| Surface | Reference [V] | OrderForm | Audit |
 |---|---|---|---|
 | Form settings properties | 27 (OpenAPI `FormSettings`) | 7 keys, one (`currency`) stored but never read (`lib/types.ts:151`) | NOT VERIFIED - audit did not enumerate the settings schema (Settings tabs seen, §11) |
 | Theme properties | 13 top-level groups, ~60 leaf values (OpenAPI `ThemeSettings`) | 8 keys (`lib/types.ts:121`) | CORRECTED - UI is 5 areas (Quick design / Background / Components / Selected block / Saved designs), 14 component types (§8); the 13 OpenAPI groups do not map to UI groups |
@@ -86,7 +86,7 @@ P2 nice, P3 defer.
 
 ### Builder workspace
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | 3-pane builder: left block palette, center canvas, right properties panel (edit-form-blocks) | partial: single scrolling page of stacked sections, no canvas (`components/FormBuilder.tsx`) | L | P1 | CONFIRMED - left SECTIONS/FIELDS panel, center canvas, right Properties slide-over (§3) |
 | Live preview with public renderer incl. theme/pricing/coupons/page steps, no real order (edit-form-blocks) | missing: "View" link to published page only | M | P0 | CONFIRMED - Preview opens a full-width iframe under a 'Preview / Back to Editor' bar, renders the SAVED form, Submit disabled 'Preview only' (PREVIEW) |
@@ -102,14 +102,14 @@ P2 nice, P3 defer.
 | Image upload or URL with server-side fetch-and-store copy (edit-form-blocks) | partial: upload + URL fields; URL is hot-linked, not fetched/stored [I from code] | S | P2 | PARTIAL - upload and URL both offered (§3, §4); server fetch-and-store of URL images not verified |
 | Bulk product tools: paste-list Bulk Add, CSV import (create-only)/export, bulk select edits (bulk-manage-products) | missing | M | P1 | PARTIAL - Paste List, Import CSV, Download CSV template (§4); create-only semantics and bulk select edits not verified |
 
-Sources: https://www.ezformz.net/help/articles/edit-form-blocks ,
-https://www.ezformz.net/help/articles/save-recover-form-work ,
-https://www.ezformz.net/help/articles/reuse-backup-restore-forms ,
-https://experimental.ezformz.net/help/articles/bulk-manage-products
+Sources: reference help article "edit-form-blocks" ,
+reference help article "save-recover-form-work" ,
+reference help article "reuse-backup-restore-forms" ,
+reference help article "bulk-manage-products"
 
 ### Blocks / fields
 
-EZFormz block enum (34) [V, OpenAPI]: form_header, products, moq_progress,
+Reference block enum (34) [V, OpenAPI]: form_header, products, moq_progress,
 customer_info, address, payment_instructions, payment_proof, coupon, heading,
 text, textarea, number, dropdown, radio, checkbox, multi_select, poll,
 file_upload, agreement, hyperlink, divider, image, phone, currency, rich_text,
@@ -130,7 +130,7 @@ Choice, Multiple Choice, Hidden Field, Calculation, Poll. LAYOUT: Hyperlink,
 Divider, Image, Section, + Add Page. The OpenAPI 34-type enum above is
 schema shape; the live palette is the governing inventory.
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Singleton set identical to ours; question/content repeatable (sections-and-fields, edit-form-blocks) | have | - | - | CONFIRMED - same 8 sections (§3); Coupon shows no IN USE until used |
 | Date, Time, Star Rating, Slider (min/max/step/start/show value), Currency Amount (reference only), File Upload (image, must finish pre-submit) (sections-and-fields) | missing all six | M | P1 | CONFIRMED - all six in BASIC (§3); Price helper: 'Reference amount only - does not add to the order total or Profit & Loss'; File Upload has NO type/size settings in the builder |
@@ -141,28 +141,28 @@ schema shape; the live palette is the governing inventory.
 | Merge/group fields: shared group title, one labeled box, member headings suppressed; groupable set enumerated (edit-form-blocks) | missing | M | P2 | PARTIAL - merge mechanism CONFIRMED ('+ Merge into card above' divider between blocks; per-field 'Merge with field above', §3); shared group title / suppressed member headings not verified |
 | Name & Email: Show Full Name/Email/Display Name/Username, Confirm Email, username platforms (Telegram/Discord/WhatsApp/TikTok) kept separate in exports (sections-and-fields) | partial: customer_info fixed fields; buyer_username exists on submissions | S | P1 | CONFIRMED - Required / Show Full Name / Show Email / Confirm Email / Show Display Name / Show Username toggles + Username Platforms dropdown (§3) |
 | Shipping Address: per-field required, international mode with Country/province wording (sections-and-fields) | partial: address block, US-shaped | S | P2 | CONFIRMED - per-field required toggles (Street, Apt, City, State, ZIP), Accept International toggle, Show Order Notes (§3) |
-| Field validation beyond required (min/max/length/regex) | missing in ours; not documented for EZFormz either in articles read | ? | wait | CORRECTED - tested fields expose Label / Placeholder / Required / Merge / Style / Logic only; the Number field has NO min/max (§3). The 'wait' is resolved for EZFormz: no min/max/length/regex was seen |
+| Field validation beyond required (min/max/length/regex) | missing in ours; not documented for the reference product either in articles read | ? | wait | CORRECTED - tested fields expose Label / Placeholder / Required / Merge / Style / Logic only; the Number field has NO min/max (§3). The 'wait' is resolved for the reference product: no min/max/length/regex was seen |
 | Buyer draft recovery in browser, account-scoped when signed in; Save form bookmark (sections-and-fields) | partial: group-buy draft autosave; no bookmark | S | P2 | NOT VERIFIED - neither buyer draft recovery nor the form bookmark was exercised (PREVIEW, GAPS) |
 
-Sources: https://www.ezformz.net/help/articles/sections-and-fields ,
-https://www.ezformz.net/help/articles/edit-form-blocks ,
-https://ezformz.net/openapi.json
+Sources: reference help article "sections-and-fields" ,
+reference help article "edit-form-blocks" ,
+the reference product's OpenAPI document
 
 ### Logic: conditional / calculated / hidden
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Conditional Logic per field: earlier-field source only, ALL/ANY combine, operator sets by type (text equals/contains/starts/ends/empty; numeric adds gt/lt/gte/lte; date/time after/before), comparison control by source type incl. payment method, coupon applied, agreement checked (conditional-logic) | missing entirely (grep: only a comment) | L | P0 | PARTIAL - panel CONFIRMED verbatim: 'Show when ALL/ANY of these are true', + Add condition (§3); per-type operator sets not opened |
 | Required field hidden by condition is skipped server-side; visibility is UI-only, not authorization (conditional-logic) | n/a | - | - | NOT VERIFIED - no order could be placed (read-only audit, §10) |
 | Calculation field: formula over `{Field Label}` refs, display Number/Currency/Percent, not authoritative pricing (sections-and-fields) | missing | M | P1 | PARTIAL - Calculation exists in BASIC (§3); formula syntax and display modes not opened |
 | Hidden Field: captures URL parameter, default value, not secret (sections-and-fields) | missing | S | P1 | PARTIAL - Hidden Field exists in BASIC (§3); URL-parameter capture not tested |
 
-Sources: https://www.ezformz.net/help/articles/conditional-logic ,
-https://www.ezformz.net/help/articles/sections-and-fields
+Sources: reference help article "conditional-logic" ,
+reference help article "sections-and-fields"
 
 ### Products / variants / pricing
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Variant: own price/stock/low-stock alert/Max-per-Order/visibility/sale window/bulk pricing/seller note; $0 = Free (products-and-variants) | partial: name/price/stock only; no max-per-order, low-stock, visibility, variant sale/bulk, seller note | M | P0 | CONFIRMED - price, STOCK, LOW ALERT, MAX/ORDER ('Maximum quantity...'), Published toggle, Sale, Bulk, Note (§4); helper: 'Leave stock empty for unlimited.' $0 = Free not verified |
 | Stock actually reserved/decremented atomically at submit; cancel releases (pricing-discounts-coupons, order-statuses) | missing: validation/display only, never decremented (`app/api/submit/route.ts:235`) | M | P0 | NOT VERIFIED - no orders exist on the account (§10, GAPS a) |
@@ -176,15 +176,15 @@ https://www.ezformz.net/help/articles/sections-and-fields
 | Sale price with start+end window at product or variant level; product-level promo owns catalog, variant ignored; sale vs bulk mutually exclusive per level (pricing-discounts-coupons) | partial: product sale_price + sale_ends_at only, no start, sale ignored on variants | S | P1 | CORRECTED - variant sale panel has SALE PRICE + SALE ENDS only, no start (§4); Starts/Ends exist on the form-wide sale (§4 Sales); product-level Product Sale / Product Bulk chips did not reveal fields in the observed view (GAPS h) |
 | Bulk tiers: percent off / $ off each / variant-only $ off line total (pricing-discounts-coupons) | partial: min_qty -> unit price tiers only | S | P1 | CONFIRMED - variant Bulk panel: tier 'Buy [5] = [10] [% off]' with '% off', '$ off each', '$ off line total' (§4) |
 | Shared inventory counts across forms via Inventory (products-and-variants) | missing | L | P3 | NOT VERIFIED - an Inventory nav/widget exists (§1); cross-form shared counts not tested |
-| SKU / cost / weight | missing in ours; EZFormz costs live in P&L only, no SKU documented [V] | - | - | CONFIRMED - no SKU field and no digital/downloadable option in the product editor (§4, GAPS d); costs live in P&L (§10) |
+| SKU / cost / weight | missing in ours; the reference product costs live in P&L only, no SKU documented [V] | - | - | CONFIRMED - no SKU field and no digital/downloadable option in the product editor (§4, GAPS d); costs live in P&L (§10) |
 
-Sources: https://experimental.ezformz.net/help/articles/products-and-variants ,
-https://experimental.ezformz.net/help/articles/pricing-discounts-coupons ,
-https://ezformz.net/openapi.json
+Sources: reference help article "products-and-variants" ,
+reference help article "pricing-discounts-coupons" ,
+the reference product's OpenAPI document
 
 ### Sales / coupons / promotions
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Form-wide sale: active/name/starts/ends, subtotal tiers and/or quantity tiers, greatest benefit wins, interaction modes (better-of / stack / replace catalog promos) (pricing-discounts-coupons, run-sales-promotions) | missing: promotions are product_percent/bundle/buy_x_get_y only | L | P0 | CONFIRMED - Sales tab: 'Form-wide sale active' toggle, Sale name, Starts/Ends, Subtotal tiers + Add, Quantity tiers + Add, interaction dropdown present (its option list was inferred, not opened), 'Allow coupons and advanced offers while this sale applies', Advanced automatic offers (§4) |
 | Free-shipping threshold in Sales: default free method, paid-upgrade toggle, qualifying-subtotal rules, add-ons stay paid (pricing-discounts-coupons) | missing (grep: 0 hits) | M | P0 | PARTIAL - Free shipping threshold toggle CONFIRMED (§4 Sales); default-method / paid-upgrade / qualifying-subtotal rules not opened |
@@ -195,17 +195,17 @@ https://ezformz.net/openapi.json
 | Atomic reservation of use/budget/stock at submit; cancel/delete releases; refunds do not free a use; stale cart price-change review (pricing-discounts-coupons) | partial: uses incremented server-side; no budget/stock reservation, no release on cancel | M | P1 | NOT VERIFIED - no orders (§10, GAPS a) |
 | Seller manual discount / saved coupon on existing order with limit bypass, recorded seller-applied (pricing-discounts-coupons) | missing: no order editing at all | M | P1 | NOT VERIFIED - no orders (§10, GAPS a) |
 
-Sources: https://experimental.ezformz.net/help/articles/pricing-discounts-coupons ,
-https://www.ezformz.net/help/articles/run-sales-promotions ,
-https://experimental.ezformz.net/help/articles/create-coupon-codes ,
-https://ezformz.net/openapi.json
+Sources: reference help article "pricing-discounts-coupons" ,
+reference help article "run-sales-promotions" ,
+reference help article "create-coupon-codes" ,
+the reference product's OpenAPI document
 
 ### Payments
 
-Both are manual/off-platform: EZFormz is not a processor and takes no cut [S,
+Both are manual/off-platform: the reference product is not a processor and takes no cut [S,
 homepage]; OrderForm has no gateway dependency at all.
 
-| EZFormz feature | OrderForm | Gap | Pri | Audit |
+| Reference feature | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Structured method cards: rail, destination, buyer note, logo, QR image, usage limit, flat/% surcharge or discount [V sections-and-fields; discount detail S] | partial: label/network/address/instructions/verification/confirmation; no logo/QR/usage limit/fee | M | P0 | CONFIRMED - method dropdown Venmo / Cash / Cash App / PayPal / Zelle / Wise / Zeno / Crypto / Custom; Logo dropdown; QR upload or URL; Optional note; Transaction limit; Payment adjustment (§5). Shape is username-based; no 'rail' concept was seen |
 | Method hidden without deleting; at usage limit stays visible disabled "Usage limit reached" [V] | missing | S | P2 | PARTIAL - Published toggle per method CONFIRMED (§5); the buyer-side disabled 'Usage limit reached' state not verified |
@@ -214,16 +214,16 @@ homepage]; OrderForm has no gateway dependency at all.
 | Collect later / Request payment: preference-only at checkout, bearer payment-link page (30-min immediate / 7-day seller-sent), balance = expected total minus confirmed received, bulk requests [S; buyer-side V] | missing | L | P1 | PARTIAL - 'Request payment later' toggle CONFIRMED: 'Let buyers place orders now and request payment later.' (§5); the bearer payment-link page, 30-min / 7-day windows, and bulk requests not verified |
 | Saved payment methods in account, copied per form (not live-linked) [V manage-account-preferences] | missing | S | P2 | CONFIRMED - Account -> Payments saved payments + add modal (§5); note the account modal's method list lacks Cash while the builder list has it. Copy-not-live-linked behavior not verified |
 | Payment Proof: 25 MB image, TXID, add later from My Orders, Proof verified, optional auto-mark Paid [V] | partial: proof upload 25 MB + TXID/hash-or-screenshot; no add-later, no verified flag, no auto-paid | S | P1 | CONFIRMED - Payment Proof section: Required toggle, 'Mark Proof verified in Orders after you review the buyer's evidence.', 'Auto-mark order Paid when you verify payment proof' toggle (§3); buyer field 'JPG, PNG, GIF, WebP, HEIC, or HEIF (max 25MB)' (PREVIEW); add-later path is the confirmation email's 'Pay & Upload Proof' button (§9) |
-| Tax | missing in ours; EZFormz has Sales Tax sync mentioned in transfer checklist [V collaborate-transfer-forms], detail unread | ? | wait | CORRECTED - sales tax is ACCOUNT-level (Account -> Sales Tax, §12): TaxJar / TaxCloud, API token (AES-256-GCM), send triggers 'Paid and confirmed (recommended) / As soon as placed / When shipped / Completed', cancelled/refunded orders automatically reversed. Not a form-builder feature; resolves the 'wait' |
+| Tax | missing in ours; the reference product has Sales Tax sync mentioned in transfer checklist [V collaborate-transfer-forms], detail unread | ? | wait | CORRECTED - sales tax is ACCOUNT-level (Account -> Sales Tax, §12): TaxJar / TaxCloud, API token (AES-256-GCM), send triggers 'Paid and confirmed (recommended) / As soon as placed / When shipped / Completed', cancelled/refunded orders automatically reversed. Not a form-builder feature; resolves the 'wait' |
 
-Sources: https://experimental.ezformz.net/help/articles/sections-and-fields ,
-https://www.ezformz.net/help/articles/payment-instructions [S only] ,
-https://experimental.ezformz.net/help/articles/request-payment-balances [S only] ,
-https://www.ezformz.net/help/articles/manage-account-preferences
+Sources: reference help article "sections-and-fields" ,
+reference help article "payment-instructions" [S only] ,
+reference help article "request-payment-balances" [S only] ,
+reference help article "manage-account-preferences"
 
 ### Shipping
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Standard method (pick one) vs Add-on (stacks: signature/insurance/handling), Required, Allow Multiple, Max Qty 1-99, Auto-select, Require Shipping Method toggle (shipping-options) | partial: flat-rate options only, no add-on type/required/qty | M | P1 | PARTIAL - Type Standard / Add-on, Require Shipping Method toggle, Auto-select toggle CONFIRMED (§4 Shipping); Allow Multiple and Max Qty were not seen. Copy: 'Shipping methods + add-ons shown inside the order summary above Total on the live form.' |
 | Quote-after-order: $0 at checkout, seller enters final amount in Edit Order, never auto-free (shipping-options) | missing | S | P2 | PARTIAL - 'Quote after order' toggle on the shipping option CONFIRMED (§4); the Edit Order amount entry not verified (no orders) |
@@ -231,13 +231,13 @@ https://www.ezformz.net/help/articles/manage-account-preferences
 | Tracking numbers: one per line, save marks Shipped + privacy-safe tracking email (order-statuses) | missing (grep: 0 hits) | S | P0 | NOT VERIFIED - no orders (§10, GAPS a); a 'Tracking added' notification event exists (§9) |
 | FedEx / Pirate Ship CSV workflows [S] | missing | M | P3 | NOT VERIFIED - not seen; FedEx appears only as an EasyPost carrier (§6) |
 
-Sources: https://www.ezformz.net/help/articles/shipping-options ,
-https://www.ezformz.net/help/articles/easypost-shippo-labels ,
-https://www.ezformz.net/help/articles/order-statuses
+Sources: reference help article "shipping-options" ,
+reference help article "easypost-shippo-labels" ,
+reference help article "order-statuses"
 
 ### Orders / dashboard
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | 14 statuses: Received, On hold, Paid, Ordered from vendor, In Production, Packing, Partially Shipped, Ready for pickup, Shipped, Direct Vendor Shipped, Completed, Return Received, Return Refunded, Cancelled (order-statuses) | partial: 5 (new/paid/shipped/done/cancelled) | S | P0 | CONFIRMED - 14 statuses listed in the export popover (§10); names partially visible in view, truncated at 'Pa...' |
 | Orders page: search/filters across pages, status tabs, sort modes, Archived view, Edit Requested tab, unverified-payments and outstanding-payment-link filters (manage-orders-and-bundles) | partial: list + revenue total + CSV; no search/filter/sort/pagination/bulk in UI (API has status+pagination) | M | P0 | NOT VERIFIED - only the empty state ('No orders yet / Orders will appear here when customers submit them.') and the export popover were reachable (§10, GAPS a) |
@@ -252,48 +252,48 @@ https://www.ezformz.net/help/articles/order-statuses
 | Dashboard: 17 widgets, up to 16 tabs, form-card stat picker 1-5 of 9 stats (customize-dashboard) | partial: form list with order counts + role badge | L | P2 | CONFIRMED - 'Customize dashboard' lists 17 addable widgets by name (§1); form-card STATS SHOWN picker with 9 stats (§2). 'Up to 16 tabs' not verified; '+ Add a tab' produced no visible panel (GAPS g) |
 | Customers view / repeat-customer rollup (customize-dashboard) | missing: no customer list/CRM | M | P2 | PARTIAL - Customers nav + widget CONFIRMED (§1); repeat-customer rollup detail not verified |
 
-Sources: https://www.ezformz.net/help/articles/manage-orders-and-bundles ,
-https://www.ezformz.net/help/articles/order-statuses ,
-https://www.ezformz.net/help/articles/customize-dashboard
+Sources: reference help article "manage-orders-and-bundles" ,
+reference help article "order-statuses" ,
+reference help article "customize-dashboard"
 
 ### Collaborators / permissions
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | 6 built-in roles (View only, Fulfill orders, Manage inventory, Edit form, Manager, Co-owner) + Custom granular permissions incl. separate P&L view/manage (collaborate-transfer-forms) | partial: owner/collaborator, collaborator = full edit + orders | L | P1 | CONFIRMED - per-form Collaborators modal: View only / Fulfill orders (default) / Manage inventory / Edit form / Manager / Co-owner / Custom; Fulfill-orders grant list and the owner-only list shown in full; P&L granted separately via Custom (View P&L / Manage P&L) (§12) |
-| Nested builder permissions (Fields/Products/Shipping/Payment settings), mixed save rejected whole (collaborate-transfer-forms, use-ezformz-api) | missing | M | P2 | PARTIAL - owner-only areas enumerated (§12); mixed-save rejection not verified |
+| Nested builder permissions (Fields/Products/Shipping/Payment settings), mixed save rejected whole (collaborate-transfer-forms, using-the-api) | missing | M | P2 | PARTIAL - owner-only areas enumerated (§12); mixed-save rejection not verified |
 | Invite existing account by email, 7-day expiry, optional access expiry + note, accept to activate (collaborate-transfer-forms) | partial: invite-by-email row, pending until signup, no expiry, no invite email sent | S | P1 | CORRECTED - the modal shows invite-by-email with an 'Access expires' datetime and a Note (§12); a separate 7-day invite expiry was not seen |
 | Internal Form Discussion thread (collaborate-transfer-forms) | missing | M | P3 | PARTIAL - 'Use form discussion' appears in the Fulfill-orders grant list (§12); the thread UI not verified |
 | Transfer form ownership (zero orders only, 7-day invite, resets views/Sheets) (collaborate-transfer-forms) | missing | M | P3 | PARTIAL - Transfer... in the form More actions menu (§2) and 'Form transfer invite' / 'Form transfer decided' events (§9) CONFIRMED; zero-orders and 7-day terms not verified |
 
-Source: https://www.ezformz.net/help/articles/collaborate-transfer-forms
+Source: reference help article "collaborate-transfer-forms"
 
 ### Integrations
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
-| Google Sheets live mirror: Orders + Product Summary + Order Items tabs, pre-connection backfill, background updates, Check access / Refresh (sheets-and-airtable) | missing: CSV export only | L | P1 | PARTIAL - connection UI CONFIRMED: URL field, 'Share the sheet with ezformz-sheets@ezformz-integrations.iam.gserviceaccount.com as Editor', 'Rebuilds Orders, Product Summary, and Order Items sheets' (§11); live-mirror/backfill behavior not verified |
+| Google Sheets live mirror: Orders + Product Summary + Order Items tabs, pre-connection backfill, background updates, Check access / Refresh (sheets-and-airtable) | missing: CSV export only | L | P1 | PARTIAL - connection UI CONFIRMED: URL field, 'Share the sheet with the reference product's Sheets integration account as Editor', 'Rebuilds Orders, Product Summary, and Order Items sheets' (§11); live-mirror/backfill behavior not verified |
 | Airtable OAuth sync, structured tables, deleted-record retention (sheets-and-airtable) | missing | L | P3 | PARTIAL - Airtable CONFIRMED: 8 tables with field counts (Orders 25, Order Items 11, Payments 12, Products 10, Product Options 11, Coupons 24, Shipping Options 9, Form Summary 10), Connect / Refresh status, 'Not connected' (§11); deleted-record retention not verified |
 | Webhooks / Zapier / Slack / Discord | not documented in articles read; missing in ours | ? | wait | CORRECTED - NO webhooks and NO Zapier exist (§11, GAPS b). Integrations are Airtable, Google Sheets, ChatGPT/Claude MCP, and API keys. Resolves the 'wait' |
 
-Source: https://www.ezformz.net/help/articles/sheets-and-airtable
+Source: reference help article "sheets-and-airtable"
 
 ### Analytics / P&L
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Form analytics: views, orders, conversion, revenue, top customers, 30/60/90-day charts (analyze-form-orders) | missing: revenue total + counts only; no view tracking | M | P1 | NOT VERIFIED - a Views stat exists on form cards (§2); no analytics page or charts were seen |
 | Revenue report: date ranges, status selection, per-form drilldown, CSV (customize-dashboard) | missing | M | P2 | PARTIAL - Sales & Reports nav + widget CONFIRMED (§1); report detail not verified |
 | P&L: per-form, paid orders in period, unit costs, shipping/fee/other costs, dated expenses/credits, products tab allocation, Excel + detailed CSV (use-profit-loss-reports) | missing: no cost fields anywhere | L | P1 | CONFIRMED - P&L page: form dropdown, date range, Apply dates, Refresh, Download Excel, Detailed CSV, tabs Orders & costs / Products / Fees & expenses (§10); account-level P&L page (§12). The inline-profit-on-Orders contradiction stays NOT VERIFIED (no orders) |
 | Discount usage / repeat customers / AOV / stock watch widgets (customize-dashboard) | missing | M | P2 | PARTIAL - Repeat Customers, Revenue, Inventory Summary, MOQ Progress widgets among the 17 (§1); discount-usage and AOV widgets were not in the named list |
 
-Sources: https://www.ezformz.net/help/articles/analyze-form-orders ,
-https://experimental.ezformz.net/help/articles/use-profit-loss-reports ,
-https://www.ezformz.net/help/articles/customize-dashboard
+Sources: reference help article "analyze-form-orders" ,
+reference help article "use-profit-loss-reports" ,
+reference help article "customize-dashboard"
 
 ### Account / settings / API / AI
 
-EZFormz `FormSettings` (27) [V, OpenAPI]: block_border_style, notify_on_order,
+the reference product `FormSettings` (27) [V, OpenAPI]: block_border_style, notify_on_order,
 send_confirmation, confirmation_subject, confirmation_body, max_submissions,
 max_items_sold, open_date, open_date_tz, close_date, close_date_tz,
 thank_you_heading, thank_you_message, thank_you_redirect_url, form_password,
@@ -305,10 +305,10 @@ show_reviews. Plus documented UI settings not in that schema: order limits
 
 OrderForm `FormSettings` (7): moq, currency (unused), seller_email_notify,
 success_message, mode, store_layout, cover_step. Mode/store_layout/cover_step
-are ours-only (storefront is an OrderForm differentiator EZFormz docs do not
+are ours-only (storefront is an OrderForm differentiator the reference product docs do not
 show; do not remove for parity).
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Open/close dates with timezone, countdown before open (set-form-limits-access) | missing | S | P0 | NOT VERIFIED - open/close dates were not seen in the audited Settings screens (§11) |
 | Limits: max submissions, max items sold, min/max items/subtotal/final total per order (set-form-limits-access) | partial: form MOQ total only | S | P0 | NOT VERIFIED - max submissions / items sold / per-order limits were not seen in the audited Settings screens (§11) |
@@ -319,28 +319,28 @@ show; do not remove for parity).
 | Account notification matrix: bell/email/push/Telegram per event, Announcements feed (manage-account-preferences) | missing | L | P3 | CONFIRMED - account matrix of 16 events x In-app / Email / Push / Telegram with defaults (In-app+Email on, Push/Telegram off), Browser Push + Telegram DM channels, Weekly Report (§9) |
 | Account: Saved Checkout Info, timezone, default Buying/Selling dashboard, USD locked (manage-account-preferences) | partial: profile + telegram_chat_id; currency stored unused | S | P2 | CONFIRMED - Profile: Saved Checkout Info (full field set), Default dashboard Buyer/Owner; Form Defaults: 'Account currency is locked to USD.'; Timezone America/Chicago (§12) |
 | Theme: 13 groups (colors, typography, background, pageBorder, buttons, inputs, sections, productCards, layout, borders, labels, decorative, shipping) (OpenAPI ThemeSettings) | partial: 8 keys, 11 presets, photo bg/banner | M | P2 | CORRECTED - Appearance UI is Quick design / Background / Components / Selected block / Saved designs, with 14 component types gated by 'Customize this component' (§8); NO custom CSS field exists anywhere in Appearance (§8). The 13 OpenAPI groups are schema shape, not UI |
-| API keys: named, per-area permissions, 30/90-day expiry, max 5, replace flow, last-use (use-ezformz-api) | partial: bearer keys hashed/shown once/revocable; no permissions/expiry/limit | S | P2 | PARTIAL - API keys live under Account -> AI Builder BETA -> API Keys: 'API keys are used for Claude MCP connector and direct API access. ChatGPT uses OAuth sign-in instead - no key needed.' (§11); named/per-area permissions, expiry, and the max-5 cap not verified |
-| API surface: forms/products/shipping/coupons/sales/orders/analytics/themes/images + builder targeted-edit + P&L endpoints, 60 req/min (use-ezformz-api, OpenAPI) | partial: forms/blocks/products/shipping/coupons/promotions/orders/collaborators; no sales/analytics/themes/images/builder/P&L | M | P2 | NOT VERIFIED - only a 'View API Docs' link was seen (§11) |
+| API keys: named, per-area permissions, 30/90-day expiry, max 5, replace flow, last-use (using-the-api) | partial: bearer keys hashed/shown once/revocable; no permissions/expiry/limit | S | P2 | PARTIAL - API keys live under Account -> AI Builder BETA -> API Keys: 'API keys are used for Claude MCP connector and direct API access. ChatGPT uses OAuth sign-in instead - no key needed.' (§11); named/per-area permissions, expiry, and the max-5 cap not verified |
+| API surface: forms/products/shipping/coupons/sales/orders/analytics/themes/images + builder targeted-edit + P&L endpoints, 60 req/min (using-the-api, OpenAPI) | partial: forms/blocks/products/shipping/coupons/promotions/orders/collaborators; no sales/analytics/themes/images/builder/P&L | M | P2 | NOT VERIFIED - only a 'View API Docs' link was seen (§11) |
 | AI builder via ChatGPT/Claude OAuth connector, broad create/edit/publish, draft-first (build-with-ai) | missing in-app (API is agent-friendly) | L | P2 | CONFIRMED - 'Build with AI' menu on My Forms (§2); ChatGPT and Claude connect panels, Claude via MCP with 'No API key required. Access is scoped to your account and revoked instantly from Connected Apps.' (§11) |
 | Reviews: paid-order 1-5 stars, 30-day window, one per form, show_reviews setting (view-buyer-orders-receipts) | missing | M | P3 | PARTIAL - Public reviews toggle: 'When on, buyers can leave a review after completing their order.' (§12) plus review notification events (§9); the 30-day window and one-per-form rule not verified |
 
-Sources: https://www.ezformz.net/help/articles/set-form-limits-access ,
-https://www.ezformz.net/help/articles/configure-form-emails ,
-https://www.ezformz.net/help/articles/manage-account-preferences ,
-https://www.ezformz.net/help/articles/use-ezformz-api ,
-https://www.ezformz.net/help/articles/build-with-ai ,
-https://ezformz.net/openapi.json
+Sources: reference help article "set-form-limits-access" ,
+reference help article "configure-form-emails" ,
+reference help article "manage-account-preferences" ,
+reference help article "using-the-api" ,
+reference help article "build-with-ai" ,
+the reference product's OpenAPI document
 
 ### Buyer accounts
 
-| EZFormz feature [V] | OrderForm | Gap | Pri | Audit |
+| Reference feature [V] | OrderForm | Gap | Pri | Audit |
 |---|---|---|---|---|
 | Buying workspace / My Orders: guest orders matched by checkout email on sign-in, order actions (edit request, mark received, add proof/TXID, message seller, review) (view-buyer-orders-receipts) | missing by design ("Buyers never need an account", app/page.tsx:18) | L | P1 | PARTIAL - buyer self-service CONFIRMED via the confirmation email buttons 'Pay & Upload Proof' / 'Edit Your Order' / 'View My Purchases' (§9); guest-order email matching not verified |
 | Saved Checkout Info opt-in, Use saved info at checkout (manage-account-preferences) | missing (known gap) | M | P1 | CONFIRMED - Saved Checkout Info on the Profile page (Full Name, Display Name, Username, Country, Street, City, ZIP) (§12) |
 | Saved forms bookmark with nickname/pin (view-buyer-orders-receipts) | missing | S | P3 | NOT VERIFIED - no bookmark control was seen |
 | Protected immutable receipt snapshot + preserved/current PDF downloads, JSON/CSV documents export (view-buyer-orders-receipts) | missing | M | P2 | PARTIAL - account Export Data JSON CONFIRMED ('Download Export JSON': profile, forms, products, options, orders, shipping, §12); the buyer receipt snapshot / PDF downloads not verified |
 
-Source: https://www.ezformz.net/help/articles/view-buyer-orders-receipts
+Source: reference help article "view-buyer-orders-receipts"
 
 ## Ranked implementation queue (post-audit)
 
@@ -378,7 +378,7 @@ refunds) keep their help-doc [V] specs and are flagged as such.
    save API routes (single-commit save + server validation errors). No
    migration. Effort: M, about 3-4 days.
 3. **Stock decrement + reservation.** Spec: help-doc [V]; the audit could
-   NOT verify EZFormz's live behavior (no orders, audit section 10), but
+   NOT verify the reference product's live behavior (no orders, audit section 10), but
    the builder side is [A]: variant STOCK with "Leave stock empty for
    unlimited." (audit section 4). Decrement product/variant stock
    atomically at submit (conditional UPDATE ... WHERE stock >= qty),
@@ -431,7 +431,7 @@ refunds) keep their help-doc [V] specs and are flagged as such.
    (unlimited)" with Edit / Pause / Duplicate / Delete; Allow Multiple
    Coupon Codes toggle ("When off, applying a new coupon replaces the
    current one."). Correction (a) applies: NO start/end scheduling exists
-   in EZFormz's live editor, so none is built for parity. Build: total +
+   in the reference product's live editor, so none is built for parity. Build: total +
    per-customer uses, first-order-only, per-order discount cap, total
    budget, campaign label, stacking mode, multiple codes up to 5 behind
    the form toggle. Touches: migration (`coupons` add starts-less limit
@@ -451,7 +451,7 @@ refunds) keep their help-doc [V] specs and are flagged as such.
    Surcharge ($) / Discount (%) / Discount ($); Published toggle per
    method; "Request payment later" toggle ("Let buyers place orders now
    and request payment later."); account-level Saved Payments with an add
-   modal (whose method list lacks Cash - an EZFormz inconsistency, not
+   modal (whose method list lacks Cash - a reference-product inconsistency, not
    ours to copy). The fee-on-first-payment-only discount rule stays [S]:
    do not ship that nuance until verified. Touches: `lib/types.ts`
    (`PaymentMethod` + fee/usage/logo/qr/hidden), `lib/pricing.ts` (fee in
@@ -502,7 +502,7 @@ refunds) keep their help-doc [V] specs and are flagged as such.
     Image Size Small 120 / Medium 200 / Large 320 / Square 1:1 / Original,
     "Buyer Low Stock Display" ("Shows 'X left' when stock is at or below
     this number. Use 0 to hide it."), Quantity Input Style Number Input /
-    Dropdown preset. NOT seen in EZFormz: SKU, digital/downloadable,
+    Dropdown preset. NOT seen in the reference product: SKU, digital/downloadable,
     per-variant image (GAPS d) - do not build for parity. Touches:
     `products` columns/JSONB (max_per_order, low_stock_threshold, sale
     window, bulk tiers, visibility), `components/builder-editors.tsx`,
@@ -581,7 +581,7 @@ refunds) keep their help-doc [V] specs and are flagged as such.
     (`notifyBuyerEdit`), seller adjustments on the order are preserved
     verbatim by re-supplying the recorded adjustments, and seller notes
     are outside the buyer's reach; past Received the detail is
-    read-only. This is a DIRECT edit, not EZFormz's request/approve
+    read-only. This is a DIRECT edit, not the reference product's request/approve
     flow - Peyton's brief specified direct editing with seller
     notification. Confirmation email: plain-text links (the email is
     text-only) - View My Purchases always, Pay & Upload Proof only
@@ -596,7 +596,7 @@ refunds) keep their help-doc [V] specs and are flagged as such.
     {full_name, email, phone, address{name, line1, line2, city, state,
     postal, country}} (a column, not a table - the P0-7
     saved_payment_methods pattern), edited in a "Saved information"
-    section of the unified Settings; EZFormz's Display Name / Username
+    section of the unified Settings; the reference product's Display Name / Username
     / platform fields are NOT stored (our checkout's username is a
     per-form field with per-form labels, and the Name & Email extras
     item owns the visibility toggles). Both renderers prefill from it
@@ -740,7 +740,7 @@ refunds) keep their help-doc [V] specs and are flagged as such.
     background and header images remain attached to the form and are not
     copied into a saved design."; live preview with Desktop/Phone toggle;
     changing a brand color restyles the preview instantly, and Reset is
-    itself a dirty (unsaved) change. NO custom CSS exists in EZFormz -
+    itself a dirty (unsaved) change. NO custom CSS exists in the reference product -
     do not build one for parity. Touches: `lib/themes.ts` (theme JSONB
     expansion), builder Appearance UI. No migration. Effort: L, about 2
     weeks.
@@ -777,7 +777,7 @@ refunds) keep their help-doc [V] specs and are flagged as such.
     M, about 4-5 days.
 25. **Defer.** Airtable sync (audit section 11: 8 structured tables -
     build only if Sheets lands and demand exists); order bundles
-    (EZFormz has them only as a coupon template, audit section 7 - no
+    (the reference product has them only as a coupon template, audit section 7 - no
     pack/ship UI to match); form discussion UI (only a permission grant
     was seen, audit section 12); ownership transfer (menu item + events
     seen, terms unverified); shared inventory across forms; Pirate Ship
@@ -786,11 +786,11 @@ refunds) keep their help-doc [V] specs and are flagged as such.
 ### Interactive audit: what it resolved, what is still open
 
 Resolved by the audit (no longer waiting):
-- NO autosave in the EZFormz builder (audit section 3) - our explicit
+- NO autosave in the reference builder (audit section 3) - our explicit
   save already matches; P0-2 covers the pill/validation states.
 - Coupon scheduling does not exist in the live editor (audit section 7,
   GAPS i) - removed from the coupon scope.
-- Field validation beyond required: tested EZFormz fields have no
+- Field validation beyond required: tested the reference product fields have no
   min/max/length/regex (audit section 3) - parity does not require it.
 - Webhooks / Zapier: do not exist (audit section 11, GAPS b) - nothing
   to build; integrations are Airtable, Google Sheets, MCP, API keys.
@@ -821,24 +821,24 @@ Still open (needs an account with orders, or a settings-focused pass):
 
 ## Articles read in full
 
-Interactive audit: `EZFORMZ-BACKEND-AUDIT-2026-12-17.md` (signed-in,
+Interactive audit: `REFERENCE-BACKEND-AUDIT-2026-12-17.md` (signed-in,
 read-only, 2026-12-17; sections 1-12, PREVIEW, GAPS / NOT REACHED) - the
 [A] source cited throughout.
 
 Builder/fields/logic: edit-form-blocks, sections-and-fields, conditional-logic,
 configure-form-emails, sheets-and-airtable, manage-account-preferences,
 analyze-form-orders, view-buyer-orders-receipts, reuse-backup-restore-forms,
-save-recover-form-work, use-ezformz-api, build-with-ai (all
-https://www.ezformz.net/help/articles/<slug>).
+save-recover-form-work, using-the-api, build-with-ai (all
+the reference help articles).
 
 Commerce: products-and-variants, bulk-manage-products,
-pricing-discounts-coupons, create-coupon-codes (experimental.ezformz.net);
+pricing-discounts-coupons, create-coupon-codes (experimental reference domain);
 run-sales-promotions, shipping-options, easypost-shippo-labels,
 manage-orders-and-bundles, order-statuses, collaborate-transfer-forms,
-customize-dashboard, set-form-limits-access (www.ezformz.net);
-use-profit-loss-reports (experimental.ezformz.net).
+customize-dashboard, set-form-limits-access (main reference domain);
+use-profit-loss-reports (experimental reference domain).
 
-API: https://ezformz.net/openapi.json (full), https://ezformz.net/api-docs
+API: the reference product's OpenAPI document (full), the reference product's API docs page
 (partial fetch).
 
 Unread: payment-instructions (www), request-payment-balances (experimental).

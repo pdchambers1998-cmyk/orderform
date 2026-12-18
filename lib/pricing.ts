@@ -110,7 +110,7 @@ export function paymentAdjustmentCents(
 /**
  * The method's transaction-limit refusal for an order total, or null
  * when the order fits (P0-7). A limit of 0 / null / unset is unlimited
- * (EZFormz: "0 means unlimited."); an order exactly at the limit fits.
+ * (the reference product: "0 means unlimited."); an order exactly at the limit fits.
  * The limit is checked against the total BEFORE the method's own
  * adjustment: the limit caps the transaction, the adjustment is part
  * of how that transaction settles.
@@ -170,7 +170,7 @@ export function paymentAdjustmentRowLabel(
 /**
  * The best single tier of the sale for a merchandise base: subtotal tiers
  * ("spend X, get Y off") and quantity tiers ("buy N items, get Y off")
- * compete and the greatest benefit wins (EZFormz help docs). Percent tiers
+ * compete and the greatest benefit wins (the reference product help docs). Percent tiers
  * are taken against the same base the caller chose for the active
  * interaction mode. Returns the discount and a buyer-facing tier label.
  */

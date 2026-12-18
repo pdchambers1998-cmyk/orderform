@@ -765,7 +765,7 @@ export const PROOF_TYPES_LINE = "JPG, PNG, GIF, WebP, HEIC, or HEIF (max 25MB)";
 export const PROOF_ACCEPT = "image/*,application/pdf,.heic,.heif";
 
 /**
- * EZFormz-style payment-proof upload card: a dashed drag-and-drop zone with
+ * reference-style payment-proof upload card: a dashed drag-and-drop zone with
  * the accepted-types line, a drag-over highlight, and after a successful
  * upload a success row naming the file with a remove/replace option. The
  * actual upload goes through the renderer's /api/upload-proof call; this
@@ -1224,7 +1224,7 @@ export function SectionHeader({
 
 // -------------------------------------------------------------- scroll buttons
 /**
- * EZFormz-style floating scroll buttons, bottom-right: "Scroll to bottom"
+ * reference-style floating scroll buttons, bottom-right: "Scroll to bottom"
  * while there is more below, "Back to top" once the buyer has scrolled.
  * Mid-page both can show. Smooth scrolling throughout.
  */

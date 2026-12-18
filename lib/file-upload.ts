@@ -1,6 +1,6 @@
 /**
  * File Upload field support (P1-9 tranche 1; BACKEND-PARITY.md item 9,
- * audit §3). The EZFormz builder exposes NO type/size settings for this
+ * audit §3). The reference builder exposes NO type/size settings for this
  * field, so none exist here either; the server-side rules mirror the
  * payment-proof pattern exactly:
  *

@@ -20,7 +20,7 @@ function normalizeTracking(raw: string | null): string | null {
 /**
  * Seller edits to an order's tracking numbers and private notes (P0-4).
  *
- * Tracking follows the EZFormz behaviour: the first time tracking is added
+ * Tracking follows the reference behaviour: the first time tracking is added
  * to an order that has not shipped yet, saving marks the order Shipped -
  * through the shared status path (lib/order-status.ts), so stock semantics
  * and the buyer email (which includes the tracking numbers) match a manual

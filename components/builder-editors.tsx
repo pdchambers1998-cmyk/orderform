@@ -901,7 +901,7 @@ export function BlocksEditor({
                   <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={2} className={inputCls} />
                 </label>
                 <p className="text-xs text-neutral-500">
-                  A titled header that marks where a group of blocks starts. (The EZFormz audit never opened this block&apos;s own settings, so title, description, and the Style panel are all it carries.)
+                  A titled header that marks where a group of blocks starts. (The reference audit never opened this block&apos;s own settings, so title, description, and the Style panel are all it carries.)
                 </p>
               </div>
             )}
@@ -3252,7 +3252,7 @@ export function PromotionsEditor({
 
 // ------------------------------------------------------------- form-wide sale
 /**
- * The Sales section (P0-5), mirroring the EZFormz Products > Sales tab
+ * The Sales section (P0-5), mirroring the reference Products > Sales tab
  * (audit 2026-12-17 section 4): one form-wide sale with a name, a
  * starts/ends window, subtotal and quantity tiers, a rule for how it
  * combines with product/variant promos, a coupon gate, and a

@@ -3,7 +3,7 @@ import { visibleBlockIds, type AnswerMap } from "@/lib/conditions";
 
 /**
  * Calculation field engine (P1-9 tranche 2; BACKEND-PARITY.md "Logic"
- * table). The parity doc's EZFormz model is a formula over
+ * table). The parity doc's reference model is a formula over
  * `{Field Label}` refs with a Number / Currency / Percent display
  * (help-doc row, PARTIAL: the formula syntax itself was not opened in
  * the audit). OrderForm ships the constrained model: one operation
@@ -179,7 +179,7 @@ const OPERATION_GLYPH = {
 } as const;
 
 /**
- * The ref-style formula line for a calculation, EZFormz-flavored:
+ * The ref-style formula line for a calculation, reference-flavored:
  * "{Hours} + {Rate}", "average of {A}, {B}", "{A} − {B}". Deleted
  * sources render as "(deleted field)" so the builder shows the break.
  */

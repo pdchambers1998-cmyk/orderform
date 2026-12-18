@@ -16,7 +16,7 @@ import { formatMoney, type Coupon, type SubmissionStatus } from "./types";
  * coupons. This module is unit-testable without a database.
  */
 
-/** EZFormz: "Allow Multiple Coupon Codes" permits up to 5 codes per order. */
+/** the reference product: "Allow Multiple Coupon Codes" permits up to 5 codes per order. */
 export const MAX_COUPON_CODES = 5;
 
 /**
@@ -36,7 +36,7 @@ export interface CouponHistory {
 
 /**
  * Normalize buyer-supplied codes: trim, uppercase, drop blanks and
- * duplicates. With multiple codes off, EZFormz semantics are "a new
+ * duplicates. With multiple codes off, the reference product semantics are "a new
  * code replaces the current one", so only the LAST code survives.
  * The 5-code cap is enforced by the callers (routes), not here, so
  * they can phrase the refusal.
@@ -57,7 +57,7 @@ export function normalizeCouponCodes(
   return out;
 }
 
-/** Short buyer-facing summary of what a coupon does, EZFormz chip style. */
+/** Short buyer-facing summary of what a coupon does, the reference product chip style. */
 export function describeCoupon(
   c: Pick<
     Coupon,
@@ -317,7 +317,7 @@ export function decideCouponReconciliation(args: {
   return { kind: "release_apply", applications: args.newApplications };
 }
 
-/** A random buyer-typable code, EZFormz's "leave blank to auto-generate". */
+/** A random buyer-typable code, the reference product's "leave blank to auto-generate". */
 export function generateCouponCode(): string {
   const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O/1/I/L
   let out = "";
@@ -328,7 +328,7 @@ export function generateCouponCode(): string {
 }
 
 /**
- * EZFormz's 11 coupon templates (audit section 7) as quick-start
+ * the reference product's 11 coupon templates (audit section 7) as quick-start
  * presets. A template is only a prefill: every one of them maps onto
  * the six coupon kinds plus the min/shipping fields, so there is no
  * per-template engine. Approximations, by design:

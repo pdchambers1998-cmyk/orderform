@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { EzForm, Submission, SubmissionItem } from "./types";
+import type { BoothForm, Submission, SubmissionItem } from "./types";
 import { purchaseBelongsToAccount, type PurchaseAccount } from "./purchases";
 
 /**
@@ -16,7 +16,7 @@ import { purchaseBelongsToAccount, type PurchaseAccount } from "./purchases";
 
 export interface PurchaseContext {
   submission: Submission;
-  form: EzForm;
+  form: BoothForm;
   /** The seller's display name, or their account email as a fallback. */
   sellerLabel: string;
 }
@@ -128,7 +128,7 @@ export async function loadClaimedPurchase(
     .eq("id", submission.form_id)
     .single();
   if (!formRow) return null;
-  const form = formRow as unknown as EzForm;
+  const form = formRow as unknown as BoothForm;
 
   const [withItems] = await attachItems(admin, [submission]);
 

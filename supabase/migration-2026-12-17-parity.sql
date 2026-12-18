@@ -1,4 +1,4 @@
--- Migration 2026-12-17: EZFormz parity build (see PARITY.md).
+-- Migration 2026-12-17: reference parity build (see PARITY.md).
 -- Run this once in the Supabase SQL Editor on a project that was set up with
 -- an earlier schema.sql. Safe to run more than once (idempotent).
 --

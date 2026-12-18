@@ -1,5 +1,5 @@
 /**
- * Saved buyer information (P1-12 scope addition, EZFormz's Saved
+ * Saved buyer information (P1-12 scope addition, the reference product's Saved
  * Checkout Info). One account-level record on profiles.saved_buyer_info
  * (a jsonb column, the same storage pattern as
  * profiles.saved_payment_methods from P0-7; added by

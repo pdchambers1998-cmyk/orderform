@@ -77,7 +77,7 @@ import {
   variantStock,
   variantStockSuffix,
   type Block,
-  type EzForm,
+  type BoothForm,
   type PaymentMethod,
   type Product,
   type ProductVariant,
@@ -179,7 +179,7 @@ export default function PublicOrderForm({
   preview = false,
   prefill = null,
 }: {
-  form: EzForm;
+  form: BoothForm;
   products: Product[];
   shippingOptions: ShippingOption[];
   promotions: Promotion[];
@@ -242,7 +242,7 @@ export default function PublicOrderForm({
   const [verification, setVerification] = useState("");
   const coverEnabled = Boolean(form.settings?.cover_step);
   const [step, setStep] = useState<1 | 2>(coverEnabled ? 1 : 2);
-  // Cover-step expand (EZFormz PTX pattern): the cover card stays mounted at
+  // Cover-step expand (reference-form pattern): the cover card stays mounted at
   // the top and the order form expands underneath it. Next deliberately does
   // NOT scroll down to the form (that yanked the viewport past the cover and
   // the pop-out read as a screen swap). The cover stays in view and the
@@ -1913,7 +1913,7 @@ export default function PublicOrderForm({
 
   if (!coverEnabled) return orderForm;
 
-  // Cover step (EZFormz PTX pattern): the cover card stays in place at the
+  // Cover step (reference-form pattern): the cover card stays in place at the
   // top and the order form expands open underneath it; Back collapses it.
   return (
     <div className="space-y-5" ref={coverTopRef}>

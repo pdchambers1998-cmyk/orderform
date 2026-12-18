@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getServerSupabase } from "@/lib/supabase/server";
 import FormBuilder from "@/components/FormBuilder";
-import type { Coupon, EzForm, Product, Promotion, ShippingOption } from "@/lib/types";
+import type { Coupon, BoothForm, Product, Promotion, ShippingOption } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +32,7 @@ export default async function EditFormPage({
       <h1 className="mb-6 text-2xl font-bold">Edit form</h1>
       <FormBuilder
         userId={user!.id}
-        initialForm={form as EzForm}
+        initialForm={form as BoothForm}
         initialProducts={(products.data ?? []) as Product[]}
         initialShipping={(shipping.data ?? []) as ShippingOption[]}
         initialCoupons={(coupons.data ?? []) as Coupon[]}

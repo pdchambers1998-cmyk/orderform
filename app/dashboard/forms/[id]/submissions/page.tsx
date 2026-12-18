@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getServerSupabase } from "@/lib/supabase/server";
 import SubmissionsTable from "@/components/SubmissionsTable";
-import type { EzForm, Submission } from "@/lib/types";
+import type { BoothForm, Submission } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +29,7 @@ export default async function SubmissionsPage({
 
   return (
     <SubmissionsTable
-      form={form as EzForm}
+      form={form as BoothForm}
       initialSubmissions={(subs ?? []) as Submission[]}
     />
   );

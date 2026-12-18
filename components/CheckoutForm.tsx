@@ -56,7 +56,7 @@ import {
   methodConfirmation,
   paymentMethodPublished,
   type Block,
-  type EzForm,
+  type BoothForm,
   type PaymentMethod,
   type Product,
   type Promotion,
@@ -152,7 +152,7 @@ export default function CheckoutForm({
   preview = false,
   prefill = null,
 }: {
-  form: EzForm;
+  form: BoothForm;
   products: Product[];
   shippingOptions: ShippingOption[];
   promotions: Promotion[];

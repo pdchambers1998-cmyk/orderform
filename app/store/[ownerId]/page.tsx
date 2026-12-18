@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
 import SetupNotice from "@/components/SetupNotice";
-import { formMode, type EzForm, type Product } from "@/lib/types";
+import { formMode, type BoothForm, type Product } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +37,7 @@ export default async function StoreIndexPage({
     .eq("owner_id", ownerId)
     .eq("status", "published")
     .order("created_at", { ascending: true });
-  const stores = ((forms ?? []) as EzForm[]).filter(
+  const stores = ((forms ?? []) as BoothForm[]).filter(
     (f) => formMode(f) === "storefront",
   );
   if (stores.length === 0) notFound();

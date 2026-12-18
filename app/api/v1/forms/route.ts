@@ -1,6 +1,6 @@
 import { authenticateApiKey } from "@/lib/api-auth";
 import { apiError, apiOk, pagination, readJson } from "@/lib/api-helpers";
-import { DEFAULT_SETTINGS, DEFAULT_THEME, defaultBlocks, slugify, type EzForm } from "@/lib/types";
+import { DEFAULT_SETTINGS, DEFAULT_THEME, defaultBlocks, slugify, type BoothForm } from "@/lib/types";
 
 // GET /api/v1/forms - list own + shared forms. ?status=draft|published, paginated.
 export async function GET(req: Request) {
@@ -19,16 +19,16 @@ export async function GET(req: Request) {
     .eq("user_id", auth.userId);
   const sharedIds = (collabs ?? []).map((c) => c.form_id as string);
 
-  let shared: EzForm[] = [];
+  let shared: BoothForm[] = [];
   if (sharedIds.length) {
     const { data } = await auth.admin.from("forms").select("*").in("id", sharedIds);
-    shared = (data ?? []) as EzForm[];
+    shared = (data ?? []) as BoothForm[];
   }
   const roleById = new Map<string, "owner" | "collaborator">();
-  for (const f of (own ?? []) as EzForm[]) roleById.set(f.id, "owner");
+  for (const f of (own ?? []) as BoothForm[]) roleById.set(f.id, "owner");
   for (const f of shared) if (!roleById.has(f.id)) roleById.set(f.id, "collaborator");
 
-  let all = [...((own ?? []) as EzForm[]), ...shared.filter((f) => !roleById.has(f.id) || true)]
+  let all = [...((own ?? []) as BoothForm[]), ...shared.filter((f) => !roleById.has(f.id) || true)]
     .filter((f, i, arr) => arr.findIndex((x) => x.id === f.id) === i)
     .map((f) => ({ ...f, role: roleById.get(f.id) ?? "collaborator" }));
   if (status === "draft" || status === "published") {

@@ -18,7 +18,7 @@ import {
  * field-level diff, history/adjustment parsing) is unit-testable
  * without a database.
  *
- * Spec status: EZFormz's edit-order behaviour is help-doc [V] only -
+ * Spec status: the reference product's edit-order behaviour is help-doc [V] only -
  * the live audit could not verify it (their account had no orders).
  * The choices that had to be made are marked UNVERIFIED where they
  * occur.
@@ -120,7 +120,7 @@ export function parseEditHistory(raw: unknown): OrderEditEntry[] {
  * touches shipping or the payment adjustment. Percent is floored like
  * every other percent in the engine; fixed is capped at the base; the
  * result is also capped at the order total so an edit can never drive
- * a total negative. UNVERIFIED: EZFormz does not document the base a
+ * a total negative. UNVERIFIED: the reference product does not document the base a
  * seller discount is figured on; post-discount merchandise is the
  * reading that keeps subtotal - discounts + shipping + adjustment
  * reconciling exactly with the stored total.

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
 import { getAccountPurchases } from "@/lib/purchases-server";
-import type { EzForm } from "@/lib/types";
+import type { BoothForm } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -29,17 +29,17 @@ export default async function DashboardPage() {
     .select("*")
     .eq("owner_id", user.id)
     .order("created_at", { ascending: false });
-  const own = ((ownData ?? []) as EzForm[]).map((f) => ({ ...f, role: "owner" as const }));
+  const own = ((ownData ?? []) as BoothForm[]).map((f) => ({ ...f, role: "owner" as const }));
 
   const { data: collabRows } = await supabase
     .from("form_collaborators")
     .select("form_id")
     .eq("user_id", user.id);
   const sharedIds = (collabRows ?? []).map((r) => r.form_id as string).filter((id) => !own.some((f) => f.id === id));
-  let shared: (EzForm & { role: "collaborator" })[] = [];
+  let shared: (BoothForm & { role: "collaborator" })[] = [];
   if (sharedIds.length) {
     const { data } = await supabase.from("forms").select("*").in("id", sharedIds);
-    shared = ((data ?? []) as EzForm[]).map((f) => ({ ...f, role: "collaborator" as const }));
+    shared = ((data ?? []) as BoothForm[]).map((f) => ({ ...f, role: "collaborator" as const }));
   }
   const forms = [...own, ...shared];
 

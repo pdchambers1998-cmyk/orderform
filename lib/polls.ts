@@ -6,7 +6,7 @@ import type { Block, SubmissionStatus } from "@/lib/types";
  * below is the seller-side roll-up shown on the form's Orders page:
  * simple per-option counts over non-cancelled orders.
  *
- * Design note: the audit could NOT verify an EZFormz aggregate display
+ * Design note: the audit could NOT verify a reference-product aggregate display
  * (the audited account had no orders), so this count panel is an
  * OrderForm design choice, not a parity claim.
  */

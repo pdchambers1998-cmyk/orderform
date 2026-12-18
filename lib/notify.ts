@@ -186,7 +186,7 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
         payload.submission.payment_verification?.trim() ||
           payload.submission.payment_proof_url,
       );
-    // Buyer self-service links (P1-12): the EZFormz confirmation
+    // Buyer self-service links (P1-12): the reference confirmation
     // buttons, as labeled links in this plain-text email. "View My
     // Purchases" always; "Pay & Upload Proof" only when payment is
     // actually outstanding (payment_due) - an order whose payment was
@@ -338,7 +338,7 @@ export async function notifyStatusChange(payload: {
 
 /**
  * P0-4: buyer email when the seller adds tracking to an order whose status
- * does not change (it already shipped, or is complete). Mirrors EZFormz's
+ * does not change (it already shipped, or is complete). Mirrors the reference product's
  * "Tracking added" event. No-ops under the same conditions as above.
  */
 export async function notifyTrackingAdded(payload: {

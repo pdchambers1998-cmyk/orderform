@@ -9,12 +9,12 @@
 --   1. coupons: the v2 shape. New kinds (percent_products, fixed_products,
 --      percent_highest, buy_x_get_y) join percent/fixed; product scope
 --      (product_ids), buy/get fields, a shipping discount that can ride
---      on ANY coupon (EZFormz: "Shipping discount None/%/Fixed/Free"),
+--      on ANY coupon (the reference product: "Shipping discount None/%/Fixed/Free"),
 --      min_items, and the limit set: per_customer_limit, first_order_only,
 --      max_discount_cents (per-order cap), discount_budget_cents +
 --      budget_used_cents (lifetime budget), campaign_name, stacking_mode
 --      (stackable/exclusive), and a seller-facing name. NO scheduling
---      columns: EZFormz's live editor has none (audit 2026-12-17 section
+--      columns: the reference product's live editor has none (audit 2026-12-17 section
 --      7, GAPS i), so none is built for parity.
 --   2. submissions.coupon_codes text[]: every code applied to the order
 --      (the legacy coupon_code column keeps the first code).

@@ -11,7 +11,7 @@ import {
   variantLowStock,
   variantStock,
   SUBMISSION_STATUS_LABELS,
-  type EzForm,
+  type BoothForm,
   type Product,
   type ShippingOption,
   type Submission,
@@ -37,7 +37,7 @@ export default async function OrderDetailPage({
 
   const { data: form } = await supabase.from("forms").select("*").eq("id", id).single();
   if (!form) notFound();
-  const typedForm = form as EzForm;
+  const typedForm = form as BoothForm;
 
   const { data: sub } = await supabase
     .from("submissions")

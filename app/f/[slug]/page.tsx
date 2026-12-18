@@ -9,7 +9,7 @@ import {
   parseSavedBuyerInfo,
   type CheckoutPrefill,
 } from "@/lib/saved-info";
-import { DEFAULT_THEME, type EzForm, type Product, type Promotion, type ShippingOption } from "@/lib/types";
+import { DEFAULT_THEME, type BoothForm, type Product, type Promotion, type ShippingOption } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +38,7 @@ export default async function PublicFormPage({
     .eq("status", "published")
     .single();
   if (!form) notFound();
-  const typedForm = form as EzForm;
+  const typedForm = form as BoothForm;
 
   const [products, shipping, promotions] = await Promise.all([
     supabase

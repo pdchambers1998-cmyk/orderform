@@ -10,7 +10,7 @@
 --   2. submissions.seller_notes: private seller-only notes on an order.
 --      Never rendered on buyer-facing pages and never included in emails.
 --   3. The submissions status check widens from the original five statuses
---      (new, paid, shipped, done, cancelled) to the EZFormz 14-status
+--      (new, paid, shipped, done, cancelled) to the reference 14-status
 --      vocabulary: Received, On hold, Paid, Ordered from vendor,
 --      In Production, Packing, Partially Shipped, Ready for pickup,
 --      Shipped, Direct Vendor Shipped, Completed, Return Received,

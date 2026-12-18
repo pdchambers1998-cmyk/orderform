@@ -21,7 +21,7 @@ import {
   formatMoney,
   variantPublished,
   type Coupon,
-  type EzForm,
+  type BoothForm,
   type OrderAdjustments,
   type OrderEditChange,
   type PaymentMethod,
@@ -56,7 +56,7 @@ import {
  *      the transitions best-effort before returning the error.
  *   6. The buyer email goes out only when the seller asked for it.
  *
- * Spec status: EZFormz's edit-order behaviour is help-doc [V] only
+ * Spec status: the reference product's edit-order behaviour is help-doc [V] only
  * (unverifiable live: their account had no orders). Choices made where
  * the docs are silent are marked UNVERIFIED.
  */
@@ -111,7 +111,7 @@ export async function applyOrderEdit(
     .eq("id", submission.form_id)
     .single();
   if (!formRow) return err("This order's form could not be loaded.");
-  const form = formRow as EzForm;
+  const form = formRow as BoothForm;
 
   const { data: itemRows } = await supabase
     .from("submission_items")

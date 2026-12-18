@@ -3,14 +3,14 @@ import Storefront from "@/components/Storefront";
 import type { CheckoutPrefill } from "@/lib/saved-info";
 import { backgroundCss, FONT_STACKS, isDarkBackground, isManifestTheme, MANIFEST } from "@/lib/themes";
 import { ManifestTitle } from "@/components/Manifest";
-import { formMode, type EzForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
+import { formMode, type BoothForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
 
 /**
  * The public page composition, shared by the live page (/f/[slug]) and the
  * builder preview (/dashboard/forms/[id]/preview) so what the seller
  * previews is byte-for-byte the renderer buyers get. With a non-image
  * background the content sits directly on the themed page, as always. With
- * an image background (EZFormz PTX composition) the photo fills the whole
+ * an image background (reference-form composition) the photo fills the whole
  * page behind, and the form/storefront floats on top inside a centered card
  * with a solid surface, rounded corners, and a strong soft shadow; the
  * header image becomes a banner across the top INSIDE that card.
@@ -27,7 +27,7 @@ export function PublicShell({
   preview = false,
   prefill = null,
 }: {
-  form: EzForm;
+  form: BoothForm;
   theme: FormTheme;
   products: Product[];
   shippingOptions: ShippingOption[];

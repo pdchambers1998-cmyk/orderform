@@ -15,7 +15,7 @@ import {
   formatMoney,
   SUBMISSION_STATUSES,
   SUBMISSION_STATUS_LABELS,
-  type EzForm,
+  type BoothForm,
   type Submission,
   type SubmissionStatus,
 } from "@/lib/types";
@@ -24,7 +24,7 @@ export default function SubmissionsTable({
   form,
   initialSubmissions,
 }: {
-  form: EzForm;
+  form: BoothForm;
   initialSubmissions: Submission[];
 }) {
   const router = useRouter();
@@ -40,7 +40,7 @@ export default function SubmissionsTable({
     .reduce((sum, s) => sum + s.total_cents, 0);
   const fieldBlocks = form.blocks.filter((b) => b.label);
   // Poll aggregates (tranche 2): per-option counts over non-cancelled
-  // orders. An OrderForm design choice: the EZFormz audit could not
+  // orders. An OrderForm design choice: the reference audit could not
   // verify an aggregate display (the audited account had no orders).
   const pollResults = pollResultsForForm(form.blocks, submissions);
 

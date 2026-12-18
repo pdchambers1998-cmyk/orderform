@@ -1,4 +1,4 @@
-// Shared domain types for OrderForm (EZFormz-parity feature set, original design).
+// Shared domain types for OrderForm (reference-parity feature set, original design).
 
 // ------------------------------------------------------------------ blocks
 export type SingletonBlockType =
@@ -27,7 +27,7 @@ export type FieldBlockType =
   | "rating"
   | "file_upload"
   // P1-9 tranche 2 (audit §3 BASIC): date/time native inputs; slider =
-  // range with min/max/step/start/show-value; multi_select = EZFormz
+  // range with min/max/step/start/show-value; multi_select = the reference product
   // "Multiple Choice" (answer is a list); image_choice = image-card
   // options, single or multiple; hidden = seller-set value (fixed and/or
   // URL parameter), never rendered to the buyer; calculation = computed
@@ -63,7 +63,7 @@ export type ContentBlockType =
 
 export type BlockType = SingletonBlockType | FieldBlockType | ContentBlockType;
 
-/** The EZFormz method-type list (audit §5). "custom" = anything else. */
+/** The reference method-type list (audit §5). "custom" = anything else. */
 export type PaymentMethodType =
   | "venmo"
   | "cash"
@@ -367,7 +367,7 @@ export interface BlockStyle {
 }
 
 /**
- * Calculation field config (P1-9 tranche 2). The parity doc's EZFormz
+ * Calculation field config (P1-9 tranche 2). The parity doc's reference
  * model is a formula over `{Field Label}` refs with a Number / Currency
  * / Percent display (help-doc row, PARTIAL: the formula syntax was not
  * opened in the audit). OrderForm ships the constrained model instead:
@@ -445,7 +445,7 @@ export interface Block {
   options?: string[];
   placeholder?: string;
   help_text?: string;
-  // slider field (P1-9 tranche 2): the documented EZFormz settings.
+  // slider field (P1-9 tranche 2): the documented reference settings.
   // Absent values fall back in lib/slider.ts (min 0, max 100, step 1,
   // start = min, value shown).
   slider_min?: number;
@@ -586,7 +586,7 @@ export type StoreLayout = "stacked" | "grid";
 // ------------------------------------------------------------- form-wide sale
 /**
  * How the form-wide sale combines with product/variant promos (product
- * sale prices, bulk tiers, and Promotions) when both match, EZFormz Sales
+ * sale prices, bulk tiers, and Promotions) when both match, the reference Sales
  * tab wording: "Keep only the better discount" / "Stack" / "Replace".
  */
 export type SalePromoInteraction = "better" | "stack" | "replace";
@@ -596,18 +596,18 @@ export interface SaleTierBase {
   value: number;
 }
 
-/** "Spend at least $X, get Y off" (EZFormz: Subtotal tiers). */
+/** "Spend at least $X, get Y off" (the reference product: Subtotal tiers). */
 export interface SaleSubtotalTier extends SaleTierBase {
   threshold_cents: number;
 }
 
-/** "Buy at least N items, get Y off" (EZFormz: Quantity tiers). */
+/** "Buy at least N items, get Y off" (the reference product: Quantity tiers). */
 export interface SaleQuantityTier extends SaleTierBase {
   min_quantity: number;
 }
 
 /**
- * The form-wide sale (P0-5, EZFormz Sales tab). Lives in FormSettings JSON:
+ * The form-wide sale (P0-5, the reference Sales tab). Lives in FormSettings JSON:
  * a form has exactly one sale config, and settings already save wholesale
  * through the builder, so no table is needed. All money is cents; the
  * starts/ends window compares as instants, the same pattern product sale
@@ -742,7 +742,7 @@ export function storeLayout(form: { settings?: FormSettings | null }): StoreLayo
 // -------------------------------------------------------------------- form
 export type FormStatus = "draft" | "published";
 
-export interface EzForm {
+export interface BoothForm {
   id: string;
   owner_id: string;
   slug: string;
@@ -779,7 +779,7 @@ export const VARIANT_BULK_KIND_OPTIONS: { value: VariantBulkTier["kind"]; label:
   { value: "fixed_total", label: "$ off line total" },
 ];
 
-/** The EZFormz BULK panel's default tier: "Buy 5 = 10% off" (audit §4). */
+/** The reference BULK panel's default tier: "Buy 5 = 10% off" (audit §4). */
 export const DEFAULT_VARIANT_BULK_TIER: VariantBulkTier = {
   min_qty: 5,
   kind: "percent",
@@ -1070,9 +1070,9 @@ export interface ShippingOption {
 }
 
 /**
- * Coupon kinds (P0-6, EZFormz's 11 templates collapse into these engines):
+ * Coupon kinds (P0-6, the reference product's 11 templates collapse into these engines):
  * the discount target differs per kind; every kind may ALSO carry a
- * shipping discount (EZFormz puts "Shipping discount None/%/Fixed/Free"
+ * shipping discount (the reference product puts "Shipping discount None/%/Fixed/Free"
  * on every coupon), and Buy X Get Y / Spend X / Buy more / Gift / Bundle
  * templates are presets over these kinds plus the min fields below.
  */
@@ -1136,9 +1136,9 @@ export interface Promotion {
 
 // -------------------------------------------------------------- submissions
 /**
- * Order statuses (P0-4): the EZFormz 14-status vocabulary. The stored slugs
+ * Order statuses (P0-4): the reference 14-status vocabulary. The stored slugs
  * for the original five (new/paid/shipped/done/cancelled) are unchanged so
- * existing rows stay valid; labels carry the EZFormz display names
+ * existing rows stay valid; labels carry the reference display names
  * ("Received" for new, "Completed" for done). Stock logic keys off
  * "cancelled" only (see lib/stock.ts) - keep that invariant.
  */
@@ -1158,7 +1158,7 @@ export type SubmissionStatus =
   | "return_refunded"
   | "cancelled";
 
-/** All 14 statuses, in EZFormz workflow order. */
+/** All 14 statuses, in reference workflow order. */
 export const SUBMISSION_STATUSES: SubmissionStatus[] = [
   "new",
   "on_hold",
@@ -1300,7 +1300,7 @@ export interface SellerDiscount {
 
 /**
  * A coupon the SELLER applied to an order from the order editor, with
- * the coupon's limits bypassed (EZFormz help docs: seller-applied
+ * the coupon's limits bypassed (the reference product help docs: seller-applied
  * coupons ignore limits). Recorded here only: it deliberately does NOT
  * create a coupon_redemptions row or move the coupon's uses/budget
  * counters, because those counters track BUYER redemptions and the

@@ -31,7 +31,7 @@ import {
   variantSaleLive,
   variantStock,
   variantStockSuffix,
-  type EzForm,
+  type BoothForm,
   type Product,
   type ProductVariant,
   type Promotion,
@@ -60,7 +60,7 @@ export default function Storefront({
   preview = false,
   prefill = null,
 }: {
-  form: EzForm;
+  form: BoothForm;
   products: Product[];
   shippingOptions: ShippingOption[];
   promotions: Promotion[];
@@ -780,7 +780,7 @@ function StoreCard({
 
 /**
  * Stacked-layout catalog card: one wide row per product, image left and
- * details right, flowing down the page EZFormz-style. Clicking the image or
+ * details right, flowing down the page reference-style. Clicking the image or
  * the name opens the same detail modal the grid uses; the Add button is the
  * same quick-add as the grid card.
  */

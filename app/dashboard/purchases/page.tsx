@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
 import { buyerStatusLabel } from "@/lib/purchases";
 import { getAccountPurchases } from "@/lib/purchases-server";
-import { formatMoney, formatOrderNumber, type EzForm, type Submission } from "@/lib/types";
+import { formatMoney, formatOrderNumber, type BoothForm, type Submission } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -43,14 +43,14 @@ export default async function PurchasesPage() {
 
   // Booth names + seller labels for the rows, in two batch reads.
   const formIds = [...new Set(purchases.map((p) => p.form_id))];
-  const formsById = new Map<string, EzForm>();
+  const formsById = new Map<string, BoothForm>();
   const sellerByOwner = new Map<string, string>();
   if (formIds.length > 0) {
     const { data: formRows } = await admin
       .from("forms")
       .select("*")
       .in("id", formIds);
-    for (const row of (formRows ?? []) as unknown as EzForm[]) {
+    for (const row of (formRows ?? []) as unknown as BoothForm[]) {
       formsById.set(row.id, row);
     }
     const ownerIds = [...new Set([...formsById.values()].map((f) => f.owner_id))];

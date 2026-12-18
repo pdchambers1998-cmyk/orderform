@@ -1,4 +1,4 @@
--- OrderForm schema for Supabase (Postgres). Full EZFormz-parity data model.
+-- OrderForm schema for Supabase (Postgres). Full reference-parity data model.
 -- Run this whole file once in the Supabase SQL Editor after creating a project.
 -- Creates: profiles, api_keys, passkey_credentials, forms, form_collaborators,
 -- products, shipping_options, coupons, promotions, submissions,
@@ -231,7 +231,7 @@ create policy "shipping: public read for published forms" on public.shipping_opt
 -- (highest-priced item), buy_x_get_y; an optional shipping discount on
 -- any coupon; limits: max_uses, per_customer_limit, first_order_only,
 -- max_discount_cents (per order), discount_budget_cents (lifetime).
--- NO scheduling columns: EZFormz's live editor has none (audit section 7).
+-- NO scheduling columns: the reference product's live editor has none (audit section 7).
 create table if not exists public.coupons (
   id uuid primary key default gen_random_uuid(),
   form_id uuid not null references public.forms (id) on delete cascade,

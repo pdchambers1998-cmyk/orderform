@@ -4,7 +4,7 @@ import type { SaveIssueGroup } from "@/lib/save-validation";
 
 /**
  * Save-state UI for the form builder (P0-2, BACKEND-PARITY.md), matching
- * the EZFormz builder header (audit 2026-12-17 §3): an orange
+ * the reference builder header (audit 2026-12-17 §3): an orange
  * "● Unsaved changes" pill when dirty, a green "✓ Saved" pill when clean,
  * and the standing clarifier that nothing is stored until the seller
  * clicks Save (there is no autosave).
@@ -53,7 +53,7 @@ export function SaveStatePill({ state }: { state: SavePillState }) {
 /**
  * The blocked-save alert area: one group per problem area with the
  * specific messages and a jump link to the offending builder section
- * (EZFormz shows the same style of inline alert under a "Review ..."
+ * (the reference product shows the same style of inline alert under a "Review ..."
  * heading; ours also names the section so the seller can go straight
  * to it).
  */
