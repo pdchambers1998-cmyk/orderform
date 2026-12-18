@@ -203,6 +203,120 @@ export function couponTransitionFor(
   return null;
 }
 
+/**
+ * Canonical comparison key for a set of redemption amounts: one entry
+ * per coupon (duplicates summed, as the RPC aggregates them), sorted.
+ * Two sets with the same key are interchangeable for bookkeeping.
+ */
+export function redemptionSetKey(
+  rows: { coupon_id: string; discount_cents: number }[],
+): string {
+  const byCoupon = new Map<string, number>();
+  for (const r of rows) {
+    byCoupon.set(r.coupon_id, (byCoupon.get(r.coupon_id) ?? 0) + r.discount_cents);
+  }
+  return [...byCoupon.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([id, d]) => `${id}:${d}`)
+    .join("|");
+}
+
+/** One coupon_redemptions row as the edit path reads it. */
+export interface RecordedRedemption {
+  coupon_id: string;
+  discount_cents: number;
+  released: boolean;
+}
+
+export type CouponReconciliation =
+  | { kind: "none" }
+  | {
+      kind: "release_apply";
+      applications: CouponRedemptionInput[];
+    }
+  | {
+      kind: "sync_released";
+      applications: CouponRedemptionInput[];
+      removeCouponIds: string[];
+    };
+
+/**
+ * How an order EDIT keeps its coupon redemptions consistent (P1-11),
+ * given the order's recorded redemption state and the applications the
+ * re-pricing just computed. The invariant this maintains:
+ * coupon_redemptions rows always mirror the order's CURRENT buyer
+ * coupon applications, and the counters count them exactly while
+ * coupons_applied is true.
+ *
+ * - Non-cancelled, counted (coupons_applied): if the computed set
+ *   differs from the counted set, release the old set and apply the
+ *   new one through set_order_coupon_state (the same exactly-once
+ *   path cancel/un-cancel uses). Identical sets move nothing.
+ * - Legacy orders (counted, but no rows: only the single coupon_code
+ *   was recorded, its discount never tracked): any cart change or
+ *   coupon-set change converts them to row-based bookkeeping via the
+ *   same release/apply (the release uses the RPC's legacy fallback;
+ *   the apply records the correct current amounts).
+ * - Cancelled (already released): counters must not move. The rows
+ *   are synced to the new amounts in place (still released) so a
+ *   later un-cancel re-applies what the order actually grants now,
+ *   not what it granted before the edit.
+ * - Never counted (bookkeeping was unavailable at submit): nothing to
+ *   reconcile; the stored codes/breakdown update and that is all.
+ */
+export function decideCouponReconciliation(args: {
+  status: SubmissionStatus;
+  couponsApplied: boolean;
+  recorded: RecordedRedemption[];
+  legacyCouponId: string | null;
+  newApplications: CouponRedemptionInput[];
+  cartChanged: boolean;
+}): CouponReconciliation {
+  const newKey = redemptionSetKey(args.newApplications);
+  const newCouponIds = new Set(args.newApplications.map((a) => a.coupon_id));
+
+  if (args.status === "cancelled") {
+    const recordedKey = redemptionSetKey(args.recorded);
+    const legacyOnly =
+      args.recorded.length === 0 && args.legacyCouponId != null;
+    if (!args.cartChanged && !legacyOnly && newKey === recordedKey) {
+      return { kind: "none" };
+    }
+    if (!args.cartChanged && legacyOnly) {
+      // Legacy cancelled order, untouched cart: the coupon_code
+      // fallback on un-cancel still describes it. Nothing to sync.
+      const legacyKept =
+        args.newApplications.length === 1 &&
+        args.newApplications[0].coupon_id === args.legacyCouponId;
+      if (legacyKept) return { kind: "none" };
+    }
+    return {
+      kind: "sync_released",
+      applications: args.newApplications,
+      removeCouponIds: args.recorded
+        .map((r) => r.coupon_id)
+        .filter((id) => !newCouponIds.has(id)),
+    };
+  }
+
+  if (!args.couponsApplied) return { kind: "none" };
+
+  const counted = args.recorded.filter((r) => !r.released);
+  if (counted.length === 0 && args.recorded.length === 0) {
+    // Legacy counted order (no rows at all).
+    if (!args.cartChanged && args.legacyCouponId != null) {
+      const legacyKept =
+        args.newApplications.length === 1 &&
+        args.newApplications[0].coupon_id === args.legacyCouponId;
+      if (legacyKept) return { kind: "none" };
+    }
+    return { kind: "release_apply", applications: args.newApplications };
+  }
+
+  if (redemptionSetKey(counted) === newKey) return { kind: "none" };
+  return { kind: "release_apply", applications: args.newApplications };
+}
+
 /** A random buyer-typable code, EZFormz's "leave blank to auto-generate". */
 export function generateCouponCode(): string {
   const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O/1/I/L

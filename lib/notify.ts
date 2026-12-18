@@ -2,10 +2,12 @@ import {
   couponDisplayCodes,
   formatMoney,
   formatOrderNumber,
+  type OrderEditChange,
   type PaymentMethod,
   type Submission,
   type SubmissionStatus,
 } from "./types";
+import { describeEditChange } from "./order-edit";
 
 /**
  * Order notifications. All channels are env/setting driven and no-op cleanly
@@ -144,6 +146,11 @@ async function telegramSend(chatId: string, text: string): Promise<void> {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Whether a buyer contact string is an email address we can mail. */
+export function looksLikeEmail(contact: string | null | undefined): boolean {
+  return Boolean(contact && EMAIL_RE.test(contact.trim()));
+}
 
 export async function notifyNewSubmission(payload: NotifyPayload): Promise<void> {
   const jobs: Promise<void>[] = [];
@@ -328,6 +335,45 @@ export async function notifyTrackingAdded(payload: {
   await resendSend(
     submission.buyer_contact,
     `Tracking for your order ${num}: ${formTitle}`,
+    text,
+  );
+}
+
+/**
+ * P1-11 (Edit Order): buyer email for a seller edit, sent ONLY when
+ * the seller checked "email buyer about this change" on the save
+ * (default off). A plain summary: what changed, the updated items, and
+ * the new total. Seller notes and the seller's identity never appear
+ * in it. No-ops when the buyer's contact is not an email address, like
+ * every other buyer email here.
+ */
+export async function notifyOrderEdited(payload: {
+  formTitle: string;
+  submission: Submission;
+  changes: OrderEditChange[];
+  itemLines: string[];
+}): Promise<void> {
+  const { formTitle, submission, changes, itemLines } = payload;
+  if (!EMAIL_RE.test(submission.buyer_contact)) return;
+  if (changes.length === 0) return;
+  const num = submission.order_number
+    ? formatOrderNumber(submission.order_number)
+    : "order";
+  const text = [
+    `The seller updated your order ${num} from "${formTitle}".`,
+    "",
+    "What changed:",
+    ...changes.map((c) => `- ${describeEditChange(c)}`),
+    "",
+    "Your updated order:",
+    ...itemLines,
+    `Total: ${formatMoney(submission.total_cents)}`,
+    "",
+    "Reach out to the seller with any questions.",
+  ].join("\n");
+  await resendSend(
+    submission.buyer_contact,
+    `Your order ${num} was updated: ${formTitle}`,
     text,
   );
 }

@@ -328,6 +328,8 @@ create table if not exists public.submissions (
   tracking_number text,                 -- seller-entered tracking number(s), one per line
   seller_notes text,                    -- private seller-only notes, never shown to buyers
   stock_applied boolean not null default false,  -- true while this order's quantities are decremented from stock
+  adjustments jsonb,                    -- seller-applied adjustments: manual discount + seller coupon (P1-11)
+  edit_history jsonb not null default '[]'::jsonb,  -- append-only seller edit history (P1-11)
   created_at timestamptz not null default now()
 );
 
@@ -823,6 +825,183 @@ revoke all on function public.set_order_coupon_state(uuid, jsonb, boolean)
   from public;
 grant execute on function public.set_order_coupon_state(uuid, jsonb, boolean)
   to service_role;
+
+-- ------------------------------------------------- stock replacement
+-- P1-11 (Edit Order): swap the stock quantities an applied order holds
+-- for an edited set, in ONE transaction. Full semantics in
+-- supabase/migration-2026-12-17-order-edits.sql: the submission row is
+-- locked first (stock_applied false = no-op success, so editing a
+-- cancelled order stays stock-neutral), every tracked pool (product
+-- pool and each variant pool, the set_order_stock_state two-pool
+-- model) is checked against (remaining + what this order gives back)
+-- before any count moves, then the net deltas (old - new) apply.
+-- stock_applied stays true throughout.
+create or replace function public.replace_order_stock(
+  p_submission_id uuid,
+  p_old_items jsonb,
+  p_new_items jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_applied boolean;
+  v_product record;
+  v_variant record;
+  v_held integer;
+  v_wanted integer;
+  v_available integer;
+  d record;
+begin
+  select stock_applied into v_applied
+    from public.submissions
+   where id = p_submission_id
+   for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'order not found');
+  end if;
+  if not v_applied then
+    return jsonb_build_object('ok', true, 'changed', false);
+  end if;
+
+  drop table if exists _edit_deltas;
+  create temp table _edit_deltas (
+    product_id uuid not null,
+    variant_id uuid,
+    delta integer not null
+  ) on commit drop;
+
+  -- Phase 1: lock each involved product (ascending id order), check
+  -- its pools, and stage the deltas. Nothing outside the temp table
+  -- changes in this phase.
+  for v_product in
+    select p.id, p.name, p.stock_quantity, p.variants
+      from public.products p
+     where p.id in (
+       select (item ->> 'product_id')::uuid
+         from (
+           select e as item
+             from jsonb_array_elements(
+               case when jsonb_typeof(p_old_items) = 'array' then p_old_items else '[]'::jsonb end
+             ) as t(e)
+           union all
+           select e
+             from jsonb_array_elements(
+               case when jsonb_typeof(p_new_items) = 'array' then p_new_items else '[]'::jsonb end
+             ) as t(e)
+         ) items
+        where item ->> 'product_id' is not null
+     )
+     order by p.id
+     for update
+  loop
+    if v_product.stock_quantity is not null then
+      select coalesce(sum((item ->> 'quantity')::int), 0) into v_held
+        from jsonb_array_elements(
+          case when jsonb_typeof(p_old_items) = 'array' then p_old_items else '[]'::jsonb end
+        ) item
+       where (item ->> 'product_id')::uuid = v_product.id;
+      select coalesce(sum((item ->> 'quantity')::int), 0) into v_wanted
+        from jsonb_array_elements(
+          case when jsonb_typeof(p_new_items) = 'array' then p_new_items else '[]'::jsonb end
+        ) item
+       where (item ->> 'product_id')::uuid = v_product.id;
+      v_available := v_product.stock_quantity + v_held;
+      if v_wanted > v_available then
+        return jsonb_build_object(
+          'ok', false,
+          'failure', jsonb_build_object(
+            'product_id', v_product.id,
+            'product_name', v_product.name,
+            'variant_id', null,
+            'variant_name', null,
+            'available', v_available
+          )
+        );
+      end if;
+      if v_held - v_wanted <> 0 then
+        insert into _edit_deltas (product_id, variant_id, delta)
+        values (v_product.id, null, v_held - v_wanted);
+      end if;
+    end if;
+
+    for v_variant in
+      select v.elem ->> 'id' as variant_id,
+             v.elem ->> 'name' as variant_name,
+             (v.elem ->> 'stock_quantity')::int as variant_stock
+        from jsonb_array_elements(
+          case when jsonb_typeof(v_product.variants) = 'array' then v_product.variants else '[]'::jsonb end
+        ) v(elem)
+       where (v.elem ->> 'stock_quantity') is not null
+    loop
+      select coalesce(sum((item ->> 'quantity')::int), 0) into v_held
+        from jsonb_array_elements(
+          case when jsonb_typeof(p_old_items) = 'array' then p_old_items else '[]'::jsonb end
+        ) item
+       where (item ->> 'product_id')::uuid = v_product.id
+         and (item ->> 'variant_id')::uuid = v_variant.variant_id::uuid;
+      select coalesce(sum((item ->> 'quantity')::int), 0) into v_wanted
+        from jsonb_array_elements(
+          case when jsonb_typeof(p_new_items) = 'array' then p_new_items else '[]'::jsonb end
+        ) item
+       where (item ->> 'product_id')::uuid = v_product.id
+         and (item ->> 'variant_id')::uuid = v_variant.variant_id::uuid;
+      v_available := v_variant.variant_stock + v_held;
+      if v_wanted > v_available then
+        return jsonb_build_object(
+          'ok', false,
+          'failure', jsonb_build_object(
+            'product_id', v_product.id,
+            'product_name', v_product.name,
+            'variant_id', v_variant.variant_id::uuid,
+            'variant_name', v_variant.variant_name,
+            'available', v_available
+          )
+        );
+      end if;
+      if v_held - v_wanted <> 0 then
+        insert into _edit_deltas (product_id, variant_id, delta)
+        values (v_product.id, v_variant.variant_id::uuid, v_held - v_wanted);
+      end if;
+    end loop;
+  end loop;
+
+  -- Phase 2: apply the staged deltas.
+  for d in select * from _edit_deltas where variant_id is null loop
+    update public.products
+       set stock_quantity = greatest(0, stock_quantity + d.delta)
+     where id = d.product_id;
+  end loop;
+  for d in select * from _edit_deltas where variant_id is not null loop
+    update public.products p
+       set variants = (
+         select jsonb_agg(
+           case
+             when (v ->> 'id')::uuid = d.variant_id
+             then jsonb_set(
+               v,
+               '{stock_quantity}',
+               to_jsonb(greatest(0, (v ->> 'stock_quantity')::int + d.delta))
+             )
+             else v
+           end
+           order by ord
+         )
+         from jsonb_array_elements(
+           case when jsonb_typeof(p.variants) = 'array' then p.variants else '[]'::jsonb end
+         ) with ordinality as t(v, ord)
+       )
+     where p.id = d.product_id;
+  end loop;
+
+  return jsonb_build_object('ok', true, 'changed', true);
+end;
+$$;
+
+revoke all on function public.replace_order_stock(uuid, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.replace_order_stock(uuid, jsonb, jsonb) to service_role;
 
 -- ------------------------------------------------------------------- grants
 -- RLS policies above decide WHICH rows a role can touch, but the roles still

@@ -4,6 +4,10 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { downloadCsv, submissionsToCsv } from "@/lib/csv";
+import {
+  describeSellerDiscount,
+  parseOrderAdjustments,
+} from "@/lib/order-edit";
 import { pollResultsForForm } from "@/lib/polls";
 import {
   agreementItemAnswerKey,
@@ -361,6 +365,27 @@ export default function SubmissionsTable({
                         <dd>-{formatMoney(sub.sale_discount_cents)}</dd>
                       </div>
                     )}
+                    {(() => {
+                      const adj = parseOrderAdjustments(sub.adjustments);
+                      return (
+                        <>
+                          {adj.seller_discount && adj.seller_discount.discount_cents > 0 && (
+                            <div className="flex justify-between">
+                              <dt>
+                                Seller discount ({describeSellerDiscount(adj.seller_discount)})
+                              </dt>
+                              <dd>-{formatMoney(adj.seller_discount.discount_cents)}</dd>
+                            </div>
+                          )}
+                          {adj.seller_coupon && adj.seller_coupon.discount_cents > 0 && (
+                            <div className="flex justify-between">
+                              <dt>Seller coupon: {adj.seller_coupon.code}</dt>
+                              <dd>-{formatMoney(adj.seller_coupon.discount_cents)}</dd>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                     {sub.shipping_name && (
                       <div className="flex justify-between">
                         <dt>Shipping: {sub.shipping_name}</dt>

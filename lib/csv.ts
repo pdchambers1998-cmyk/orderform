@@ -1,4 +1,5 @@
 import { couponDisplayCodes, type Submission } from "./types";
+import { parseOrderAdjustments } from "./order-edit";
 
 function esc(value: string | number | null | undefined): string {
   const s = value == null ? "" : String(value);
@@ -32,6 +33,9 @@ export function submissionsToCsv(submissions: Submission[]): string {
     "sale",
     "sale_discount",
     "coupon",
+    "seller_discount",
+    "seller_coupon",
+    "seller_coupon_discount",
     "promotions",
     "shipping_method",
     "shipping",
@@ -67,12 +71,19 @@ export function submissionsToCsv(submissions: Submission[]): string {
       sub.buyer_notes ?? "",
       address,
     ];
+    // Seller-applied adjustments (P1-11) export as their own columns,
+    // distinct from the buyer's coupons, mirroring the order displays.
+    // Absent adjustments (pre-migration rows) export blank/zero.
+    const adjustments = parseOrderAdjustments(sub.adjustments);
     const tail = [
       (sub.subtotal_cents / 100).toFixed(2),
       (sub.discount_cents / 100).toFixed(2),
       sub.sale_name ?? "",
       ((sub.sale_discount_cents ?? 0) / 100).toFixed(2),
       couponDisplayCodes(sub).join(", "),
+      ((adjustments.seller_discount?.discount_cents ?? 0) / 100).toFixed(2),
+      adjustments.seller_coupon?.code ?? "",
+      ((adjustments.seller_coupon?.discount_cents ?? 0) / 100).toFixed(2),
       sub.promo_summary ?? "",
       sub.shipping_name ?? "",
       (sub.shipping_cents / 100).toFixed(2),

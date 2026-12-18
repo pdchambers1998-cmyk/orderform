@@ -1263,8 +1263,73 @@ export interface Submission {
   // True while this order's quantities are decremented from product/variant
   // stock (set by the set_order_stock_state RPC; see lib/stock.ts).
   stock_applied: boolean;
+  // Seller-applied adjustments (P1-11, Edit Order): the seller's own
+  // manual discount and/or seller-applied coupon on this order, recorded
+  // separately from the buyer's coupons so the two never blur in the
+  // totals breakdown. Column added by
+  // supabase/migration-2026-12-17-order-edits.sql (NOT run at build
+  // time); absent (undefined) on rows read before it runs.
+  adjustments?: OrderAdjustments | null;
+  // Append-only seller edit history (P1-11): one entry per saved edit,
+  // each with its field-level changes and the total before/after. Same
+  // migration as above; absent on rows read before it runs.
+  edit_history?: OrderEditEntry[] | null;
   created_at: string;
   items?: SubmissionItem[];
+}
+
+// ------------------------------------------------------- order edits (P1-11)
+/**
+ * A seller-applied discount as the seller entered it: percent of the
+ * merchandise total after every engine discount, or a fixed amount in
+ * cents. `discount_cents` is what the saved edit actually took off,
+ * recomputed by the server on every edit (never trusted from a client).
+ */
+export interface SellerDiscount {
+  kind: "percent" | "fixed";
+  value: number; // percent 1-100, or cents for fixed
+  discount_cents: number;
+}
+
+/**
+ * A coupon the SELLER applied to an order from the order editor, with
+ * the coupon's limits bypassed (EZFormz help docs: seller-applied
+ * coupons ignore limits). Recorded here only: it deliberately does NOT
+ * create a coupon_redemptions row or move the coupon's uses/budget
+ * counters, because those counters track BUYER redemptions and the
+ * limit checks are built on them. discount_cents is the total it
+ * granted on this order (merchandise + shipping), as priced by the
+ * engine.
+ */
+export interface SellerCouponRecord {
+  coupon_id: string;
+  code: string;
+  discount_cents: number;
+}
+
+/** The current seller-adjustment state of an order (P1-11). */
+export interface OrderAdjustments {
+  seller_discount: SellerDiscount | null;
+  seller_coupon: SellerCouponRecord | null;
+}
+
+/** One field-level change inside an edit-history entry. */
+export interface OrderEditChange {
+  field: string; // machine key: "items", "buyer_name", "address.city", ...
+  label: string; // human phrase: "Widget (10 mg) quantity"
+  from: string | null;
+  to: string | null;
+}
+
+/** One saved seller edit (P1-11). Stored in submissions.edit_history. */
+export interface OrderEditEntry {
+  at: string; // ISO timestamp of the save
+  actor: string; // auth user id of the seller who saved the edit
+  actor_email: string | null;
+  changes: OrderEditChange[];
+  total_before_cents: number;
+  total_after_cents: number;
+  buyer_notified: boolean; // the "email buyer about this change" box was on
 }
 
 // ------------------------------------------------------------------ helpers

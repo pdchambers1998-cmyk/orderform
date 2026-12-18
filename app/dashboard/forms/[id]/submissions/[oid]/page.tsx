@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
 import OrderDetailControls from "@/components/OrderDetailControls";
+import OrderEditor from "@/components/OrderEditor";
 import {
   agreementItemAnswerKey,
   couponDisplayLabel,
@@ -12,8 +13,15 @@ import {
   SUBMISSION_STATUS_LABELS,
   type EzForm,
   type Product,
+  type ShippingOption,
   type Submission,
 } from "@/lib/types";
+import {
+  describeEditChange,
+  describeSellerDiscount,
+  parseEditHistory,
+  parseOrderAdjustments,
+} from "@/lib/order-edit";
 import { FIELD_UPLOAD_BUCKET } from "@/lib/file-upload";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +58,24 @@ export default async function OrderDetailPage({
   const productsById = new Map(
     ((productRows ?? []) as Product[]).map((p) => [p.id, p]),
   );
+
+  // Edit Order (P1-11): the form's shipping options for the editor,
+  // plus the order's seller adjustments and edit history. Both jsonb
+  // columns are absent until the order-edits migration runs; the
+  // parsers return the empty shapes for missing/garbled values.
+  const { data: shippingRows } = await supabase
+    .from("shipping_options")
+    .select("*")
+    .eq("form_id", id);
+  const shippingOptions = (shippingRows ?? []) as ShippingOption[];
+  const adjustments = parseOrderAdjustments(order.adjustments);
+  const editHistory = parseEditHistory(order.edit_history);
+  const recordedCouponCodes =
+    order.coupon_codes && order.coupon_codes.length
+      ? order.coupon_codes
+      : order.coupon_code
+        ? [order.coupon_code]
+        : [];
 
   // Payment proofs live in a private bucket: mint a short-lived signed URL.
   let proofUrl: string | null = null;
@@ -154,6 +180,22 @@ export default async function OrderDetailPage({
                   Sale{order.sale_name ? `: ${order.sale_name}` : ""}
                 </dt>
                 <dd>-{formatMoney(order.sale_discount_cents)}</dd>
+              </div>
+            )}
+            {adjustments.seller_discount && adjustments.seller_discount.discount_cents > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-neutral-500">
+                  Seller discount ({describeSellerDiscount(adjustments.seller_discount)})
+                </dt>
+                <dd>-{formatMoney(adjustments.seller_discount.discount_cents)}</dd>
+              </div>
+            )}
+            {adjustments.seller_coupon && adjustments.seller_coupon.discount_cents > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-neutral-500">
+                  Seller coupon: {adjustments.seller_coupon.code}
+                </dt>
+                <dd>-{formatMoney(adjustments.seller_coupon.discount_cents)}</dd>
               </div>
             )}
             {order.promo_summary && (
@@ -333,6 +375,80 @@ export default async function OrderDetailPage({
             )}
           </section>
         </div>
+      </div>
+
+      <div className="mt-6 space-y-6">
+        <OrderEditor
+          submissionId={order.id}
+          initialItems={(order.items ?? []).map((i) => ({
+            product_id: i.product_id,
+            variant_id: i.variant_id,
+            product_name: i.product_name,
+            variant_name: i.variant_name,
+            quantity: i.quantity,
+          }))}
+          products={[...productsById.values()].map((p) => ({
+            id: p.id,
+            name: p.name,
+            price_cents: p.price_cents,
+            is_active: p.is_active,
+            variants: p.variants.map((v) => ({
+              id: v.id,
+              name: v.name,
+              price_cents: v.price_cents,
+            })),
+          }))}
+          initialBuyer={{
+            name: order.buyer_name,
+            first_name: order.buyer_first_name,
+            last_name: order.buyer_last_name,
+            username: order.buyer_username,
+            contact: order.buyer_contact,
+            notes: order.buyer_notes,
+          }}
+          initialAddress={order.address}
+          shippingOptions={shippingOptions.map((o) => ({
+            id: o.id,
+            name: o.name,
+            is_active: o.is_active,
+          }))}
+          initialShippingId={order.shipping_option_id}
+          recordedCoupons={recordedCouponCodes}
+          initialSellerDiscount={
+            adjustments.seller_discount
+              ? {
+                  kind: adjustments.seller_discount.kind,
+                  value: adjustments.seller_discount.value,
+                }
+              : null
+          }
+          initialSellerCouponCode={adjustments.seller_coupon?.code ?? null}
+          initialSellerNotes={order.seller_notes}
+        />
+
+        {editHistory.length > 0 && (
+          <section className="rounded-xl bg-white p-5 shadow-sm">
+            <h2 className="font-semibold">Edit history</h2>
+            <ul className="mt-3 space-y-4">
+              {[...editHistory].reverse().map((entry, idx) => (
+                <li key={`${entry.at}-${idx}`} className="border-b border-neutral-100 pb-3 text-sm last:border-0 last:pb-0">
+                  <p className="text-neutral-500">
+                    {new Date(entry.at).toLocaleString()} ·{" "}
+                    {entry.actor_email ?? "Seller"} · Total{" "}
+                    {formatMoney(entry.total_before_cents)} →{" "}
+                    {formatMoney(entry.total_after_cents)}
+                    {entry.buyer_notified ? " · Buyer emailed" : ""}
+                  </p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5 text-neutral-700">
+                    {entry.changes.map((c, ci) => (
+                      <li key={ci}>{describeEditChange(c)}</li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </div>
   );
