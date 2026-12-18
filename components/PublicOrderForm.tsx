@@ -38,6 +38,7 @@ import {
   type AddressFieldKey,
 } from "@/lib/builder-model";
 import { countdownTargetMs } from "@/lib/countdown";
+import { goalProducts, type SoldCounts } from "@/lib/sold-goals";
 import {
   FIELD_UPLOAD_ACCEPT,
   FIELD_UPLOAD_TYPES_LINE,
@@ -57,6 +58,7 @@ import {
   PaymentMethodsPanel,
   PaymentMethodSummary,
   ProductGallery,
+  ProductGoalBar,
   ProductLinksList,
   ProductTagBadges,
   ProductVolumeLine,
@@ -66,6 +68,7 @@ import {
   ScrollButtons,
   SectionHeader,
   SliderInput,
+  SoldGoalSection,
   US_STATES,
 } from "@/components/form-ui";
 import {
@@ -196,6 +199,7 @@ export default function PublicOrderForm({
   promotions,
   preview = false,
   prefill = null,
+  soldCounts = null,
 }: {
   form: BoothForm;
   products: Product[];
@@ -215,6 +219,8 @@ export default function PublicOrderForm({
    * buyer's own explicit action) replaces these values as before.
    */
   prefill?: CheckoutPrefill | null;
+  /** Sold goal counts from product_sold_counts; null = no goal bars. */
+  soldCounts?: SoldCounts | null;
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
@@ -1590,6 +1596,7 @@ export default function PublicOrderForm({
                     setLine={setLine}
                     subtotal={subtotalFor(product.id)}
                     display={productDisplay}
+                    soldCount={soldCounts ? (soldCounts[product.id] ?? 0) : undefined}
                   />
                 ))}
                 {products.length === 0 && (
@@ -1600,43 +1607,78 @@ export default function PublicOrderForm({
           </section>
         );
       case "moq_progress": {
-        if (moq <= 0) return null;
-        const pct = Math.min(100, Math.round((priced.total_quantity / moq) * 100));
+        // Per-product Sold goal section (audit rows 15-16): renders
+        // when at least one product has a goal and counts loaded;
+        // with no goals it contributes nothing, exactly like the
+        // reference (the block alone is no public change). The cart
+        // load bar is our booth-wide MOQ behavior, unchanged when
+        // there are no goals; when goals take the block's Title /
+        // Helper Text for their section, the cart bar falls back to
+        // its computed labels.
+        const goals = soldCounts ? goalProducts(products) : [];
+        const hasGoals = goals.length > 0;
+        if (!hasGoals && moq <= 0) return null;
+        const pct = moq > 0 ? Math.min(100, Math.round((priced.total_quantity / moq) * 100)) : 0;
+        const goalSection = hasGoals ? (
+          <SoldGoalSection
+            products={products}
+            soldCounts={soldCounts}
+            accent={accent}
+            manifest={manifest}
+            heading={block.heading || "Group Buy Progress"}
+            helperText={block.text || "Progress by product."}
+          />
+        ) : null;
+        const cartHelper =
+          priced.total_quantity >= moq
+            ? "Minimum reached, you can place your order."
+            : `Add ${moq - priced.total_quantity} more item${moq - priced.total_quantity === 1 ? "" : "s"} to order.`;
         if (manifest) {
           return (
             <section key={block.id} className={wrapCls} style={wrapStyle}>
-              <LoadBar
-                value={priced.total_quantity}
-                max={moq}
-                label={`Load ${priced.total_quantity} / ${moq}`}
-                met={priced.total_quantity >= moq}
-              />
-              <p className="mt-2 text-xs font-medium" style={{ color: MANIFEST.ink, opacity: 0.75 }}>
-                {priced.total_quantity >= moq
-                  ? "Minimum's met. This crate can ship."
-                  : `${moq - priced.total_quantity} more to load before this crate can ship.`}
-              </p>
+              {goalSection}
+              {moq > 0 && (
+                <div className={hasGoals ? "mt-5" : undefined}>
+                  <LoadBar
+                    value={priced.total_quantity}
+                    max={moq}
+                    label={`Load ${priced.total_quantity} / ${moq}`}
+                    met={priced.total_quantity >= moq}
+                  />
+                  <p className="mt-2 text-xs font-medium" style={{ color: MANIFEST.ink, opacity: 0.75 }}>
+                    {priced.total_quantity >= moq
+                      ? "Minimum's met. This crate can ship."
+                      : `${moq - priced.total_quantity} more to load before this crate can ship.`}
+                  </p>
+                </div>
+              )}
             </section>
           );
         }
         return (
           <section key={block.id} className={wrapCls} style={wrapStyle}>
-            <div className="flex justify-between text-sm font-medium">
-              <span>{block.heading || `Minimum order: ${moq} items`}</span>
-              <span>{priced.total_quantity} / {moq}</span>
-            </div>
-            <div className="mt-2 h-3 overflow-hidden rounded-full bg-neutral-200">
-              <div
-                className="h-full rounded-full transition-all"
-                style={{ width: `${pct}%`, backgroundColor: accent }}
-              />
-            </div>
-            <p className="mt-2 text-xs text-neutral-500">
-              {block.text ||
-                (priced.total_quantity >= moq
-                  ? "Minimum reached, you can place your order."
-                  : `Add ${moq - priced.total_quantity} more item${moq - priced.total_quantity === 1 ? "" : "s"} to order.`)}
-            </p>
+            {goalSection}
+            {moq > 0 && (
+              <div className={hasGoals ? "mt-5" : undefined}>
+                <div className="flex justify-between text-sm font-medium">
+                  <span>
+                    {hasGoals
+                      ? `Minimum order: ${moq} items`
+                      : block.heading || `Minimum order: ${moq} items`}
+                  </span>
+                  <span>{priced.total_quantity} / {moq}</span>
+                </div>
+                <div className="mt-2 h-3 overflow-hidden rounded-full bg-neutral-200">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${pct}%`, backgroundColor: accent }}
+                  />
+                </div>
+                <p className="mt-2 text-xs text-neutral-500">
+                  {hasGoals ? cartHelper : block.text || cartHelper}
+                </p>
+              </div>
+            )}
           </section>
         );
       }
@@ -2371,6 +2413,7 @@ function ProductCard({
   setLine,
   subtotal,
   display,
+  soldCount,
 }: {
   product: Product;
   now: Date;
@@ -2381,6 +2424,8 @@ function ProductCard({
   setLine: (p: Product, v: string | null, qty: number) => void;
   subtotal: number;
   display: ResolvedProductDisplay;
+  /** Units sold toward the product's Sold goal; undefined = counts unavailable, no bar. */
+  soldCount?: number;
 }) {
   // Unpublished variants are not offered (P1-10): every variant list
   // below runs over the published set only.
@@ -2586,6 +2631,13 @@ function ProductCard({
             ) : lowCount != null ? (
               <p className="text-xs text-neutral-500">Only {lowCount} left</p>
             ) : null)}
+          <ProductGoalBar
+            product={product}
+            sold={soldCount}
+            accent={accent}
+            manifest={manifest}
+            className="mt-3 max-w-[320px]"
+          />
         </div>
       </div>
 

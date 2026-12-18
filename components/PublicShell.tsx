@@ -1,6 +1,7 @@
 import PublicOrderForm from "@/components/PublicOrderForm";
 import Storefront from "@/components/Storefront";
 import type { CheckoutPrefill } from "@/lib/saved-info";
+import type { SoldCounts } from "@/lib/sold-goals";
 import { backgroundCss, FONT_STACKS, isDarkBackground, isManifestTheme, MANIFEST } from "@/lib/themes";
 import { ManifestTitle } from "@/components/Manifest";
 import { productLayout, productSoldOut, type BoothForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
@@ -26,6 +27,7 @@ export function PublicShell({
   promotions,
   preview = false,
   prefill = null,
+  soldCounts = null,
 }: {
   form: BoothForm;
   theme: FormTheme;
@@ -35,6 +37,8 @@ export function PublicShell({
   preview?: boolean;
   /** Signed-in buyer's saved checkout info (P1-12); null for guests and previews. */
   prefill?: CheckoutPrefill | null;
+  /** Sold goal counts from product_sold_counts; null = no goal bars. */
+  soldCounts?: SoldCounts | null;
 }) {
   const dark = isDarkBackground(theme);
   const hasHeaderBlock = form.blocks.some((b) => b.type === "form_header");
@@ -53,6 +57,7 @@ export function PublicShell({
       promotions={promotions}
       preview={preview}
       prefill={prefill}
+      soldCounts={soldCounts}
     />
   ) : (
     <>
@@ -76,6 +81,7 @@ export function PublicShell({
         promotions={promotions}
         preview={preview}
         prefill={prefill}
+        soldCounts={soldCounts}
       />
     </>
   );

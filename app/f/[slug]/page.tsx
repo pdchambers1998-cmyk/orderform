@@ -11,6 +11,7 @@ import {
   type CheckoutPrefill,
 } from "@/lib/saved-info";
 import { DEFAULT_THEME, type BoothForm, type Product, type Promotion, type ShippingOption } from "@/lib/types";
+import { fetchSoldCounts, goalProducts, type SoldCounts } from "@/lib/sold-goals";
 
 export const dynamic = "force-dynamic";
 
@@ -98,6 +99,19 @@ export default async function PublicFormPage({
     supabase.from("promotions").select("*").eq("form_id", typedForm.id).eq("is_active", true),
   ]);
 
+  const typedProducts = (products.data ?? []) as Product[];
+
+  // Sold goal counts (migration-2026-12-18-sold-goals.sql): one RPC
+  // call for the whole form, only when a product actually has a goal.
+  // The order tables are not anon-readable, so the counts come from
+  // the SECURITY DEFINER product_sold_counts function; when it does
+  // not exist yet the call fails and soldCounts stays null, which the
+  // renderers read as "no goal bars" (graceful degradation).
+  let soldCounts: SoldCounts | null = null;
+  if (goalProducts(typedProducts).length > 0) {
+    soldCounts = await fetchSoldCounts(supabase, typedForm.id);
+  }
+
   const theme = { ...DEFAULT_THEME, ...(typedForm.theme ?? {}) };
 
   // Saved checkout info (P1-12): a signed-in buyer's saved information
@@ -134,10 +148,11 @@ export default async function PublicFormPage({
     <PublicShell
       form={typedForm}
       theme={theme}
-      products={(products.data ?? []) as Product[]}
+      products={typedProducts}
       shippingOptions={(shipping.data ?? []) as ShippingOption[]}
       promotions={(promotions.data ?? []) as Promotion[]}
       prefill={prefill}
+      soldCounts={soldCounts}
     />
   );
 }

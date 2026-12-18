@@ -5,6 +5,7 @@ import FormPreview from "@/components/FormPreview";
 import SetupNotice from "@/components/SetupNotice";
 import type { PreviewSnapshot } from "@/lib/preview";
 import type { BoothForm, Product, Promotion, ShippingOption } from "@/lib/types";
+import { fetchSoldCounts, goalProducts, type SoldCounts } from "@/lib/sold-goals";
 
 export const dynamic = "force-dynamic";
 
@@ -63,15 +64,25 @@ export default async function FormPreviewPage({
     supabase.from("promotions").select("*").eq("form_id", id).eq("is_active", true),
   ]);
 
+  const typedProducts = (products.data ?? []) as Product[];
+
+  // Sold goal counts for the preview's goal bars: the RPC is granted
+  // to authenticated, and this page's client is the signed-in seller.
+  // Null when the migration has not run (no bars), like the public page.
+  let soldCounts: SoldCounts | null = null;
+  if (goalProducts(typedProducts).length > 0) {
+    soldCounts = await fetchSoldCounts(supabase, id);
+  }
+
   const fallback: PreviewSnapshot = {
     version: 1,
     saved_at: Date.now(),
     base_updated_at: typedForm.updated_at,
     form: typedForm,
-    products: (products.data ?? []) as Product[],
+    products: typedProducts,
     shipping_options: (shipping.data ?? []) as ShippingOption[],
     promotions: (promotions.data ?? []) as Promotion[],
   };
 
-  return <FormPreview fallback={fallback} />;
+  return <FormPreview fallback={fallback} soldCounts={soldCounts} />;
 }

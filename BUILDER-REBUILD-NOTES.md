@@ -208,13 +208,15 @@ presented through the Publishing settings and this tab.
 ## Gaps vs the audit, with reasons
 
 - Per-product "Sold goal" (Products > Tags and the MOQ Progress
-  products list): NOT built. Product rows have fixed columns and no
-  JSONB catch-all in supabase/schema.sql, so a per-product goal
-  needs a schema migration, and public pages cannot compute sold
-  counts under the current RLS either. Per the task rule this item
-  was stopped rather than forced; both panels carry an explanatory
-  note. The booth-level MOQ (settings.moq) remains the progress
-  driver, as today.
+  products list): NOT built in the rebuild round. Product rows have
+  fixed columns and no JSONB catch-all in supabase/schema.sql, so a
+  per-product goal needs a schema migration, and public pages cannot
+  compute sold counts under the current RLS either. Per the task
+  rule this item was stopped rather than forced; both panels carry
+  an explanatory note. The booth-level MOQ (settings.moq) remains
+  the progress driver, as today. CLOSED the same day once Peyton
+  approved the migration: see "Sold goals (gap closure)" at the end
+  of this file.
 - QR generation uses the api.qrserver.com image service: the repo
   has no QR library and adding a dependency was out of scope. The
   panel degrades to a plain-link message if the image fails.
@@ -257,3 +259,110 @@ presented through the Publishing settings and this tab.
 - No SQL was run, nothing was pushed or deployed. Existing booths'
   saved data is untouched; every new field is optional and defaults
   to today's behavior when absent.
+
+## Sold goals (gap closure, Dec 18, 2026)
+
+Peyton approved the migration, so the one stopped gap above is now
+built. Local commit series on top of ee97416 (not pushed, not
+deployed; the migration file was NOT run by the builder - it is run
+separately, verbatim, in the Supabase SQL editor, before deploy):
+
+- b3c664c Migration + schema.sql fold-in
+- efb784b Product.sold_goal type + lib/sold-goals.ts
+- c173793 Builder wiring (product editor, MOQ panel, save, API)
+- a7ff5ae Public renderers (fetch, cards, progress section)
+- 5021568 lib/sold-goals.test.mjs, 12 tests
+
+### The migration: supabase/migration-2026-12-18-sold-goals.sql
+
+Exact contents, summarized: (1) `alter table public.products add
+column if not exists sold_goal integer check (sold_goal is null or
+sold_goal > 0)` - the per-product goal in units, NULL = no goal, no
+backfill. (2) `create or replace function
+public.product_sold_counts(p_form_id uuid) returns table
+(product_id uuid, sold_quantity bigint)`, language sql, SECURITY
+DEFINER, `set search_path = public`, stable: sums
+submission_items.quantity joined to submissions for the one form,
+product_id not null, status NOT IN ('cancelled',
+'return_received', 'return_refunded') - the dead statuses from
+lib/types.ts; every other status counts, including 'new'. (3)
+`revoke all ... from public` then `grant execute ... to anon,
+authenticated, service_role` (the stock RPC's revoke/grant style;
+functions otherwise inherit PUBLIC execute). The same column,
+function, and grants are folded into supabase/schema.sql for fresh
+setups. The function exposes only product ids and aggregate counts
+- no buyer data - because sold counts are public by design (they
+render as bars on the public page); the order tables stay
+anon-unreadable under RLS.
+
+### What was wired
+
+- Types/logic: Product.sold_goal (optional, like volume_size);
+  lib/sold-goals.ts holds the pure half - productSoldGoal (floors,
+  rejects null/0/negative/NaN), goalProducts, soldGoalProgress
+  (sold floored at 0, pct clamped at 100, met/remaining),
+  parseSoldCounts (bigint arrives as number or string; junk rows
+  skipped) - plus fetchSoldCounts, which returns null on any RPC
+  failure so pre-migration deployments render no bars at all.
+- Builder: the product editor's Visibility & tags area (right after
+  Tags) gains a Sold goal toggle (enabling sets 100, the audit
+  default) and a Goal (units) input clamped to >= 1; draftToProduct
+  and the Add-product draft carry the field. FormBuilder's save row
+  writes sold_goal (same NOT-run-at-build-time pattern as P1-10),
+  and API v1 form creation accepts it; duplicate copies rows
+  wholesale, so goals carry automatically. The Products > Tags tab
+  note and the MOQ Progress panel's stub note are gone: the Tags tab
+  now points at the per-product toggle, and the MOQ Progress panel
+  lists "Products in this progress bar" (name + goal) with the
+  audit's empty state, "Turn on Sold goal for products to show
+  per-product progress."
+- Public: app/f/[slug]/page.tsx makes ONE server-side RPC call per
+  render, only when a visible product has a goal, and passes
+  soldCounts through PublicShell to both layouts; the builder
+  preview does the same with the seller's authenticated client
+  (RPC is granted to authenticated). Shared components in
+  form-ui.tsx: ProductGoalBar (in-card bar; Manifest themes get the
+  LoadBar treatment, others the neutral bar with "sold / goal" and
+  a Goal reached note) and SoldGoalSection (title + helper + one
+  named bar per goal product). In-card bars: list-layout
+  ProductCard, store grid card, store list card, store detail
+  modal. The MOQ Progress block in both renderers now renders the
+  per-product section when goals and counts exist - heading =
+  block Title or "Group Buy Progress", helper = block Helper Text
+  or "Progress by product." - and, when a booth MOQ is also set,
+  the existing cart load bar below it with its computed labels (the
+  block's Title/Helper belong to the goal section then). With no
+  goals the block renders exactly what it did before, and with no
+  MOQ and no goals it renders nothing (audit rows 2, 15, 16).
+  soldCounts null (RPC missing) hides every bar and the section:
+  Delta and the E2E booths render byte-identically until the
+  migration runs and a goal is set.
+- Verification this round: npx tsc --noEmit clean; npm run build
+  passes; tests 43/43 (pointer-drag 4/4, fixes-round-2 8/8,
+  coupon-refresh 6/6, builder-model 13/13, sold-goals 12/12 new).
+
+### Live verification owed after the migration runs and this deploys
+
+1. In the builder, open a test product (Delta's Cypress Cutting
+   Board is a good candidate), flip Sold goal on: the goal input
+   appears at 100; set it to 10, save, reload the builder, confirm
+   the goal persisted and the MOQ Progress panel (add the block if
+   the booth lacks one) lists the product under "Products in this
+   progress bar".
+2. Open the booth's public page: the product's card shows a
+   progress bar with the current sold count over 10 (Delta has
+   historical orders, so the count may start above 0 - cancelled
+   orders must not be in it), and the MOQ Progress block shows the
+   "Group Buy Progress / Progress by product." section with the
+   same bar. Check both layouts if the booth's layout is flipped.
+3. Place a small real order for 1 unit of the goal product and
+   reload the public page: the in-card count and the section count
+   both move up by 1.
+4. Cancel that order in the dashboard and reload: both counts move
+   back down by 1 (dead statuses are excluded). Also spot-check a
+   return_received / return_refunded transition if convenient -
+   same exclusion.
+5. Regression: Delta's public page with no goals set on any product
+   renders exactly as before (no bars, no progress section, MOQ
+   note/load bar unchanged), and the builder preview shows the
+   same bars as the public page for a goal product.

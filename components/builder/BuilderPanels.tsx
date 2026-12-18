@@ -320,9 +320,9 @@ export default function BuilderPanels({ block, ctx }: { block: Block; ctx: Panel
                   </select>
                 </label>
                 <p className="text-xs text-neutral-500">
-                  Per-product tags are edited on each product under the Products tab. A
-                  per-product Sold goal is not available yet (it needs a database change);
-                  the booth-wide MOQ lives in Settings and on the MOQ Progress block.
+                  Per-product tags and each product&apos;s Sold goal are edited on the
+                  product itself under the Products tab. The booth-wide MOQ lives in
+                  Settings and on the MOQ Progress block.
                 </p>
               </div>
             )}
@@ -656,10 +656,40 @@ export default function BuilderPanels({ block, ctx }: { block: Block; ctx: Panel
                   className={inputCls}
                 />
                 <span className="mt-1 block text-xs font-normal text-neutral-500">
-                  The bar tracks the buyer&apos;s cart toward this booth-wide goal. A
-                  per-product Sold goal is not available yet (it needs a database change).
+                  The bar tracks the buyer&apos;s cart toward this booth-wide goal.
                 </span>
               </label>
+              <div>
+                <p className="text-sm font-medium">Products in this progress bar</p>
+                {ctx.products.filter(
+                  (p) => p.sold_goal != null && p.sold_goal > 0 && p.name.trim(),
+                ).length === 0 ? (
+                  <p className="mt-1 text-xs text-neutral-500">
+                    Turn on Sold goal for products to show per-product progress.
+                  </p>
+                ) : (
+                  <ul className="mt-1.5 space-y-1">
+                    {ctx.products
+                      .filter((p) => p.sold_goal != null && p.sold_goal > 0 && p.name.trim())
+                      .map((p) => (
+                        <li
+                          key={p.id ?? p.name}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-1.5 text-sm"
+                        >
+                          <span className="min-w-0 truncate">{p.name}</span>
+                          <span className="shrink-0 text-xs font-medium text-neutral-500">
+                            Goal {p.sold_goal}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+                <p className="mt-1 text-xs text-neutral-500">
+                  Goals are set per product, under the Products tab on each
+                  product&apos;s Sold goal toggle. Products with a goal also get a
+                  progress bar inside their public product card.
+                </p>
+              </div>
             </div>
             <StyleAndConditions block={block} ctx={ctx} />
           </>

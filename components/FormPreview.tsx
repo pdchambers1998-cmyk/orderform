@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PublicShell } from "@/components/PublicShell";
 import { readPreviewSnapshot, type PreviewSnapshot } from "@/lib/preview";
 import { DEFAULT_THEME } from "@/lib/types";
+import type { SoldCounts } from "@/lib/sold-goals";
 
 /**
  * Preview chrome + renderer for /preview/[id] (P0-1).
@@ -17,7 +18,14 @@ import { DEFAULT_THEME } from "@/lib/types";
  * version. Either way the form renders through PublicShell with
  * preview=true, so ordering is disabled end to end.
  */
-export default function FormPreview({ fallback }: { fallback: PreviewSnapshot }) {
+export default function FormPreview({
+  fallback,
+  soldCounts = null,
+}: {
+  fallback: PreviewSnapshot;
+  /** Sold goal counts for the saved form (null = no goal bars). */
+  soldCounts?: SoldCounts | null;
+}) {
   const [snapshot, setSnapshot] = useState<PreviewSnapshot | null>(null);
   const [device, setDevice] = useState<"desktop" | "phone">("desktop");
 
@@ -91,6 +99,7 @@ export default function FormPreview({ fallback }: { fallback: PreviewSnapshot })
           shippingOptions={data.shipping_options}
           promotions={data.promotions}
           preview
+          soldCounts={soldCounts}
         />
       </div>
     </div>

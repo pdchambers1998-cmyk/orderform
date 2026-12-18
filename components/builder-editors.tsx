@@ -2738,7 +2738,7 @@ export function ProductsEditor({
                 price_cents: 0, compare_at_cents: null, sale_price_cents: null,
                 sale_ends_at: null, variants: [], pricing_tiers: [],
                 stock_quantity: null, sort_order: products.length, is_active: true,
-                volume_size: "", links: [], tags: [],
+                volume_size: "", links: [], tags: [], sold_goal: null,
               },
             ])
           }
@@ -2789,6 +2789,39 @@ export function ProductsEditor({
                   onChange={(tags) => update(idx, { tags })}
                 />
               </div>
+            </div>
+            <div className="mt-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={p.sold_goal != null}
+                  onChange={(e) => update(idx, { sold_goal: e.target.checked ? 100 : null })}
+                  className="h-4 w-4"
+                />
+                Sold goal
+              </label>
+              {p.sold_goal != null && (
+                <label className={`${labelCls} mt-2`}>
+                  Goal (units)
+                  <input
+                    type="number"
+                    min="1"
+                    value={p.sold_goal}
+                    onChange={(e) =>
+                      update(idx, {
+                        sold_goal: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </label>
+              )}
+              <p className="mt-1 text-xs text-neutral-500">
+                Buyers see a sold/goal progress bar on this product, and the MOQ
+                Progress block lists it in its per-product progress section. Sold
+                counts come from placed orders (cancelled and returned orders do
+                not count).
+              </p>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <label className={labelCls}>
@@ -3114,6 +3147,7 @@ function draftToProduct(p: ProductDraft, idx: number): Product {
     volume_size: p.volume_size ?? null,
     links: p.links ?? [],
     tags: p.tags ?? [],
+    sold_goal: p.sold_goal ?? null,
   };
 }
 

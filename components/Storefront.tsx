@@ -8,11 +8,13 @@ import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
   PaymentMethodSummary,
   ProductGallery,
+  ProductGoalBar,
   ProductLinksList,
   ProductTagBadges,
   ProductVolumeLine,
   QuantityControl,
 } from "@/components/form-ui";
+import type { SoldCounts } from "@/lib/sold-goals";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
 import type { CheckoutPrefill } from "@/lib/saved-info";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
@@ -60,6 +62,7 @@ export default function Storefront({
   promotions,
   preview = false,
   prefill = null,
+  soldCounts = null,
 }: {
   form: BoothForm;
   products: Product[];
@@ -73,6 +76,8 @@ export default function Storefront({
   preview?: boolean;
   /** Signed-in buyer's saved checkout info (P1-12), passed to CheckoutForm. */
   prefill?: CheckoutPrefill | null;
+  /** Sold goal counts from product_sold_counts; null = no goal bars. */
+  soldCounts?: SoldCounts | null;
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
@@ -303,6 +308,7 @@ export default function Storefront({
           promotions={promotions}
           preview={preview}
           prefill={prefill}
+          soldCounts={soldCounts}
           items={items}
           onBack={() => setView("store")}
           onPlaced={(details) => {
@@ -420,6 +426,7 @@ export default function Storefront({
               cardStyle={cardStyle}
               manifest={manifest}
               display={display}
+              soldCount={soldCounts ? (soldCounts[product.id] ?? 0) : undefined}
               subtotal={priced.lines
                 .filter((l) => l.product_id === product.id)
                 .reduce((s, l) => s + l.line_total_cents, 0)}
@@ -443,6 +450,7 @@ export default function Storefront({
               cardStyle={cardStyle}
               manifest={manifest}
               display={display}
+              soldCount={soldCounts ? (soldCounts[product.id] ?? 0) : undefined}
               subtotal={priced.lines
                 .filter((l) => l.product_id === product.id)
                 .reduce((s, l) => s + l.line_total_cents, 0)}
@@ -493,6 +501,7 @@ export default function Storefront({
           cardStyle={cardStyle}
           manifest={manifest}
           display={display}
+          soldCount={soldCounts ? (soldCounts[selected.id] ?? 0) : undefined}
           qtyFor={qtyFor}
           onClose={() => setSelected(null)}
           onAdd={(variantId, qty) => {
@@ -653,6 +662,7 @@ function StoreCard({
   manifest,
   display,
   subtotal,
+  soldCount,
   onOpen,
   onQuickAdd,
 }: {
@@ -663,6 +673,8 @@ function StoreCard({
   manifest: boolean;
   display: ResolvedProductDisplay;
   subtotal: number;
+  /** Units sold toward the product's Sold goal; undefined = counts unavailable, no bar. */
+  soldCount?: number;
   onOpen: () => void;
   onQuickAdd: () => void;
 }) {
@@ -801,6 +813,13 @@ function StoreCard({
           ) : lowCount != null ? (
             <p className="mt-0.5 text-xs text-neutral-500">Only {lowCount} left</p>
           ) : null}
+          <ProductGoalBar
+            product={product}
+            sold={soldCount}
+            accent={accent}
+            manifest={manifest}
+            className="mt-2"
+          />
           {inCart && (
             <p className="mt-1.5 text-xs font-bold" style={{ color: accent }}>
               ✓ In cart: {formatMoney(subtotal)}
@@ -835,6 +854,7 @@ function StoreListCard({
   manifest,
   display,
   subtotal,
+  soldCount,
   onOpen,
   onQuickAdd,
 }: {
@@ -845,6 +865,8 @@ function StoreListCard({
   manifest: boolean;
   display: ResolvedProductDisplay;
   subtotal: number;
+  /** Units sold toward the product's Sold goal; undefined = counts unavailable, no bar. */
+  soldCount?: number;
   onOpen: () => void;
   onQuickAdd: () => void;
 }) {
@@ -974,6 +996,13 @@ function StoreListCard({
               ) : lowCount != null ? (
                 <p className="mt-0.5 text-xs text-neutral-500">Only {lowCount} left</p>
               ) : null}
+              <ProductGoalBar
+                product={product}
+                sold={soldCount}
+                accent={accent}
+                manifest={manifest}
+                className="mt-2 max-w-xs"
+              />
               {inCart && (
                 <p className="mt-1.5 text-xs font-bold" style={{ color: accent }}>
                   ✓ In cart: {formatMoney(subtotal)}
@@ -1003,6 +1032,7 @@ function ProductDetail({
   cardStyle,
   manifest,
   display,
+  soldCount,
   qtyFor,
   onClose,
   onAdd,
@@ -1013,6 +1043,8 @@ function ProductDetail({
   cardStyle: React.CSSProperties;
   manifest: boolean;
   display: ResolvedProductDisplay;
+  /** Units sold toward the product's Sold goal; undefined = counts unavailable, no bar. */
+  soldCount?: number;
   qtyFor: (pid: string, v: string | null) => number;
   onClose: () => void;
   onAdd: (variantId: string | null, qty: number) => void;
@@ -1104,6 +1136,13 @@ function ProductDetail({
             </p>
           )}
           <ProductLinksList product={product} className="mt-2 flex flex-wrap gap-x-3 gap-y-1" />
+          <ProductGoalBar
+            product={product}
+            sold={soldCount}
+            accent={accent}
+            manifest={manifest}
+            className="mt-3 max-w-[320px]"
+          />
           {hasVariants && (
             <div className="mt-4">
               <p className="text-sm font-medium">Option</p>

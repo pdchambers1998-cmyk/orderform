@@ -172,6 +172,10 @@ create policy "forms: public read published" on public.forms
 -- sale_ends_at, and per-variant bulk_tiers (all inside the variants JSONB,
 -- no columns). Products gain volume_size (buyer-facing "30 capsules, 10 ml"
 -- text), links (up to 8 URLs), and tags (badge labels).
+-- Sold goals (migration-2026-12-18-sold-goals.sql): sold_goal is the
+-- per-product group-buy goal (units, null = no goal); public sold counts
+-- come from the product_sold_counts RPC at the bottom, never from RLS
+-- reads of the order tables.
 create table if not exists public.products (
   id uuid primary key default gen_random_uuid(),
   form_id uuid not null references public.forms (id) on delete cascade,
@@ -191,6 +195,7 @@ create table if not exists public.products (
   volume_size text,                 -- P1-10: buyer-facing volume/size text
   links jsonb not null default '[]'::jsonb, -- P1-10: up to 8 outbound URLs
   tags jsonb not null default '[]'::jsonb,  -- P1-10: badge labels
+  sold_goal integer check (sold_goal is null or sold_goal > 0), -- per-product group-buy goal (units), null = no goal
   sort_order integer not null default 0,
   is_active boolean not null default true,
   created_at timestamptz not null default now()
@@ -1006,6 +1011,34 @@ $$;
 
 revoke all on function public.replace_order_stock(uuid, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.replace_order_stock(uuid, jsonb, jsonb) to service_role;
+
+-- ------------------------------------------------------- sold counts RPC
+-- product_sold_counts feeds the per-product Sold goal progress bars.
+-- SECURITY DEFINER because the order tables are not anon-readable; it
+-- exposes only product ids and aggregate quantities for one form, over
+-- submissions whose status is not a dead status ('cancelled',
+-- 'return_received', 'return_refunded'). See
+-- migration-2026-12-18-sold-goals.sql.
+
+create or replace function public.product_sold_counts(p_form_id uuid)
+returns table (product_id uuid, sold_quantity bigint)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select si.product_id, sum(si.quantity)::bigint as sold_quantity
+  from public.submission_items si
+  join public.submissions s on s.id = si.submission_id
+  where s.form_id = p_form_id
+    and si.product_id is not null
+    and s.status not in ('cancelled', 'return_received', 'return_refunded')
+  group by si.product_id;
+$$;
+
+revoke all on function public.product_sold_counts(uuid) from public;
+grant execute on function public.product_sold_counts(uuid)
+  to anon, authenticated, service_role;
 
 -- ------------------------------------------------------------------- grants
 -- RLS policies above decide WHICH rows a role can touch, but the roles still

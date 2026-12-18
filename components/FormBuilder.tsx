@@ -378,6 +378,9 @@ export default function FormBuilder({
             volume_size: p.volume_size?.trim() || null,
             links: (p.links ?? []).map((u) => u.trim()).filter(Boolean).slice(0, 8),
             tags: (p.tags ?? []).map((t) => t.trim()).filter(Boolean),
+            // Sold goal (column from
+            // migration-2026-12-18-sold-goals.sql, NOT run at build time).
+            sold_goal: p.sold_goal ?? null,
           };
         },
         initialProducts ?? [],

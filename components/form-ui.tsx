@@ -18,6 +18,14 @@ import { paymentStanding } from "@/lib/payment-verification";
 import { COUNTDOWN_UNSET_TEXT, countdownParts } from "@/lib/countdown";
 import { blockStyleCss } from "@/lib/block-style";
 import { clampSliderValue, sliderAnswerValue, sliderSpec } from "@/lib/slider";
+import { LoadBar } from "@/components/Manifest";
+import { MANIFEST } from "@/lib/themes";
+import {
+  goalProducts,
+  productSoldGoal,
+  soldGoalProgress,
+  type SoldCounts,
+} from "@/lib/sold-goals";
 
 /**
  * Shared building blocks for the public order forms (group-buy renderer and
@@ -726,6 +734,124 @@ export function ProductVolumeLine({ product }: { product: Product }) {
   const volume = product.volume_size?.trim();
   if (!volume) return null;
   return <p className="mt-0.5 text-xs font-medium text-neutral-500">{volume}</p>;
+}
+
+/**
+ * The per-product Sold goal bar (audit section 3, effect row 15):
+ * rendered inside a product card when the product has a goal AND the
+ * page could load sold counts. `sold` undefined = counts unavailable
+ * (the product_sold_counts migration has not run, or an older
+ * deployment) and the bar hides entirely, so booths render exactly as
+ * before until the feature is live end to end.
+ */
+export function ProductGoalBar({
+  product,
+  sold,
+  accent,
+  manifest,
+  showName = false,
+  className = "",
+}: {
+  product: Product;
+  sold?: number;
+  accent: string;
+  manifest: boolean;
+  /** The MOQ Progress section names each product; a card does not need to. */
+  showName?: boolean;
+  className?: string;
+}) {
+  const goal = productSoldGoal(product);
+  if (goal == null || sold == null) return null;
+  const progress = soldGoalProgress(sold, goal);
+  if (manifest) {
+    return (
+      <div className={className}>
+        {showName && (
+          <p className="text-sm font-semibold" style={{ color: MANIFEST.ink }}>
+            {product.name}
+          </p>
+        )}
+        <div className={showName ? "mt-1" : undefined}>
+          <LoadBar
+            value={progress.sold}
+            max={goal}
+            label={`Sold ${progress.sold} / ${goal}`}
+            met={progress.met}
+          />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={className}>
+      <div className="flex justify-between gap-2 text-xs font-medium">
+        <span className="min-w-0 truncate">{showName ? product.name : "Group buy goal"}</span>
+        <span className="shrink-0">
+          {progress.sold} / {goal} sold
+        </span>
+      </div>
+      <div
+        className="mt-1 h-2.5 overflow-hidden rounded-full bg-neutral-200"
+        role="progressbar"
+        aria-valuenow={progress.sold}
+        aria-valuemin={0}
+        aria-valuemax={goal}
+        aria-label={`Sold ${progress.sold} of ${goal}`}
+      >
+        <div
+          className="h-full rounded-full transition-all"
+          style={{ width: `${progress.pct}%`, backgroundColor: accent }}
+        />
+      </div>
+      {progress.met && (
+        <p className="mt-1 text-xs font-semibold text-emerald-700">Goal reached</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The MOQ Progress block's per-product section (audit effect rows
+ * 15-16): title + helper text + one bar per goal product. Renders
+ * nothing when no product has a goal or counts are unavailable: the
+ * block alone then has no public effect, as in the reference.
+ */
+export function SoldGoalSection({
+  products,
+  soldCounts,
+  accent,
+  manifest,
+  heading,
+  helperText,
+}: {
+  products: Product[];
+  soldCounts?: SoldCounts | null;
+  accent: string;
+  manifest: boolean;
+  heading: string;
+  helperText?: string;
+}) {
+  if (!soldCounts) return null;
+  const goals = goalProducts(products);
+  if (goals.length === 0) return null;
+  return (
+    <div>
+      <p className="text-sm font-semibold">{heading}</p>
+      {helperText && <p className="mt-1 text-xs text-neutral-500">{helperText}</p>}
+      <div className="mt-3 space-y-3">
+        {goals.map((p) => (
+          <ProductGoalBar
+            key={p.id}
+            product={p}
+            sold={soldCounts[p.id] ?? 0}
+            accent={accent}
+            manifest={manifest}
+            showName
+          />
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** The product's outbound Links (P1-10), each opening in a new tab. */

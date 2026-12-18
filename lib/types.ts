@@ -1127,6 +1127,13 @@ export interface Product {
   volume_size?: string | null; // e.g. "30 capsules, 10 ml"
   links?: string[]; // up to 8 URLs
   tags?: string[]; // badge labels shown above the product
+  // Per-product Sold goal (builder rebuild gap, closed by
+  // supabase/migration-2026-12-18-sold-goals.sql, NOT run at build
+  // time): the group-buy goal in units. Null/absent = no goal. When
+  // set, the public card shows a sold/goal progress bar and the
+  // MOQ Progress block lists the product in its per-product section;
+  // counts come from the product_sold_counts RPC (lib/sold-goals.ts).
+  sold_goal?: number | null;
 }
 
 /** The Tags tab's default tags (audit §4): 🔥 Best Seller, 🆕 New, ⭐ Popular, ⚡ Limited. */

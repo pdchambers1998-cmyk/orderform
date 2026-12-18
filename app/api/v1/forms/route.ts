@@ -125,6 +125,8 @@ export async function POST(req: Request) {
         volume_size: (r.volume_size as string) ?? null,
         links: Array.isArray(r.links) ? r.links : [],
         tags: Array.isArray(r.tags) ? r.tags : [],
+        // Sold goal (column from migration-2026-12-18-sold-goals.sql).
+        sold_goal: (r.sold_goal as number) ?? null,
       };
     });
     const { data } = await auth.admin.from("products").insert(rows).select("*");
