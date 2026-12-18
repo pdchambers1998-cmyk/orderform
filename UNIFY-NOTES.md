@@ -57,7 +57,7 @@ inspector; verified byte-identical against the pre-change chunk):
 - **Canvas reorder by drag**: each collapsed row is draggable by its handle
   (whole row) with the same live drop indicator; the up/down buttons remain
   as a fallback. Native HTML5 drag events only, no new dependencies (mouse;
-  touch drag is not supported by HTML5 DnD).
+  touch drag is not supported by HTML5 DnD, addressed in section 4).
 - **Collapsed canvas**: rows show only the drag handle, type label, a
   one-line summary, a Required flag, and up/down / Duplicate / Remove.
   Duplicate is new (fresh block id; agreement items get fresh ids too).
@@ -121,3 +121,51 @@ inspector; verified byte-identical against the pre-change chunk):
   interactions and the delete flow in a real browser, and a live order
   against a store-layout booth with an MOQ set. The Delta and E2E
   Storefront forms were not modified.
+
+## 4. Builder: touch/pen drag (follow-up, same day)
+
+Section 2's drag-and-drop was native HTML5 only, which never fires for
+touch, so palette drag and row reorder did nothing on a phone. Added a
+Pointer Events drag in `BlocksEditor` (components/builder-editors.tsx)
+for touch and pen; mouse pointers are ignored by the new path and keep
+the HTML5 drag exactly as before. Both paths set the same
+`paletteType`/`dragIdx` refs and finish through the same `finishDrop()`,
+so insert/reorder state updates exist once. The drop indicator behaves
+identically (before/after by row half, trailing append zone); a floating
+label ghost follows the finger and the source row dims during reorder.
+
+- **Activation vs scrolling**: palette chips and the row drag handle
+  (now a real button with an aria-label and a larger hit area) carry
+  `touch-action: none`; everything else scrolls normally, including a
+  scroll that starts on a row body. A press becomes a drag only after
+  8px of movement, so taps still click-add / select, and the click that
+  follows a finished or cancelled drag is swallowed so a drag never
+  also adds or re-selects. Releasing a palette drag outside the canvas
+  cancels (same as mouse); releasing a row drag past the canvas edges
+  clamps to first/last. Holding the finger within 72px of a viewport
+  edge auto-scrolls the page during a drag.
+- **Geometry** is extracted to `lib/pointer-drag.ts` (threshold,
+  drop-index-by-Y, palette-inside-canvas rule) with unit tests in
+  `lib/pointer-drag.test.mjs` (`node --test lib/pointer-drag.test.mjs`).
+  No new dependencies.
+- **Phone row overflow fixed en route**: at 390px the canvas rows were
+  596px wide (grid items could not shrink below row min-content), so
+  up/down, Duplicate, and Remove sat off-screen. The canvas/inspector
+  grid children now have `min-w-0` and rows `flex-wrap`, so the action
+  buttons wrap under the label on narrow screens; desktop is unchanged.
+  The one-line summary truncates hard on phones as a result.
+
+Verification (local only, nothing pushed or deployed): `tsc --noEmit`
+clean, `npm run build` clean, unit tests 4/4. The real `BlocksEditor`
+was exercised in headless Chromium (production build, temporary local
+harness page with sample blocks, removed before commit; Supabase env
+blanked so nothing touched the live database) at 390x844 with CDP touch
+events: palette drag inserted at the drop index exactly once with the
+indicator and ghost visible mid-drag, row-handle drag reordered, a
+palette drag released over the palette added nothing, tap-to-add, tap
+row opens the inspector, up button, Duplicate, Remove, and page scroll
+from a row body all worked; mouse HTML5 drag still reorders from both
+the row body and the handle. Limits: this is Chromium with synthesized
+touch, not a physical phone; iOS Safari pointer-event and long-press
+behavior (callout/context menu are guarded, but unproven), pen input,
+and the real builder page with auth and live data were not exercised.

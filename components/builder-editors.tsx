@@ -20,6 +20,7 @@ import {
   countdownTargetMs,
 } from "@/lib/countdown";
 import { CountdownBlock } from "@/components/form-ui";
+import { exceedsDragThreshold, pointerDropIndex } from "@/lib/pointer-drag";
 import {
   CONTENT_BLOCK_TYPES,
   DEFAULT_FORM_SALE,
@@ -563,9 +564,61 @@ export function BlocksEditor({
   // will land) or by clicking a palette chip, and reordered by dragging
   // a row (the up/down buttons remain as a fallback).
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [dropAt, setDropAt] = useState<number | null>(null);
+  const [dropAt, setDropAtState] = useState<number | null>(null);
   const dragIdx = useRef<number | null>(null);
   const paletteType = useRef<BlockType | null>(null);
+  // Pointer (touch/pen) drag: native HTML5 drag events never fire for
+  // touch, so palette chips and row handles also run a Pointer Events
+  // drag. Mouse pointers are ignored here and keep the HTML5 path
+  // below untouched. Both paths set paletteType/dragIdx and finish
+  // through finishDrop(), so insert/reorder logic exists exactly once.
+  // Activation: chips and handles carry touch-action: none (the rest
+  // of the page scrolls normally), and a press only becomes a drag
+  // after moving past the threshold in lib/pointer-drag.ts, so plain
+  // taps still click (add / select) as before.
+  const dropAtRef = useRef<number | null>(null);
+  function setDropAt(at: number | null) {
+    dropAtRef.current = at;
+    setDropAtState(at);
+  }
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const rowEls = useRef<(HTMLDivElement | null)[]>([]);
+  const pointerDrag = useRef<{
+    pointerId: number;
+    kind: "palette" | "row";
+    type: BlockType | null;
+    idx: number | null;
+    label: string;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    active: boolean;
+  } | null>(null);
+  const [dragGhost, setDragGhost] = useState<{ label: string; x: number; y: number } | null>(
+    null,
+  );
+  const [dragSourceIdx, setDragSourceIdx] = useState<number | null>(null);
+  // A completed/cancelled pointer drag is followed by a compatibility
+  // click on the chip/handle; swallow that one click so a drag never
+  // also click-adds or re-selects. Timestamped so a click that never
+  // arrives cannot eat a later genuine tap.
+  const suppressClickUntil = useRef(0);
+  function consumeSuppressedClick(): boolean {
+    if (Date.now() < suppressClickUntil.current) {
+      suppressClickUntil.current = 0;
+      return true;
+    }
+    return false;
+  }
+  const autoScrollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  function stopAutoScroll() {
+    if (autoScrollTimer.current != null) {
+      clearInterval(autoScrollTimer.current);
+      autoScrollTimer.current = null;
+    }
+  }
+  useEffect(() => stopAutoScroll, []);
 
   function update(id: string, patch: Partial<Block>) {
     setBlocks(blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)));
@@ -709,8 +762,7 @@ export function BlocksEditor({
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setDropAt(e.clientY > rect.top + rect.height / 2 ? idx + 1 : idx);
   }
-  function finishDrop() {
-    const at = dropAt;
+  function finishDrop(at: number | null = dropAtRef.current) {
     if (at != null) {
       if (paletteType.current) {
         insertBlock(paletteType.current, at);
@@ -723,6 +775,99 @@ export function BlocksEditor({
     paletteType.current = null;
     dragIdx.current = null;
     setDropAt(null);
+  }
+  // --- pointer (touch/pen) drag handlers, shared by chips and handles
+  function updatePointerDrop(clientX: number, clientY: number) {
+    const drag = pointerDrag.current;
+    if (!drag?.active) return;
+    const rows = rowEls.current
+      .slice(0, blocks.length)
+      .filter((el): el is HTMLDivElement => el != null)
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, height: r.height };
+      });
+    const canvasEl = canvasRef.current;
+    const cr = canvasEl?.getBoundingClientRect();
+    setDropAt(
+      pointerDropIndex({
+        kind: drag.kind,
+        clientX,
+        clientY,
+        canvas: cr ? { left: cr.left, right: cr.right, top: cr.top, bottom: cr.bottom } : null,
+        rows,
+      }),
+    );
+    setDragGhost({ label: drag.label, x: clientX, y: clientY });
+  }
+  function startAutoScroll() {
+    stopAutoScroll();
+    // While dragging, holding the finger near a viewport edge scrolls
+    // the page so long canvases stay reachable; the drop indicator is
+    // recomputed against the moved rows each tick.
+    autoScrollTimer.current = setInterval(() => {
+      const drag = pointerDrag.current;
+      if (!drag?.active) return;
+      const edge = 72;
+      let dy = 0;
+      if (drag.lastY < edge) dy = -14;
+      else if (drag.lastY > window.innerHeight - edge) dy = 14;
+      if (dy !== 0) {
+        window.scrollBy(0, dy);
+        updatePointerDrop(drag.lastX, drag.lastY);
+      }
+    }, 50);
+  }
+  function onPointerDragStart(
+    e: React.PointerEvent,
+    kind: "palette" | "row",
+    opts: { type?: BlockType; idx?: number; label: string },
+  ) {
+    if (e.pointerType === "mouse" || !e.isPrimary || e.button !== 0) return;
+    pointerDrag.current = {
+      pointerId: e.pointerId,
+      kind,
+      type: opts.type ?? null,
+      idx: opts.idx ?? null,
+      label: opts.label,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      active: false,
+    };
+    // Capture so moves outside the chip/handle keep tracking; a plain
+    // tap still produces its normal click on the same element.
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  }
+  function onPointerDragMove(e: React.PointerEvent) {
+    const drag = pointerDrag.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    drag.lastX = e.clientX;
+    drag.lastY = e.clientY;
+    if (!drag.active) {
+      if (!exceedsDragThreshold(drag.startX, drag.startY, e.clientX, e.clientY)) return;
+      drag.active = true;
+      if (drag.kind === "palette") paletteType.current = drag.type;
+      else {
+        dragIdx.current = drag.idx;
+        setDragSourceIdx(drag.idx);
+      }
+      startAutoScroll();
+    }
+    updatePointerDrop(e.clientX, e.clientY);
+  }
+  function endPointerDrag(e: React.PointerEvent, commit: boolean) {
+    const drag = pointerDrag.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    pointerDrag.current = null;
+    stopAutoScroll();
+    setDragGhost(null);
+    setDragSourceIdx(null);
+    if (!drag.active) return; // plain tap: let the click through
+    suppressClickUntil.current = Date.now() + 500;
+    if (commit) finishDrop(dropAtRef.current);
+    else finishDrop(null);
   }
   function blockSummary(block: Block): string {
     const text = (s?: string | null) => (s ?? "").replace(/\s+/g, " ").trim();
@@ -1368,8 +1513,9 @@ export function BlocksEditor({
     <section className={sectionCls}>
       <h2 className="font-semibold">Form blocks</h2>
       <p className="mt-1 text-sm text-neutral-500">
-        Drag a block from the palette onto the form, drag rows to reorder, and click a block
-        to edit it. Only the selected block&apos;s settings are open, in the panel on the right.
+        Drag a block from the palette onto the form, drag a row by its handle to reorder, and
+        click a block to edit it. Only the selected block&apos;s settings are open, in the panel
+        on the right (below the form on phones).
       </p>
 
       <div className="mt-4 space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
@@ -1395,9 +1541,21 @@ export function BlocksEditor({
                     paletteType.current = null;
                     setDropAt(null);
                   }}
-                  onClick={() => addBlock(t)}
+                  onPointerDown={(e) =>
+                    onPointerDragStart(e, "palette", { type: t, label: BLOCK_LABELS[t] })
+                  }
+                  onPointerMove={onPointerDragMove}
+                  onPointerUp={(e) => endPointerDrag(e, true)}
+                  onPointerCancel={(e) => endPointerDrag(e, false)}
+                  onContextMenu={(e) => {
+                    if (pointerDrag.current) e.preventDefault();
+                  }}
+                  onClick={() => {
+                    if (consumeSuppressedClick()) return;
+                    addBlock(t);
+                  }}
                   title={taken ? "Already on the form" : "Drag onto the form, or click to add"}
-                  className="cursor-grab rounded-full border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium hover:border-emerald-500 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="cursor-grab touch-none select-none [-webkit-touch-callout:none] rounded-full border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium hover:border-emerald-500 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {BLOCK_LABELS[t]}
                 </button>
@@ -1409,7 +1567,8 @@ export function BlocksEditor({
 
       <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <div
-          className="space-y-1.5"
+          ref={canvasRef}
+          className="min-w-0 space-y-1.5"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -1420,6 +1579,9 @@ export function BlocksEditor({
             <div key={block.id}>
               {dropAt === idx && <div className="mb-1.5 h-1 rounded bg-emerald-500" />}
               <div
+                ref={(el) => {
+                  rowEls.current[idx] = el;
+                }}
                 draggable
                 onDragStart={(e) => {
                   dragIdx.current = idx;
@@ -1431,16 +1593,33 @@ export function BlocksEditor({
                   setDropAt(null);
                 }}
                 onDragOver={(e) => onRowDragOver(e, idx)}
-                onClick={() => setSelectedId(block.id)}
-                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 ${
+                onClick={() => {
+                  if (consumeSuppressedClick()) return;
+                  setSelectedId(block.id);
+                }}
+                className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5 ${
                   selectedId === block.id
                     ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
                     : "border-neutral-200 bg-neutral-50 hover:border-neutral-300"
-                }`}
+                } ${dragSourceIdx === idx ? "opacity-40" : ""}`}
               >
-                <span className="cursor-grab select-none text-neutral-400" title="Drag to reorder">
+                <button
+                  type="button"
+                  aria-label={`Drag to reorder ${BLOCK_LABELS[block.type]}`}
+                  onPointerDown={(e) =>
+                    onPointerDragStart(e, "row", { idx, label: BLOCK_LABELS[block.type] })
+                  }
+                  onPointerMove={onPointerDragMove}
+                  onPointerUp={(e) => endPointerDrag(e, true)}
+                  onPointerCancel={(e) => endPointerDrag(e, false)}
+                  onContextMenu={(e) => {
+                    if (pointerDrag.current) e.preventDefault();
+                  }}
+                  className="-my-2 cursor-grab touch-none select-none [-webkit-touch-callout:none] px-1 py-2 text-base leading-none text-neutral-400"
+                  title="Drag to reorder"
+                >
                   ⠿
-                </span>
+                </button>
                 <span className="shrink-0 rounded bg-neutral-900 px-2 py-0.5 text-xs font-semibold text-white">
                   {BLOCK_LABELS[block.type]}
                 </span>
@@ -1513,7 +1692,7 @@ export function BlocksEditor({
           </div>
         </div>
 
-        <div className="lg:sticky lg:top-28">
+        <div className="min-w-0 lg:sticky lg:top-28">
           {selected ? (
             <div className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
               <div className="flex items-center gap-2">
@@ -1539,6 +1718,15 @@ export function BlocksEditor({
           )}
         </div>
       </div>
+      {dragGhost && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-[130%] rounded-full border border-emerald-600 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-lg"
+          style={{ left: dragGhost.x, top: dragGhost.y }}
+        >
+          {dragGhost.label}
+        </div>
+      )}
     </section>
   );
 }
