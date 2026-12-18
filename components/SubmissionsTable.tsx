@@ -9,6 +9,7 @@ import {
   parseOrderAdjustments,
 } from "@/lib/order-edit";
 import { pollResultsForForm } from "@/lib/polls";
+import { formatCalculationAnswer } from "@/lib/calculations";
 import {
   agreementItemAnswerKey,
   couponDisplayLabel,
@@ -431,9 +432,11 @@ export default function SubmissionsTable({
                             <dd>
                               {b.type === "file_upload" && typeof v === "string"
                                 ? (v.split("/").pop() ?? v)
-                                : Array.isArray(v)
-                                  ? v.join(", ")
-                                  : v}
+                                : b.type === "calculation"
+                                  ? formatCalculationAnswer(b, v)
+                                  : Array.isArray(v)
+                                    ? v.join(", ")
+                                    : v}
                             </dd>
                           </div>
                         );

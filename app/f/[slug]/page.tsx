@@ -1,9 +1,10 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
 import { PublicShell } from "@/components/PublicShell";
 import SetupNotice from "@/components/SetupNotice";
-import { getServerSupabase } from "@/lib/supabase/server";
+import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
 import {
   checkoutPrefill,
   parseSavedBuyerInfo,
@@ -37,7 +38,48 @@ export default async function PublicFormPage({
     .eq("slug", slug)
     .eq("status", "published")
     .single();
-  if (!form) notFound();
+  if (!form) {
+    // F8: RLS hides drafts/unpublished forms from the anon client, so
+    // a missing row here means either "no such booth" or "booth
+    // exists but is not live". The service role can tell them apart:
+    // an existing-but-unpublished slug gets a branded BoothForm page
+    // instead of the bare framework 404; only a truly unknown slug
+    // keeps the 404. Without a service-role client we cannot tell,
+    // and the 404 stands.
+    const admin = getAdminSupabase();
+    if (admin) {
+      const { data: existing } = await admin
+        .from("forms")
+        .select("id")
+        .eq("slug", slug)
+        .maybeSingle();
+      if (existing) {
+        return (
+          <main className="flex min-h-screen items-center justify-center bg-[#FFF6E8] px-4 py-16 text-[#12263A]">
+            <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-sm">
+              <p className="text-sm font-bold uppercase tracking-widest text-[#E85D1F]">
+                BoothForm
+              </p>
+              <h1 className="mt-3 text-2xl font-bold tracking-tight">
+                This booth is not currently available
+              </h1>
+              <p className="mt-2 text-sm leading-6 text-neutral-600">
+                The seller has not opened this booth right now. If you
+                were sent this link for a sale, check back soon or reach
+                out to the seller for a fresh link.
+              </p>
+              <p className="mt-5">
+                <Link href="/" className="font-semibold underline">
+                  Go to BoothForm
+                </Link>
+              </p>
+            </div>
+          </main>
+        );
+      }
+    }
+    notFound();
+  }
   const typedForm = form as BoothForm;
 
   const [products, shipping, promotions] = await Promise.all([

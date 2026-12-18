@@ -23,6 +23,7 @@ import {
   parseOrderAdjustments,
 } from "@/lib/order-edit";
 import { FIELD_UPLOAD_BUCKET } from "@/lib/file-upload";
+import { formatCalculationAnswer } from "@/lib/calculations";
 
 export const dynamic = "force-dynamic";
 
@@ -288,6 +289,10 @@ export default async function OrderDetailPage({
                           >
                             View uploaded file
                           </a>
+                        ) : b.type === "calculation" ? (
+                          // F10a: format like the buyer sees it
+                          // ("$400.00"), not the raw stored "400".
+                          <>{formatCalculationAnswer(b, v)}</>
                         ) : (
                           <>{Array.isArray(v) ? v.join(", ") : v}</>
                         )}

@@ -106,13 +106,41 @@ export function validatePaymentVerification(
  * state where payment is still to come; "unpaid" is a method that
  * collects nothing at submit, where payment genuinely remains open.
  */
-export type PaymentStanding = "submitted" | "due_later" | "unpaid";
+export type PaymentStanding = "confirmed" | "submitted" | "due_later" | "unpaid";
+
+/**
+ * Statuses at or beyond "Paid" in the workflow: once the seller has
+ * marked an order Paid, every later working/shipped/completed state
+ * also means the payment was accepted. ("return_received" /
+ * "return_refunded" are deliberately absent: a returned order's
+ * payment is being unwound, not confirmed.)
+ */
+const PAID_OR_BEYOND: ReadonlySet<string> = new Set([
+  "paid",
+  "ordered_from_vendor",
+  "in_production",
+  "packing",
+  "partially_shipped",
+  "ready_for_pickup",
+  "shipped",
+  "direct_vendor_shipped",
+  "done",
+]);
 
 export function paymentStanding(opts: {
   verification?: string | null;
   proofSubmitted?: boolean;
   paymentDue?: boolean;
+  /**
+   * The order's workflow status, when the caller has one (order
+   * views, not the just-placed confirmation). A status of Paid or
+   * beyond means the seller has confirmed the payment, which
+   * supersedes the "submitted, awaiting confirmation" reading
+   * (FIXES-ROUND-2 F2).
+   */
+  status?: string | null;
 }): PaymentStanding {
+  if (opts.status && PAID_OR_BEYOND.has(opts.status)) return "confirmed";
   if (opts.paymentDue) return "due_later";
   if (opts.verification?.trim() || opts.proofSubmitted) return "submitted";
   return "unpaid";

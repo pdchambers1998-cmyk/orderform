@@ -107,7 +107,7 @@ function orderText(payload: NotifyPayload): string {
     );
   }
   if (submission.payment_due) {
-    lines.push("Payment due: placed with Request payment later, nothing collected yet.");
+    lines.push("Payment due: nothing collected with the order yet.");
   }
   if (submission.buyer_notes) lines.push(`Notes: ${submission.buyer_notes}`);
   return lines.join("\n");

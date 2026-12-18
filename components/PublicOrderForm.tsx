@@ -11,7 +11,7 @@ import {
   type PricedLine,
 } from "@/lib/pricing";
 import type { CheckoutPrefill } from "@/lib/saved-info";
-import { MAX_COUPON_CODES } from "@/lib/coupons";
+import { MAX_COUPON_CODES, resolveCouponApply } from "@/lib/coupons";
 import {
   normalizePaymentVerification,
   validatePaymentVerification,
@@ -59,7 +59,7 @@ import {
 } from "@/components/form-ui";
 import {
   DEFAULT_USERNAME_LABEL,
-  agreementAllChecked,
+  agreementMissingRequired,
   agreementToggleAnswers,
   effectiveBasePrice,
   formatMoney,
@@ -169,6 +169,12 @@ interface PlacedInfo {
   proofSubmitted: boolean;
   payLater: boolean;
   adjustmentSummary: string | null;
+  /** Totals breakdown mirroring the order detail (F10e). */
+  subtotalCents: number;
+  discountCents: number;
+  shippingCents: number;
+  shippingName: string | null;
+  paymentAdjCents: number;
 }
 
 export default function PublicOrderForm({
@@ -217,6 +223,7 @@ export default function PublicOrderForm({
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupons, setAppliedCoupons] = useState<AppliedCoupon[]>([]);
   const [couponMsg, setCouponMsg] = useState<string | null>(null);
+  const [couponBusy, setCouponBusy] = useState(false);
   const [proofPath, setProofPath] = useState<string | null>(null);
   const [proofName, setProofName] = useState<string | null>(null);
   const [proofMsg, setProofMsg] = useState<string | null>(null);
@@ -351,13 +358,26 @@ export default function PublicOrderForm({
     ? paymentAdjustmentSummary(selectedMethod, paymentAdjCents)
     : null;
   const moq = form.settings?.moq ?? 0;
+  // F7: without a moq_progress block the minimum is invisible until
+  // the submit error, so the products section carries a plain note.
+  const hasMoqProgressBlock = form.blocks.some((b) => b.type === "moq_progress");
 
   // Calculation fields (tranche 2): the answers other logic sees are
   // enriched with every visible calculation's computed value, so a
   // calculation can feed conditions and other calculations live. The
   // raw `answers` state stays what the buyer typed.
+  //
+  // F5: the calculation runs over the DEFAULT-FILLED answers, not the
+  // raw ones. A price field's seller preset and a slider's resting
+  // start value are what the buyer SEES in those fields, but they are
+  // not in the raw answers until the buyer types/drags - so a
+  // calculation sourced from them read its sources as absent (a
+  // product over present sources only) and stayed stale or wrong
+  // until every source had been touched. Filling defaults first
+  // makes any single input change recompute from the same values the
+  // buyer sees, and the submit route now stores the same pipeline.
   const enrichedAnswers = useMemo(
-    () => withCalculationAnswers(form.blocks, answers),
+    () => withCalculationAnswers(form.blocks, withFieldDefaults(form.blocks, answers)),
     [form.blocks, answers],
   );
 
@@ -637,20 +657,24 @@ export default function PublicOrderForm({
       return;
     }
     setCouponMsg(null);
+    setCouponBusy(true);
     try {
       const data = await checkCouponCodes(candidate, items, shippingId);
-      if (data.ok && data.applications) {
-        setAppliedCoupons(
-          data.applications.map((a) => ({ ...a, fingerprint })),
-        );
-        setCouponInput("");
-        setCouponMsg(`Applied: -${formatMoney(data.discount_cents ?? 0)}`);
-      } else {
-        if (!allowMultipleCoupons) setAppliedCoupons([]);
-        setCouponMsg(data.error ?? "That code is not valid.");
-      }
+      // F3: a failed attempt leaves the applied coupons untouched;
+      // only a successful validation changes the set.
+      const outcome = resolveCouponApply(
+        appliedCoupons,
+        data,
+        fingerprint,
+        formatMoney,
+      );
+      setAppliedCoupons(outcome.applied);
+      if (outcome.clearInput) setCouponInput("");
+      setCouponMsg(outcome.message);
     } catch {
       setCouponMsg("Could not check the code. It will be validated when you place the order.");
+    } finally {
+      setCouponBusy(false);
     }
   }
 
@@ -846,10 +870,18 @@ export default function PublicOrderForm({
           if (answers[block.id] !== "yes")
             push(block.id, block.label || "Confirmation", `Please confirm: ${block.label || "this statement"}`);
           break;
-        case "agreement":
-          if (!agreementAllChecked(block, answers))
-            push(block.id, block.label || "Agreement", `Please review and agree: ${block.label || "the agreement"}`);
+        case "agreement": {
+          // Only builder-marked required items gate (F4); the message
+          // names the missing items, matching the submit route.
+          const missing = agreementMissingRequired(block, answers);
+          if (missing.length > 0)
+            push(
+              block.id,
+              block.label || "Agreement",
+              `Please review and agree: ${missing.map((it) => it.text.trim()).filter(Boolean).join("; ")}`,
+            );
           break;
+        }
         default:
           if (block.required && FIELD_BLOCK_TYPE_LIST.includes(block.type)) {
             // A price field's seller preset counts as its value (the
@@ -977,6 +1009,18 @@ export default function PublicOrderForm({
         proofSubmitted: Boolean(proofPath),
         payLater,
         adjustmentSummary: paymentAdjSummary,
+        subtotalCents: priced.subtotal_cents,
+        discountCents:
+          priced.promo_discount_cents +
+          priced.sale_discount_cents +
+          couponMerchDiscount,
+        shippingCents: shippingOption
+          ? priced.free_shipping_applied
+            ? 0
+            : Math.max(0, priced.shipping_cents - couponShippingDiscount)
+          : 0,
+        shippingName: shippingOption?.name ?? null,
+        paymentAdjCents,
       });
       try {
         window.localStorage.removeItem(draftKey);
@@ -1025,7 +1069,12 @@ export default function PublicOrderForm({
         )}
         <p className="mt-2 text-neutral-600">
           {form.settings?.success_message ||
-            `Thanks, ${firstName || "friend"}. Your order total is ${formatMoney(placedInfo?.totalCents ?? total)}. The seller has been notified and will reach out about payment and delivery.`}
+            (placedInfo?.verification?.trim() || placedInfo?.proofSubmitted
+              ? // F10e: payment was submitted WITH the order; never
+                // tell the buyer the seller will "reach out about
+                // payment" they have already made.
+                `Thanks, ${firstName || "friend"}. Your order total is ${formatMoney(placedInfo?.totalCents ?? total)}. Your payment was submitted with your order; the seller will confirm it shortly and reach out about delivery.`
+              : `Thanks, ${firstName || "friend"}. Your order total is ${formatMoney(placedInfo?.totalCents ?? total)}. The seller has been notified and will reach out about payment and delivery.`)}
         </p>
         {placedInfo && placedInfo.lines.length > 0 && (
           <div className="mt-4 border-t border-neutral-200 pt-3">
@@ -1040,10 +1089,39 @@ export default function PublicOrderForm({
                 </li>
               ))}
             </ul>
-            <div className="mt-2 flex justify-between border-t border-neutral-200 pt-2 font-bold">
-              <span>Total</span>
-              <span>{formatMoney(placedInfo.totalCents)}</span>
-            </div>
+            <dl className="mt-2 space-y-1 border-t border-neutral-200 pt-2 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-neutral-600">Subtotal</dt>
+                <dd>{formatMoney(placedInfo.subtotalCents)}</dd>
+              </div>
+              {placedInfo.discountCents > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-neutral-600">Discounts</dt>
+                  <dd>-{formatMoney(placedInfo.discountCents)}</dd>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <dt className="text-neutral-600">
+                  Shipping{placedInfo.shippingName ? ` (${placedInfo.shippingName})` : ""}
+                </dt>
+                <dd>{formatMoney(placedInfo.shippingCents)}</dd>
+              </div>
+              {placedInfo.paymentAdjCents !== 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-neutral-600">
+                    {placedInfo.paymentAdjCents > 0 ? "Payment fee" : "Payment discount"}
+                  </dt>
+                  <dd>
+                    {placedInfo.paymentAdjCents > 0 ? "+" : "-"}
+                    {formatMoney(Math.abs(placedInfo.paymentAdjCents))}
+                  </dd>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold">
+                <dt>Total</dt>
+                <dd>{formatMoney(placedInfo.totalCents)}</dd>
+              </div>
+            </dl>
           </div>
         )}
         {placedInfo?.method && (
@@ -1285,6 +1363,11 @@ export default function PublicOrderForm({
               </button>
             </div>
             <FieldError message={fieldErrors.products} />
+            {moq > 0 && !hasMoqProgressBlock && (
+              <p className="mt-2 px-1 text-sm font-medium text-neutral-600">
+                Minimum order: {moq} item{moq === 1 ? "" : "s"}
+              </p>
+            )}
             {productsOpen && (
               <div className="mt-3 space-y-4">
                 {products.map((product) => (
@@ -1566,10 +1649,11 @@ export default function PublicOrderForm({
               <button
                 type="button"
                 onClick={applyCoupon}
-                className={`shrink-0 px-4 py-2 font-semibold text-white ${manifest ? "mf-btn" : "rounded-lg"}`}
+                disabled={couponBusy}
+                className={`shrink-0 px-4 py-2 font-semibold text-white disabled:opacity-60 ${manifest ? "mf-btn" : "rounded-lg"}`}
                 style={{ backgroundColor: accent }}
               >
-                Apply
+                {couponBusy ? "Applying…" : "Apply"}
               </button>
             </div>
             {allowMultipleCoupons && (
@@ -1827,7 +1911,7 @@ export default function PublicOrderForm({
           </p>
         )}
         <div className="mt-3 flex gap-2">
-          {coverEnabled && (
+          {coverEnabled && !(paginated && pagePos > 0) && (
             <button
               type="button"
               onClick={backToCover}

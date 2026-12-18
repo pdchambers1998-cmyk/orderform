@@ -61,7 +61,10 @@ export default function SettingsClient({
   const [savedPaymentsMsg, setSavedPaymentsMsg] = useState<string | null>(null);
   const [keys, setKeys] = useState(initialKeys);
   const [newKeyName, setNewKeyName] = useState("My API key");
-  const [freshKey, setFreshKey] = useState<string | null>(null);
+  const [keyMsg, setKeyMsg] = useState<string | null>(null);
+  // The just-created key's one-time reveal, tied to its row id so any
+  // action on that key (revoke, delete) can clear it (F9).
+  const [freshKey, setFreshKey] = useState<{ id: string; key: string } | null>(null);
   const [passkeys, setPasskeys] = useState(initialPasskeys);
   const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -114,6 +117,7 @@ export default function SettingsClient({
   async function createKey() {
     const supabase = getBrowserSupabase();
     if (!supabase) return;
+    setKeyMsg(null);
     const random = Array.from(crypto.getRandomValues(new Uint8Array(20)))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
@@ -130,11 +134,12 @@ export default function SettingsClient({
       .select("id, name, key_prefix, last_used_at, revoked_at, created_at")
       .single();
     if (error) {
-      setFreshKey(`Error: ${error.message}`);
+      setFreshKey(null);
+      setKeyMsg(`Could not create the key: ${error.message}`);
       return;
     }
     setKeys((k) => [data as ApiKeyRow, ...k]);
-    setFreshKey(key);
+    setFreshKey({ id: (data as ApiKeyRow).id, key });
   }
 
   async function revokeKey(id: string) {
@@ -146,6 +151,21 @@ export default function SettingsClient({
     setKeys((k) =>
       k.map((x) => (x.id === id ? { ...x, revoked_at: new Date().toISOString() } : x)),
     );
+    // F9: the full key must not stay on screen once it is revoked
+    // (or once anything else happens to it).
+    setFreshKey((f) => (f && f.id === id ? null : f));
+  }
+
+  async function deleteKey(id: string) {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    const { error } = await supabase.from("api_keys").delete().eq("id", id);
+    if (error) {
+      setKeyMsg(`Could not delete the key: ${error.message}`);
+      return;
+    }
+    setKeys((k) => k.filter((x) => x.id !== id));
+    setFreshKey((f) => (f && f.id === id ? null : f));
   }
 
   async function addPasskey() {
@@ -337,10 +357,11 @@ export default function SettingsClient({
             Generate key
           </button>
         </div>
+        {keyMsg && <p className="mt-2 text-sm text-red-600">{keyMsg}</p>}
         {freshKey && (
           <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm">
             <p className="font-medium">Copy this key now. It will not be shown again:</p>
-            <code className="mt-1 block break-all font-mono text-xs">{freshKey}</code>
+            <code className="mt-1 block break-all font-mono text-xs">{freshKey.key}</code>
           </div>
         )}
         <ul className="mt-4 divide-y divide-neutral-100">
@@ -355,7 +376,12 @@ export default function SettingsClient({
                 </span>
               </span>
               {k.revoked_at ? (
-                <span className="text-red-600">Revoked</span>
+                <span className="flex items-center gap-3">
+                  <span className="text-red-600">Revoked</span>
+                  <button onClick={() => deleteKey(k.id)} className="font-medium text-red-600 underline">
+                    Delete
+                  </button>
+                </span>
               ) : (
                 <button onClick={() => revokeKey(k.id)} className="font-medium text-red-600">
                   Revoke

@@ -29,6 +29,7 @@ const ADDRESS_FIELD_LABELS: [string, string][] = [
 ];
 
 const STANDING_COPY: Record<string, string> = {
+  confirmed: "Payment confirmed by the seller.",
   submitted: "Payment submitted. The seller will confirm it shortly.",
   due_later: "Payment not sent yet.",
   unpaid: "Payment is still to be made with the seller.",
@@ -101,6 +102,7 @@ export default async function PurchaseDetailPage({
     verification: s.payment_verification,
     proofSubmitted: Boolean(s.payment_proof_url),
     paymentDue: s.payment_due,
+    status: s.status,
   });
 
   // The payment-proofs bucket is private; hand the buyer a short-lived
@@ -143,7 +145,9 @@ export default async function PurchaseDetailPage({
           </span>
         </div>
         <p className="mt-1 text-sm text-neutral-600">
-          {form.title} · Sold by {sellerLabel} ·{" "}
+          Placed as {s.buyer_name}
+          {s.buyer_contact ? ` · ${s.buyer_contact}` : ""} · {form.title} ·
+          Sold by {sellerLabel} ·{" "}
           {new Date(s.created_at).toLocaleString("en-US", {
             month: "short",
             day: "numeric",
@@ -265,6 +269,7 @@ export default async function PurchaseDetailPage({
         )}
         {s.payment_due && (
           <div className="mt-4 border-t border-black/10 pt-4">
+            <h3 className="mb-3 text-sm font-bold">Pay &amp; upload proof</h3>
             <PurchasePayment
               submissionId={s.id}
               slug={form.slug}

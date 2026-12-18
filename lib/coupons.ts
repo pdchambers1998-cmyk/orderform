@@ -19,6 +19,64 @@ import { formatMoney, type Coupon, type SubmissionStatus } from "./types";
 /** the reference product: "Allow Multiple Coupon Codes" permits up to 5 codes per order. */
 export const MAX_COUPON_CODES = 5;
 
+// ------------------------------------------------- checkout apply flow
+/** One validated coupon application, as /api/coupon returns it. */
+export interface CouponApplicationLike {
+  code: string;
+  description: string;
+  merchandise_cents: number;
+  shipping_cents: number;
+  discount_cents: number;
+}
+
+/** The /api/coupon validation result the checkout Apply button consumes. */
+export interface CouponApplyValidation {
+  ok?: boolean;
+  applications?: CouponApplicationLike[];
+  discount_cents?: number;
+  error?: string;
+}
+
+export interface CouponApplyOutcome<T> {
+  /** The applied set after this attempt (see resolveCouponApply). */
+  applied: T[];
+  /** The message to show the buyer (success line or the failure). */
+  message: string;
+  /** True only on success: the input clears for the next code. */
+  clearInput: boolean;
+}
+
+/**
+ * Resolve one Apply attempt against the coupons already on the order
+ * (FIXES-ROUND-2 F3). A SUCCESS replaces the applied set with the
+ * freshly validated applications (single-code mode: the new code
+ * replaces the old, the documented behavior). A FAILURE leaves the
+ * existing set completely untouched: a typo'd second code must never
+ * silently discard a working discount. Both checkout renderers route
+ * through here so the rule cannot drift between them.
+ */
+export function resolveCouponApply<T extends CouponApplicationLike & { fingerprint: string }>(
+  existing: T[],
+  validation: CouponApplyValidation,
+  fingerprint: string,
+  formatDiscount: (cents: number) => string,
+): CouponApplyOutcome<T> {
+  if (validation.ok && validation.applications) {
+    return {
+      applied: validation.applications.map(
+        (a) => ({ ...a, fingerprint }) as T,
+      ),
+      message: `Applied: -${formatDiscount(validation.discount_cents ?? 0)}`,
+      clearInput: true,
+    };
+  }
+  return {
+    applied: existing,
+    message: validation.error ?? "That code is not valid.",
+    clearInput: false,
+  };
+}
+
 /**
  * What the pricing engine needs to know about the buyer's history to
  * enforce the history-based limits (per-customer uses, first-order-only).

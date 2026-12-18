@@ -1160,13 +1160,24 @@ export function BlocksEditor({
                   <div className="mt-2 space-y-2">
                     {(block.agreement_items ?? []).map((item, itemIdx) => (
                       <div key={item.id} className="flex items-start gap-2">
-                        <textarea
-                          value={item.text}
-                          onChange={(e) => update(block.id, { agreement_items: (block.agreement_items ?? []).map((it, j) => (j === itemIdx ? { ...it, text: e.target.value } : it)) })}
-                          rows={2}
-                          className={inputCls}
-                          placeholder="I agree that..."
-                        />
+                        <div className="flex-1">
+                          <textarea
+                            value={item.text}
+                            onChange={(e) => update(block.id, { agreement_items: (block.agreement_items ?? []).map((it, j) => (j === itemIdx ? { ...it, text: e.target.value } : it)) })}
+                            rows={2}
+                            className={inputCls}
+                            placeholder="I agree that..."
+                          />
+                          <label className="mt-1 flex items-center gap-2 text-xs font-medium text-neutral-600">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(item.required)}
+                              onChange={(e) => update(block.id, { agreement_items: (block.agreement_items ?? []).map((it, j) => (j === itemIdx ? { ...it, required: e.target.checked } : it)) })}
+                              className="h-4 w-4"
+                            />
+                            Required: the order cannot be submitted until this is checked
+                          </label>
+                        </div>
                         <button
                           type="button"
                           onClick={() => update(block.id, { agreement_items: (block.agreement_items ?? []).filter((_, j) => j !== itemIdx) })}
@@ -1181,7 +1192,7 @@ export function BlocksEditor({
                     )}
                   </div>
                   <p className="mt-1 text-xs text-neutral-500">
-                    Every item is its own required checkbox, recorded separately on the order. The order cannot be submitted until all are checked. For a single all-in-one consent, the Confirmation block still works as before.
+                    Every item is its own checkbox, recorded separately on the order. Only items you mark Required block the order; unmarked items are optional opt-ins (a mailing-list signup, say) the buyer may leave unchecked. For a single all-in-one consent, the Confirmation block still works as before.
                   </p>
                 </div>
               </div>

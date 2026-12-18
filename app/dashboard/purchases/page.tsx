@@ -123,6 +123,7 @@ export default async function PurchasesPage() {
                         ? formatOrderNumber(s.order_number)
                         : "Order"}
                     </span>
+                    <span>Placed as {s.buyer_name}</span>
                     <span>
                       {new Date(s.created_at).toLocaleDateString("en-US", {
                         month: "short",

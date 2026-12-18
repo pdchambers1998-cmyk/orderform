@@ -215,7 +215,12 @@ export default function Storefront({
         )}
         <p className="mt-2 text-neutral-600">
           {form.settings?.success_message ||
-            `Thanks, ${placedDetails?.buyerName.split(" ")[0] ?? "friend"}. Your order total is ${formatMoney(placedDetails?.totalCents ?? 0)}. The seller has been notified and will reach out about payment and delivery.`}
+            (placedDetails?.verification?.trim() || placedDetails?.proofSubmitted
+              ? // F10e: payment was submitted WITH the order; never
+                // tell the buyer the seller will "reach out about
+                // payment" they have already made.
+                `Thanks, ${placedDetails?.buyerName.split(" ")[0] ?? "friend"}. Your order total is ${formatMoney(placedDetails?.totalCents ?? 0)}. Your payment was submitted with your order; the seller will confirm it shortly and reach out about delivery.`
+              : `Thanks, ${placedDetails?.buyerName.split(" ")[0] ?? "friend"}. Your order total is ${formatMoney(placedDetails?.totalCents ?? 0)}. The seller has been notified and will reach out about payment and delivery.`)}
         </p>
         {placedDetails && placedDetails.lines.length > 0 && (
           <div className="mt-4 border-t border-neutral-200 pt-3">
@@ -230,10 +235,39 @@ export default function Storefront({
                 </li>
               ))}
             </ul>
-            <div className="mt-2 flex justify-between border-t border-neutral-200 pt-2 font-bold">
-              <span>Total</span>
-              <span>{formatMoney(placedDetails.totalCents)}</span>
-            </div>
+            <dl className="mt-2 space-y-1 border-t border-neutral-200 pt-2 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-neutral-600">Subtotal</dt>
+                <dd>{formatMoney(placedDetails.subtotalCents)}</dd>
+              </div>
+              {placedDetails.discountCents > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-neutral-600">Discounts</dt>
+                  <dd>-{formatMoney(placedDetails.discountCents)}</dd>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <dt className="text-neutral-600">
+                  Shipping{placedDetails.shippingName ? ` (${placedDetails.shippingName})` : ""}
+                </dt>
+                <dd>{formatMoney(placedDetails.shippingCents)}</dd>
+              </div>
+              {placedDetails.paymentAdjCents !== 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-neutral-600">
+                    {placedDetails.paymentAdjCents > 0 ? "Payment fee" : "Payment discount"}
+                  </dt>
+                  <dd>
+                    {placedDetails.paymentAdjCents > 0 ? "+" : "-"}
+                    {formatMoney(Math.abs(placedDetails.paymentAdjCents))}
+                  </dd>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-bold">
+                <dt>Total</dt>
+                <dd>{formatMoney(placedDetails.totalCents)}</dd>
+              </div>
+            </dl>
           </div>
         )}
         {placedDetails?.method && (
@@ -359,6 +393,14 @@ export default function Storefront({
           </div>
         )}
       </div>
+
+      {(form.settings?.moq ?? 0) > 0 &&
+        !form.blocks.some((b) => b.type === "moq_progress") && (
+          <p className="mb-3 px-1 text-sm font-medium text-neutral-600">
+            Minimum order: {form.settings?.moq} item
+            {form.settings?.moq === 1 ? "" : "s"}
+          </p>
+        )}
 
       {visible.length === 0 ? (
         <p className="bg-white p-5 text-neutral-900" style={cardStyle}>

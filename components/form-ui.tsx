@@ -1118,7 +1118,10 @@ export function AgreementSection({
                 className="mt-0.5 h-5 w-5 shrink-0"
                 style={accent ? { accentColor: accent } : undefined}
               />
-              <span className="whitespace-pre-wrap leading-6">{item.text}</span>
+              <span className="whitespace-pre-wrap leading-6">
+                {item.text}
+                {item.required && <span className="text-red-600"> *</span>}
+              </span>
             </label>
           );
         })}

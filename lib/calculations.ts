@@ -151,6 +151,22 @@ export function withCalculationAnswers(blocks: Block[], answers: AnswerMap): Ans
   return out;
 }
 
+/**
+ * Format a STORED calculation answer for display (FIXES-ROUND-2
+ * F10a). The stored answer is the plain number string ("400"); the
+ * seller order views printed it raw while the buyer-facing surfaces
+ * format it by the block's display mode ("$400.00"). Non-numeric
+ * leftovers pass through untouched.
+ */
+export function formatCalculationAnswer(
+  block: Block,
+  raw: string | string[] | undefined,
+): string {
+  if (typeof raw !== "string") return Array.isArray(raw) ? raw.join(", ") : "";
+  const n = Number.parseFloat(raw);
+  return Number.isFinite(n) ? formatCalculationResult(block, n) : raw;
+}
+
 /** Trim a number for display: at most 4 decimals, no trailing zeros. */
 function trimNumber(value: number): string {
   return String(Number(value.toFixed(4)));

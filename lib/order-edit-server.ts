@@ -113,11 +113,13 @@ export async function applyOrderEdit(
   if (!formRow) return err("This order's form could not be loaded.");
   const form = formRow as BoothForm;
 
+  // submission_items has no created_at column: ordering by it fails
+  // the read and leaves currentItems empty (FIXES-ROUND-2 F1). The
+  // seller pages' embedded join specifies no order; match it.
   const { data: itemRows } = await supabase
     .from("submission_items")
     .select("*")
-    .eq("submission_id", submission.id)
-    .order("created_at", { ascending: true });
+    .eq("submission_id", submission.id);
   const currentItems = (itemRows ?? []) as SubmissionItem[];
 
   const [productsRes, shippingRes, promosRes, couponsRes] = await Promise.all([

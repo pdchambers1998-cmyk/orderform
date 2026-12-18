@@ -18,7 +18,7 @@ import {
 import { applyOrderCoupons, loadCouponHistory } from "@/lib/coupons-server";
 import { effectiveAnswers, visibleBlockIds, withFieldDefaults } from "@/lib/conditions";
 import { withCalculationAnswers } from "@/lib/calculations";
-import { agreementAllChecked, agreementItemAnswerKey } from "@/lib/types";
+import { agreementMissingRequired } from "@/lib/types";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
 import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, variantPublished, type Coupon, type BoothForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 import { normalizePaymentVerification, validatePaymentVerification } from "@/lib/payment-verification";
@@ -134,18 +134,24 @@ export async function POST(req: Request) {
       }
       continue;
     }
-    // Agreement blocks (tranche 2): EVERY item is its own required
-    // consent, recorded under its own answer key; the block answer is
-    // "yes" only when all items are checked. Both halves are verified
-    // here so a hand-built payload cannot fake one without the other.
+    // Agreement blocks (tranche 2): each item is its own consent,
+    // recorded under its own answer key. Only items the builder
+    // marked required gate submission (FIXES-ROUND-2 F4) - an
+    // unmarked item is an optional opt-in and may stay unchecked.
+    // The error names the missing required items themselves, not
+    // just the block, and the renderers run the same helper so the
+    // client never promises what the server would reject (or the
+    // reverse).
     if (block.type === "agreement") {
-      const items = block.agreement_items ?? [];
-      const allItems = items.every(
-        (it) => answers[agreementItemAnswerKey(block.id, it.id)] === "yes",
-      );
-      if (!allItems || !agreementAllChecked(block, answers) || answers[block.id] !== "yes") {
+      const missing = agreementMissingRequired(block, answers);
+      if (missing.length > 0) {
         return NextResponse.json(
-          { error: `Please review and agree: ${block.label?.trim() || "the agreement"}` },
+          {
+            error: `Please review and agree: ${missing
+              .map((it) => it.text.trim())
+              .filter(Boolean)
+              .join("; ")}`,
+          },
           { status: 400 },
         );
       }
@@ -281,9 +287,17 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  // Payment is outstanding only when the buyer actually used the
-  // pay-later waiver: a buyer who still attached proof or a TXID paid.
-  const paymentDue = payLater && !body.payment_proof_url && !paymentVerification;
+  // Payment is outstanding whenever nothing was collected with the
+  // order: no proof upload and no TXID (FIXES-ROUND-2 F6). This used
+  // to require the pay-later waiver, which stranded orders whose
+  // checkout collected nothing for any other reason - a store-layout
+  // booth with no payment methods configured, an optional proof the
+  // buyer skipped - as "unpaid" forever: the buyer detail said
+  // payment was still to be made but offered no Pay & Upload Proof
+  // action, because that action (and the payment attach route) keys
+  // off payment_due. A buyer who attached proof or a TXID paid, and
+  // is never recorded due.
+  const paymentDue = !body.payment_proof_url && !paymentVerification;
 
   // Load everything the pricing engine needs. Coupons and exact stock counts
   // need the service role (RLS hides them from anon); without it, coupon and
@@ -501,11 +515,20 @@ export async function POST(req: Request) {
     // client's claim), and seller defaults (price/date/time presets,
     // slider starts, hidden fixed values) are filled the same way the
     // renderers fill them.
+    // F5: defaults are filled BEFORE the calculation pass as well as
+    // after it, so a stored calculation is computed from the same
+    // values the buyer saw live (a price preset or a slider's resting
+    // value counts as its source value even when untouched). The
+    // outer withFieldDefaults is unchanged behavior for every other
+    // field; the inner one only feeds the calculation sources.
     answers: withFieldDefaults(
       typedForm.blocks,
       withCalculationAnswers(
         typedForm.blocks,
-        effectiveAnswers(typedForm.blocks, answers),
+        withFieldDefaults(
+          typedForm.blocks,
+          effectiveAnswers(typedForm.blocks, answers),
+        ),
       ),
     ),
     shipping_option_id: shippingOption?.id ?? null,

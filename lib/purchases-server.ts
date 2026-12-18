@@ -32,14 +32,20 @@ async function attachItems(
   submissions: Submission[],
 ): Promise<Submission[]> {
   if (submissions.length === 0) return submissions;
+  // NOTE: submission_items has no created_at column (see
+  // supabase/schema.sql), so this query must not order by it: the
+  // ordering made PostgREST fail the whole read, `data` came back
+  // null, and every buyer surface rendered an order with no items
+  // (FIXES-ROUND-2 F1). The seller pages read the same rows through
+  // the embedded `items:submission_items(*)` join, which specifies no
+  // order either - this matches that behavior exactly.
   const { data } = await admin
     .from("submission_items")
     .select("*")
     .in(
       "submission_id",
       submissions.map((s) => s.id),
-    )
-    .order("created_at", { ascending: true });
+    );
   const bySubmission = new Map<string, SubmissionItem[]>();
   for (const row of (data ?? []) as SubmissionItem[]) {
     const list = bySubmission.get(row.submission_id) ?? [];

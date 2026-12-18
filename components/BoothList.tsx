@@ -70,7 +70,7 @@ export default function BoothList({
                 )}
               </p>
               <p className="text-sm text-neutral-500">
-                /f/{form.slug} · {counts[form.id] ?? 0} orders ·{" "}
+                {`/f/${form.slug} · ${counts[form.id] ?? 0} order${(counts[form.id] ?? 0) === 1 ? "" : "s"} · `}
                 <span className={form.status === "published" ? "text-emerald-700" : "text-amber-700"}>
                   {form.status === "published" ? "Published" : "Draft"}
                 </span>

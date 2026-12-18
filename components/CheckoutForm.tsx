@@ -11,7 +11,7 @@ import {
   type PricedLine,
 } from "@/lib/pricing";
 import type { CheckoutPrefill } from "@/lib/saved-info";
-import { MAX_COUPON_CODES } from "@/lib/coupons";
+import { MAX_COUPON_CODES, resolveCouponApply } from "@/lib/coupons";
 import {
   normalizePaymentVerification,
   validatePaymentVerification,
@@ -51,7 +51,7 @@ import {
 } from "@/components/form-ui";
 import {
   DEFAULT_USERNAME_LABEL,
-  agreementAllChecked,
+  agreementMissingRequired,
   agreementToggleAnswers,
   formatMoney,
   methodConfirmation,
@@ -112,6 +112,12 @@ export interface PlacedDetails {
   proofSubmitted: boolean;
   payLater: boolean;
   adjustmentSummary: string | null;
+  /** Totals breakdown mirroring the order detail (F10e). */
+  subtotalCents: number;
+  discountCents: number;
+  shippingCents: number;
+  shippingName: string | null;
+  paymentAdjCents: number;
 }
 
 interface AppliedCoupon {
@@ -188,6 +194,7 @@ export default function CheckoutForm({
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupons, setAppliedCoupons] = useState<AppliedCoupon[]>([]);
   const [couponMsg, setCouponMsg] = useState<string | null>(null);
+  const [couponBusy, setCouponBusy] = useState(false);
   const [proofPath, setProofPath] = useState<string | null>(null);
   const [proofName, setProofName] = useState<string | null>(null);
   const [proofMsg, setProofMsg] = useState<string | null>(null);
@@ -227,9 +234,11 @@ export default function CheckoutForm({
 
   // Calculation fields (tranche 2): visibility and the live display
   // run over answers enriched with computed values, as in the
-  // group-buy renderer.
+  // group-buy renderer. F5: calculations evaluate over the
+  // DEFAULT-FILLED answers (price presets, slider resting values),
+  // so moving one source recomputes from the values the buyer sees.
   const enrichedAnswers = useMemo(
-    () => withCalculationAnswers(form.blocks, answers),
+    () => withCalculationAnswers(form.blocks, withFieldDefaults(form.blocks, answers)),
     [form.blocks, answers],
   );
 
@@ -361,20 +370,24 @@ export default function CheckoutForm({
       return;
     }
     setCouponMsg(null);
+    setCouponBusy(true);
     try {
       const data = await checkCouponCodes(candidate, items, shippingId);
-      if (data.ok && data.applications) {
-        setAppliedCoupons(
-          data.applications.map((a) => ({ ...a, fingerprint })),
-        );
-        setCouponInput("");
-        setCouponMsg(`Applied: -${formatMoney(data.discount_cents ?? 0)}`);
-      } else {
-        if (!allowMultipleCoupons) setAppliedCoupons([]);
-        setCouponMsg(data.error ?? "That code is not valid.");
-      }
+      // F3: a failed attempt leaves the applied coupons untouched;
+      // only a successful validation changes the set.
+      const outcome = resolveCouponApply(
+        appliedCoupons,
+        data,
+        fingerprint,
+        formatMoney,
+      );
+      setAppliedCoupons(outcome.applied);
+      if (outcome.clearInput) setCouponInput("");
+      setCouponMsg(outcome.message);
     } catch {
       setCouponMsg("Could not check the code. It will be validated when you place the order.");
+    } finally {
+      setCouponBusy(false);
     }
   }
 
@@ -549,10 +562,18 @@ export default function CheckoutForm({
           if (answers[block.id] !== "yes")
             push(block.id, block.label || "Confirmation", `Please confirm: ${block.label || "this statement"}`);
           break;
-        case "agreement":
-          if (!agreementAllChecked(block, answers))
-            push(block.id, block.label || "Agreement", `Please review and agree: ${block.label || "the agreement"}`);
+        case "agreement": {
+          // Only builder-marked required items gate (F4); the message
+          // names the missing items, matching the submit route.
+          const missing = agreementMissingRequired(block, answers);
+          if (missing.length > 0)
+            push(
+              block.id,
+              block.label || "Agreement",
+              `Please review and agree: ${missing.map((it) => it.text.trim()).filter(Boolean).join("; ")}`,
+            );
           break;
+        }
         default:
           if (block.required && FIELD_BLOCK_TYPE_LIST.includes(block.type)) {
             // A price field's seller preset counts as its value (the
@@ -652,6 +673,18 @@ export default function CheckoutForm({
         proofSubmitted: Boolean(proofPath),
         payLater,
         adjustmentSummary: paymentAdjSummary,
+        subtotalCents: priced.subtotal_cents,
+        discountCents:
+          priced.promo_discount_cents +
+          priced.sale_discount_cents +
+          couponMerchDiscount,
+        shippingCents: shippingOption
+          ? priced.free_shipping_applied
+            ? 0
+            : Math.max(0, priced.shipping_cents - couponShippingDiscount)
+          : 0,
+        shippingName: shippingOption?.name ?? null,
+        paymentAdjCents,
       });
     } catch (err) {
       setSummary(err instanceof Error ? err.message : "Submission failed.");
@@ -1127,10 +1160,11 @@ export default function CheckoutForm({
               <button
                 type="button"
                 onClick={applyCoupon}
-                className={`shrink-0 px-4 py-2 font-semibold text-white ${manifest ? "mf-btn" : "rounded-lg"}`}
+                disabled={couponBusy}
+                className={`shrink-0 px-4 py-2 font-semibold text-white disabled:opacity-60 ${manifest ? "mf-btn" : "rounded-lg"}`}
                 style={{ backgroundColor: accent }}
               >
-                Apply
+                {couponBusy ? "Applying…" : "Apply"}
               </button>
             </div>
             {allowMultipleCoupons && (
@@ -1272,6 +1306,11 @@ export default function CheckoutForm({
 
       <section className={cardCls} style={cardStyle} data-err="cart">
         <h2 className="font-semibold">Your cart</h2>
+        {moq > 0 && !form.blocks.some((b) => b.type === "moq_progress") && (
+          <p className="mt-1 text-sm font-medium text-neutral-600">
+            Minimum order: {moq} item{moq === 1 ? "" : "s"}
+          </p>
+        )}
         <ul className="mt-2 divide-y divide-neutral-100">
           {priced.lines.map((line) => (
             <li key={`${line.product_id}:${line.variant_name ?? ""}`} className="flex items-center justify-between py-2 text-sm">

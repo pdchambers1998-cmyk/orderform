@@ -394,6 +394,34 @@ export interface ImageChoiceOption {
 export interface AgreementItem {
   id: string;
   text: string;
+  /**
+   * Only items the builder marked required gate submission
+   * (FIXES-ROUND-2 F4). Absent/false = an optional opt-in the buyer
+   * may leave unchecked (a marketing signup, say). Items written
+   * before this flag existed carry no marker and read as optional -
+   * the builder opts items INTO gating, never silently out of it.
+   */
+  required?: boolean;
+}
+
+/** The agreement items that gate submission for this block. */
+export function agreementRequiredItems(block: Block): AgreementItem[] {
+  return (block.agreement_items ?? []).filter((it) => it.required);
+}
+
+/**
+ * The required agreement items the buyer has not checked yet, in
+ * block order. An empty list means the block may submit, however many
+ * OPTIONAL items remain unchecked. Shared by both checkout renderers
+ * and the submit route so client and server gate identically.
+ */
+export function agreementMissingRequired(
+  block: Block,
+  answers: Record<string, string | string[]>,
+): AgreementItem[] {
+  return agreementRequiredItems(block).filter(
+    (it) => answers[agreementItemAnswerKey(block.id, it.id)] !== "yes",
+  );
 }
 
 /**
@@ -467,7 +495,8 @@ export interface Block {
   // calculation field (tranche 2): see CalculationConfig above.
   calculation?: CalculationConfig | null;
   // agreement block (tranche 2): heading + items, each item its own
-  // required consent (see agreementItemAnswerKey).
+  // separately recorded consent; only items flagged required gate
+  // submission (see AgreementItem.required).
   agreement_items?: AgreementItem[];
   // hyperlink block (tranche 2): link_text falls back to link_url;
   // link_style "button" renders an accent button instead of a text link.
