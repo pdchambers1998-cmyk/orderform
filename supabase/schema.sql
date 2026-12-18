@@ -14,6 +14,7 @@ create table if not exists public.profiles (
   display_name text,
   telegram_chat_id text,           -- seller's own Telegram chat for order pings
   saved_payment_methods jsonb not null default '[]'::jsonb,  -- account-level saved payment methods (P0-7)
+  saved_buyer_info jsonb not null default '{}'::jsonb,  -- account-level saved checkout info: {full_name, email, phone, address} (P1-12)
   created_at timestamptz not null default now()
 );
 
@@ -298,6 +299,7 @@ create policy "promotions: public read for published forms" on public.promotions
 create table if not exists public.submissions (
   id uuid primary key default gen_random_uuid(),
   form_id uuid not null references public.forms (id) on delete cascade,
+  user_id uuid references auth.users (id) on delete set null,  -- buyer's account when checked out signed in (P1-12); null = guest
   order_number text,                    -- short human-readable code, #A1B2C3
   buyer_name text not null,
   buyer_first_name text,
@@ -451,6 +453,8 @@ create policy "product-images: owner delete" on storage.objects
 create index if not exists idx_products_form on public.products (form_id, sort_order);
 create index if not exists idx_shipping_form on public.shipping_options (form_id, sort_order);
 create index if not exists idx_submissions_form on public.submissions (form_id, created_at desc);
+create index if not exists idx_submissions_user_id on public.submissions (user_id, created_at desc);
+create index if not exists idx_submissions_buyer_contact_lower on public.submissions (lower(buyer_contact), created_at desc);
 create unique index if not exists idx_submissions_form_order_number on public.submissions (form_id, order_number);
 create index if not exists idx_items_submission on public.submission_items (submission_id);
 create index if not exists idx_collab_user on public.form_collaborators (user_id);

@@ -1,5 +1,6 @@
 import PublicOrderForm from "@/components/PublicOrderForm";
 import Storefront from "@/components/Storefront";
+import type { CheckoutPrefill } from "@/lib/saved-info";
 import { backgroundCss, FONT_STACKS, isDarkBackground, isManifestTheme, MANIFEST } from "@/lib/themes";
 import { ManifestTitle } from "@/components/Manifest";
 import { formMode, type EzForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
@@ -24,6 +25,7 @@ export function PublicShell({
   shippingOptions,
   promotions,
   preview = false,
+  prefill = null,
 }: {
   form: EzForm;
   theme: FormTheme;
@@ -31,6 +33,8 @@ export function PublicShell({
   shippingOptions: ShippingOption[];
   promotions: Promotion[];
   preview?: boolean;
+  /** Signed-in buyer's saved checkout info (P1-12); null for guests and previews. */
+  prefill?: CheckoutPrefill | null;
 }) {
   const dark = isDarkBackground(theme);
   const hasHeaderBlock = form.blocks.some((b) => b.type === "form_header");
@@ -45,6 +49,7 @@ export function PublicShell({
       shippingOptions={shippingOptions}
       promotions={promotions}
       preview={preview}
+      prefill={prefill}
     />
   ) : (
     <>
@@ -67,6 +72,7 @@ export function PublicShell({
         shippingOptions={shippingOptions}
         promotions={promotions}
         preview={preview}
+        prefill={prefill}
       />
     </>
   );

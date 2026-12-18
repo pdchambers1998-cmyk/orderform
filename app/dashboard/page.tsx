@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
+import { getAccountPurchases } from "@/lib/purchases-server";
 import type { EzForm } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -46,10 +47,37 @@ export default async function DashboardPage() {
   const counts = new Map<string, number>();
   for (const s of subs ?? []) counts.set(s.form_id, (counts.get(s.form_id) ?? 0) + 1);
 
+  // The buying half of the same account (P1-12): one count, one link,
+  // on the same home - no separate buyer area to discover.
+  const purchaseCount = admin
+    ? (await getAccountPurchases(admin, { id: user.id, email: user.email ?? null }))
+        .length
+    : 0;
+
   return (
     <div>
+      <Link
+        href="/dashboard/purchases"
+        className="mb-6 flex items-center justify-between rounded-xl bg-white px-4 py-3 shadow-sm transition hover:shadow"
+      >
+        <span className="text-sm">
+          <span className="font-semibold">My Purchases</span>{" "}
+          <span className="text-neutral-500">
+            {purchaseCount === 0
+              ? "Nothing ordered yet. Orders you place anywhere show up here."
+              : `${purchaseCount} order${purchaseCount === 1 ? "" : "s"} across every booth you have bought from.`}
+          </span>
+        </span>
+        <span className="text-sm font-semibold text-emerald-700">View →</span>
+      </Link>
+
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Your forms</h1>
+        <div>
+          <h1 className="text-2xl font-bold">My Booths</h1>
+          <p className="mt-0.5 text-sm text-neutral-500">
+            Your forms and storefronts. Create one, share its link, take orders.
+          </p>
+        </div>
         <Link
           href="/dashboard/forms/new"
           className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700"

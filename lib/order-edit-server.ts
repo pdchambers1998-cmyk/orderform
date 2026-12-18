@@ -3,7 +3,7 @@ import { priceOrder, type CartItemInput } from "./pricing";
 import { getAdminSupabase } from "./supabase/server";
 import { loadCouponHistory, reconcileOrderCoupons } from "./coupons-server";
 import { runStockReplacement } from "./stock-server";
-import { looksLikeEmail, notifyOrderEdited } from "./notify";
+import { looksLikeEmail, notifyBuyerEdit, notifyOrderEdited } from "./notify";
 import {
   backOutOwnHistory,
   backOutOwnRedemption,
@@ -33,12 +33,16 @@ import {
 } from "./types";
 
 /**
- * Edit Order executor (P1-11). One server-side path for seller edits,
- * modelled on changeOrderStatus (lib/order-status.ts): the caller
+ * Edit Order executor (P1-11; buyer edits P1-12). One server-side path
+ * for order edits from either side of the counter, modelled on
+ * changeOrderStatus (lib/order-status.ts): the seller caller
  * (app/api/orders/edit) authenticates and loads the submission through
  * the RLS client, so owner/collaborator access is enforced by the same
- * policies as every other order operation; stock and coupon
- * transitions run through the service-role admin client.
+ * policies as every other order operation; the buyer caller
+ * (app/api/purchases/[id]/edit) authenticates the buyer, enforces the
+ * claim rule + still-Received gate itself, and passes the service-role
+ * admin client. Stock and coupon transitions run through the
+ * service-role admin client either way.
  *
  * The save pipeline, in order:
  *   1. Validate + re-price the whole order through priceOrder (the
@@ -85,9 +89,19 @@ const err = (error: string): OrderEditOutcome => ({ ok: false, error });
 export async function applyOrderEdit(
   supabase: SupabaseClient,
   submission: Submission,
-  actor: { id: string; email: string | null },
+  actor: { id: string; email: string | null; kind?: "seller" | "buyer" },
   input: OrderEditInput,
 ): Promise<OrderEditOutcome> {
+  // P1-12: the same executor serves the buyer's Edit Your Order (the
+  // /api/purchases route authenticates the buyer, verifies the claim
+  // rule and the still-Received gate, preserves any seller adjustments
+  // in the input, and passes the ADMIN client as `supabase`, since the
+  // buyer's RLS session cannot read the order). Two things differ by
+  // actor: the history entry records actor_kind, and the notification
+  // flips - a seller edit emails the BUYER only when the seller opted
+  // in (input.notify_buyer); a buyer edit ALWAYS emails the SELLER,
+  // because the seller has to fulfil the changed order.
+  const actorKind = actor.kind ?? "seller";
   const admin = getAdminSupabase();
   const dataClient = admin ?? supabase;
 
@@ -429,8 +443,12 @@ export async function applyOrderEdit(
   const itemsChanged = changes.some((c) => c.field === "items");
 
   const willNotify = Boolean(
-    input.notify_buyer && changes.length > 0 && looksLikeEmail(buyerContact),
+    actorKind === "seller" &&
+      input.notify_buyer &&
+      changes.length > 0 &&
+      looksLikeEmail(buyerContact),
   );
+  const willNotifySeller = actorKind === "buyer" && changes.length > 0;
   const historyChanges: OrderEditChange[] = sellerNotesChanged
     ? [
         ...changes,
@@ -440,10 +458,12 @@ export async function applyOrderEdit(
   const entry = buildEditEntry({
     actor: actor.id,
     actorEmail: actor.email,
+    actorKind,
     changes: historyChanges,
     totalBeforeCents: submission.total_cents,
     totalAfterCents: finalTotalCents,
     buyerNotified: willNotify,
+    sellerNotified: willNotifySeller,
   });
   const newHistory = [...parseEditHistory(submission.edit_history), entry];
 
@@ -608,20 +628,44 @@ export async function applyOrderEdit(
   }
 
   // ---------------------------------------------------------- buyer email
+  const editedSubmission: Submission = {
+    ...submission,
+    buyer_name: buyerName,
+    buyer_contact: buyerContact,
+    total_cents: finalTotalCents,
+  };
+  const editedItemLines = priced.lines.map(
+    (l) =>
+      `${l.quantity} x ${l.product_name}${l.variant_name ? ` (${l.variant_name})` : ""}: ${formatMoney(l.line_total_cents)}`,
+  );
   if (willNotify) {
     await notifyOrderEdited({
       formTitle: form.title,
-      submission: {
-        ...submission,
-        buyer_name: buyerName,
-        buyer_contact: buyerContact,
-        total_cents: finalTotalCents,
-      },
+      submission: editedSubmission,
       changes,
-      itemLines: priced.lines.map(
-        (l) =>
-          `${l.quantity} x ${l.product_name}${l.variant_name ? ` (${l.variant_name})` : ""}: ${formatMoney(l.line_total_cents)}`,
-      ),
+      itemLines: editedItemLines,
+    });
+  }
+
+  // ---------------------------------------------------------- seller email
+  // Buyer edits only (P1-12): always sent, to the form owner's profile
+  // email with the NOTIFY_EMAIL_TO fallback inside notifyBuyerEdit.
+  if (willNotifySeller) {
+    let sellerEmail: string | null = null;
+    if (admin) {
+      const { data: profile } = await admin
+        .from("profiles")
+        .select("email")
+        .eq("id", form.owner_id)
+        .single();
+      sellerEmail = (profile?.email as string) ?? null;
+    }
+    await notifyBuyerEdit({
+      formTitle: form.title,
+      submission: editedSubmission,
+      changes,
+      itemLines: editedItemLines,
+      sellerEmail,
     });
   }
 

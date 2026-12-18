@@ -10,6 +10,7 @@ import {
   type CartItemInput,
   type PricedLine,
 } from "@/lib/pricing";
+import type { CheckoutPrefill } from "@/lib/saved-info";
 import { MAX_COUPON_CODES } from "@/lib/coupons";
 import {
   normalizePaymentVerification,
@@ -176,6 +177,7 @@ export default function PublicOrderForm({
   shippingOptions,
   promotions,
   preview = false,
+  prefill = null,
 }: {
   form: EzForm;
   products: Product[];
@@ -188,18 +190,27 @@ export default function PublicOrderForm({
    * seller's preview never touches a real buyer's saved draft.
    */
   preview?: boolean;
+  /**
+   * Signed-in buyer's saved checkout info (P1-12): the initial values
+   * for the name / contact / address fields. Fully editable; editing
+   * here never writes back to the profile. A resumed local draft (the
+   * buyer's own explicit action) replaces these values as before.
+   */
+  prefill?: CheckoutPrefill | null;
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
   const manifest = isManifestTheme(theme);
   const [lines, setLines] = useState<Record<string, CartLine>>({});
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
+  const [firstName, setFirstName] = useState(prefill?.first_name ?? "");
+  const [lastName, setLastName] = useState(prefill?.last_name ?? "");
   const [username, setUsername] = useState("");
-  const [buyerContact, setBuyerContact] = useState("");
+  const [buyerContact, setBuyerContact] = useState(prefill?.contact ?? "");
   const [buyerNotes, setBuyerNotes] = useState("");
-  const [address, setAddress] = useState<Record<string, string>>({});
+  const [address, setAddress] = useState<Record<string, string>>(
+    prefill?.address ?? {},
+  );
   const [shippingId, setShippingId] = useState<string | null>(
     shippingOptions.length === 1 ? shippingOptions[0].id : null,
   );

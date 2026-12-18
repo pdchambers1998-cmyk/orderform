@@ -546,6 +546,88 @@ refunds) keep their help-doc [V] specs and are flagged as such.
     queries by buyer email; migration: buyer profile fields on
     `profiles`. Depends on P0-4 / P1-11 for order actions. Effort: L,
     about 2 weeks.
+    BUILT 2026-12-18 as a UNIFIED account (Peyton's decision the same
+    day: one login for buyers and sellers, no fragmentation - there is
+    NO separate buyer role or buyer area). The dashboard shell carries
+    two tabs, My Booths (the existing forms dashboard, renamed) and My
+    Purchases, and the Booths home opens with a purchases strip; seller
+    functionality is untouched. Claiming: `submissions.user_id` stamps
+    the account on a signed-in checkout (submit route resolves the
+    session; the column joins the existing strip-and-retry insert, so
+    pre-migration orders still place, unstamped), and a purchase ALSO
+    belongs to the account whose verified account email matches the
+    order's buyer contact - trimmed, case-insensitive, email-shaped
+    contacts only: phone/username contacts never auto-claim (the rule
+    lives once, in `lib/purchases.ts`, re-verified server-side on every
+    row; reads are service-role-mediated in `lib/purchases-server.ts`
+    with NO new RLS policies, and an unclaimed id 404s like a missing
+    one). My Purchases lists across all sellers (booth, seller, order
+    number, date, items, total, buyer-friendly status label, tracking);
+    the detail page shows items, totals breakdown, address, payment
+    method + the shared `paymentStanding`, tracking, and the edit
+    history (seller notes never render). Pay & Upload Proof: on
+    `payment_due` orders the buyer attaches a proof (the existing
+    /api/upload-proof path; the path must carry this form's slug
+    prefix) and/or a TXID validated by the same
+    `lib/payment-verification.ts` as submit (the seller's own address
+    is rejected as a TXID), writes the order's payment fields so every
+    standing surface agrees, and emails the seller
+    (`notifyPaymentAttached`). Edit Your Order: while the order is
+    still Received (`new`) the buyer edits quantities/removals (never
+    additions - the route filters lines to ones already on the order),
+    buyer fields, address, and shipping through the P1-11 executor
+    itself: `applyOrderEdit` gained an actor kind, buyer saves record
+    `actor_kind: "buyer"` in the history and ALWAYS email the seller
+    (`notifyBuyerEdit`), seller adjustments on the order are preserved
+    verbatim by re-supplying the recorded adjustments, and seller notes
+    are outside the buyer's reach; past Received the detail is
+    read-only. This is a DIRECT edit, not EZFormz's request/approve
+    flow - Peyton's brief specified direct editing with seller
+    notification. Confirmation email: plain-text links (the email is
+    text-only) - View My Purchases always, Pay & Upload Proof only
+    when `payment_due`, Edit Your Order to the detail page; Fix 2's
+    standing copy is untouched. The links land on the dashboard, whose
+    layout now redirects signed-out visitors to /login?next=<path>
+    (path stamped by the new root `proxy.ts`, Next 16's middleware
+    rename; the login/signup pages validate `next` through
+    `safeNextPath`, same-site paths only) and return the buyer to the
+    purchase; a guest who signs up with the order's email finds it
+    claimed. Saved Checkout Info: `profiles.saved_buyer_info` jsonb
+    {full_name, email, phone, address{name, line1, line2, city, state,
+    postal, country}} (a column, not a table - the P0-7
+    saved_payment_methods pattern), edited in a "Saved information"
+    section of the unified Settings; EZFormz's Display Name / Username
+    / platform fields are NOT stored (our checkout's username is a
+    per-form field with per-form labels, and the Name & Email extras
+    item owns the visibility toggles). Both renderers prefill from it
+    via `lib/saved-info.ts` `checkoutPrefill` (contact precedence:
+    saved email, then saved phone, then the account email as the saved
+    email's default; the address returns as a copy, and a resumed
+    local draft still replaces it); checkout edits never write back -
+    the profile is written only in Settings and by the submit route's
+    fill-if-empty stamp (a signed-in checkout saves what was entered
+    ONLY when the saved record is completely empty). Migration
+    `supabase/migration-2026-12-18-buyer-accounts.sql` (user_id + the
+    two claim indexes + saved_buyer_info; schema.sql synced) written,
+    NOT run - every surface degrades pre-migration (email-claim-only
+    purchases, unstamped orders, the Settings save reports the missing
+    column). NOT built from the spec line: mark received, message
+    seller, and reviews (the parity-table rows keep their own homes).
+    Tests: 23/23 compiled-lib checks (claim rule incl. phone/handle
+    non-claims, edit gate, pay-attach reuse incl. own-address
+    rejection, prefill mapping + precedence + copy isolation,
+    safeNextPath); tsc clean; webpack build clean (the route table
+    shows /dashboard/purchases and the Proxy). Demo seed: order #Z949NP
+    placed through the real /api/submit (notifications disabled) on the
+    E2E Test Form with buyer = the test account's own email, so one
+    login shows it in My Purchases by the email claim and the account's
+    booths in My Booths; guest hits on both purchases routes verified
+    to 307 to /login?next=<that page> on a local production server.
+    UNVERIFIED: the signed-in purchases pages themselves were not
+    rendered with a real login (the test account's password is not
+    recoverable), and nothing was exercised against the migrated
+    schema - both wait for Gary's ship pass (push, migration, live
+    smoke).
 13. **Confirmation email customization.** Spec [A] (audit section 9):
     Send confirmation toggle; "Use form header image" toggle; "Default
     email includes the order summary, item details, total, and buyer

@@ -1,4 +1,5 @@
 import { getServerSupabase } from "@/lib/supabase/server";
+import { parseSavedBuyerInfo } from "@/lib/saved-info";
 import SettingsClient from "@/components/SettingsClient";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +37,14 @@ export default async function SettingsPage() {
             ? profile.data.saved_payment_methods
             : []
         }
+        initialSavedInfo={(() => {
+          // Saved checkout info (P1-12); the saved email defaults to
+          // the account email until the buyer sets their own. Before
+          // the migration runs the column is absent and this parses
+          // to the empty record.
+          const parsed = parseSavedBuyerInfo(profile.data?.saved_buyer_info);
+          return parsed.email ? parsed : { ...parsed, email: user.email ?? "" };
+        })()}
         initialKeys={keys.data ?? []}
         initialPasskeys={passkeys.data ?? []}
       />

@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
-import { getAdminSupabase } from "@/lib/supabase/server";
+import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
+import {
+  parseSavedBuyerInfo,
+  savedInfoFromCheckout,
+  savedInfoIsEmpty,
+} from "@/lib/saved-info";
 import { notifyNewSubmission } from "@/lib/notify";
 import { isRateLimited } from "@/lib/rate-limit";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
@@ -457,9 +462,31 @@ export async function POST(req: Request) {
     }
   }
 
+  // Unified account stamp (P1-12): when the buyer is signed in, the
+  // order carries their account id, so My Purchases can claim it by
+  // stamp as well as by the email rule (lib/purchases.ts). The session
+  // rides the same-origin cookies the storefront already sends; a
+  // guest checkout simply has none. Best-effort: any failure here
+  // leaves a guest order, never a failed order.
+  let buyerUserId: string | null = null;
+  try {
+    const serverClient = await getServerSupabase();
+    if (serverClient) {
+      const {
+        data: { user },
+      } = await serverClient.auth.getUser();
+      buyerUserId = user?.id ?? null;
+    }
+  } catch {
+    buyerUserId = null;
+  }
+
   const writer = admin ?? reader;
   const baseRow = {
     form_id: typedForm.id,
+    // Only present when signed in: a guest insert never names the
+    // column, so pre-migration projects keep the exact old row shape.
+    ...(buyerUserId ? { user_id: buyerUserId } : {}),
     buyer_name: buyerName.slice(0, 200),
     buyer_first_name: buyerFirstName ? buyerFirstName.slice(0, 100) : null,
     buyer_last_name: buyerLastName ? buyerLastName.slice(0, 100) : null,
@@ -519,6 +546,10 @@ export async function POST(req: Request) {
       delete (row as Record<string, unknown>).coupon_codes;
       delete (row as Record<string, unknown>).payment_adjustment_cents;
       delete (row as Record<string, unknown>).payment_due;
+      // The buyer-accounts migration may be missing too (P1-12): the
+      // order still places, it just goes unstamped until the migration
+      // runs (the email-claim rule still finds it for the buyer).
+      delete (row as Record<string, unknown>).user_id;
     }
     const res = await writer.from("submissions").insert(row).select("*").single();
     if (!res.error && res.data) {
@@ -615,6 +646,41 @@ export async function POST(req: Request) {
       // keep the order and log. stock_applied stays false, so a later
       // cancel will not restore stock that was never taken.
       console.error("submit: stock decrement failed", stockError ?? stockResult);
+    }
+  }
+
+  // Saved buyer info, fill-if-empty (P1-12): after a signed-in
+  // checkout, what the buyer just entered becomes their saved checkout
+  // info ONLY when the saved record is completely empty. A non-empty
+  // record is never auto-touched - checkout edits are per-order unless
+  // the buyer saves them in Settings themselves. Pre-migration the
+  // column read errors and this whole step quietly skips.
+  if (buyerUserId && admin) {
+    try {
+      const { data: profile, error: profileError } = await admin
+        .from("profiles")
+        .select("saved_buyer_info")
+        .eq("id", buyerUserId)
+        .single();
+      if (
+        !profileError &&
+        profile &&
+        savedInfoIsEmpty(parseSavedBuyerInfo(profile.saved_buyer_info))
+      ) {
+        const entered = savedInfoFromCheckout({
+          buyerName,
+          buyerContact,
+          address: body.address ?? null,
+        });
+        if (!savedInfoIsEmpty(entered)) {
+          await admin
+            .from("profiles")
+            .update({ saved_buyer_info: entered })
+            .eq("id", buyerUserId);
+        }
+      }
+    } catch {
+      // Best-effort like the notifications below; never fails the order.
     }
   }
 

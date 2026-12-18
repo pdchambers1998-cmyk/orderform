@@ -98,12 +98,14 @@ export function parseEditHistory(raw: unknown): OrderEditEntry[] {
       at: r.at,
       actor: typeof r.actor === "string" ? r.actor : "",
       actor_email: typeof r.actor_email === "string" ? r.actor_email : null,
+      actor_kind: r.actor_kind === "buyer" ? "buyer" : "seller",
       changes,
       total_before_cents:
         typeof r.total_before_cents === "number" ? r.total_before_cents : 0,
       total_after_cents:
         typeof r.total_after_cents === "number" ? r.total_after_cents : 0,
       buyer_notified: r.buyer_notified === true,
+      seller_notified: r.seller_notified === true,
     });
   }
   return out;
@@ -379,20 +381,26 @@ export function describeEditChange(c: OrderEditChange): string {
 export function buildEditEntry(args: {
   actor: string;
   actorEmail: string | null;
+  /** "seller" (default, the P1-11 editor) or "buyer" (P1-12 Edit Your Order). */
+  actorKind?: "seller" | "buyer";
   changes: OrderEditChange[];
   totalBeforeCents: number;
   totalAfterCents: number;
   buyerNotified: boolean;
+  /** Buyer edits notify the seller instead; recorded on the entry. */
+  sellerNotified?: boolean;
   now?: Date;
 }): OrderEditEntry {
   return {
     at: (args.now ?? new Date()).toISOString(),
     actor: args.actor,
     actor_email: args.actorEmail,
+    actor_kind: args.actorKind ?? "seller",
     changes: args.changes,
     total_before_cents: args.totalBeforeCents,
     total_after_cents: args.totalAfterCents,
     buyer_notified: args.buyerNotified,
+    seller_notified: args.sellerNotified ?? false,
   };
 }
 

@@ -1,10 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getBrowserSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
+import { safeNextPath } from "@/lib/purchases";
 import SetupNotice from "@/components/SetupNotice";
+
+/**
+ * Where to land after sign-in: the ?next= the dashboard redirect (or
+ * a confirmation-email link via the dashboard) carried in, validated
+ * by safeNextPath so it can only ever be a same-site path. Read from
+ * the URL at submit time - no search-params hook, no Suspense
+ * boundary needed on this page.
+ */
+function nextTarget(): string {
+  if (typeof window === "undefined") return "/dashboard";
+  return safeNextPath(new URLSearchParams(window.location.search).get("next"));
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -12,6 +25,17 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The sign-up link carries the same ?next=, so a guest buyer who
+  // follows an email link and creates an account lands on the
+  // purchase afterwards too. Set after mount (the server render has
+  // no URL), which also keeps hydration identical.
+  const [signupHref, setSignupHref] = useState("/signup");
+  useEffect(() => {
+    const next = nextTarget();
+    if (next !== "/dashboard") {
+      setSignupHref(`/signup?next=${encodeURIComponent(next)}`);
+    }
+  }, []);
 
   if (!isSupabaseConfigured()) {
     return (
@@ -32,7 +56,7 @@ export default function LoginPage() {
       setError(error.message);
       return;
     }
-    router.push("/dashboard");
+    router.push(nextTarget());
     router.refresh();
   }
 
@@ -60,7 +84,7 @@ export default function LoginPage() {
         type: "magiclink",
       });
       if (error) throw new Error(error.message);
-      router.push("/dashboard");
+      router.push(nextTarget());
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Passkey sign-in failed.");
@@ -115,7 +139,7 @@ export default function LoginPage() {
       </p>
       <p className="mt-2 text-sm text-neutral-600">
         No account?{" "}
-        <Link href="/signup" className="font-medium text-emerald-700 underline">
+        <Link href={signupHref} className="font-medium text-emerald-700 underline">
           Sign up
         </Link>
       </p>

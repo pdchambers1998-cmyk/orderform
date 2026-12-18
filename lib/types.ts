@@ -1215,6 +1215,13 @@ export interface SubmissionItem {
 export interface Submission {
   id: string;
   form_id: string;
+  // The buyer's account when they checked out signed in (P1-12).
+  // Column added by supabase/migration-2026-12-18-buyer-accounts.sql
+  // (NOT run at build time); absent (undefined) on rows read before it
+  // runs, null on guest orders. Purchases ALSO belong to an account by
+  // the email-claim rule (see lib/purchases.ts) - user_id is the stamp,
+  // not the whole ownership story.
+  user_id?: string | null;
   order_number: string | null; // short human-readable code, shown as #A1B2C3
   buyer_name: string;
   buyer_first_name: string | null;
@@ -1321,15 +1328,22 @@ export interface OrderEditChange {
   to: string | null;
 }
 
-/** One saved seller edit (P1-11). Stored in submissions.edit_history. */
+/** One saved edit (P1-11). Stored in submissions.edit_history. */
 export interface OrderEditEntry {
   at: string; // ISO timestamp of the save
-  actor: string; // auth user id of the seller who saved the edit
+  actor: string; // auth user id of whoever saved the edit
   actor_email: string | null;
+  // Who made the edit (P1-12): "seller" for the P1-11 editor (and for
+  // every entry written before buyer edits existed), "buyer" for a
+  // buyer's Edit Your Order save. Absent = seller.
+  actor_kind?: "seller" | "buyer";
   changes: OrderEditChange[];
   total_before_cents: number;
   total_after_cents: number;
   buyer_notified: boolean; // the "email buyer about this change" box was on
+  // Buyer edits always email the SELLER instead (P1-12); recorded here
+  // so the history can say which notification a save produced.
+  seller_notified?: boolean;
 }
 
 // ------------------------------------------------------------------ helpers

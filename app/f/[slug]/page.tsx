@@ -3,6 +3,12 @@ import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
 import { PublicShell } from "@/components/PublicShell";
 import SetupNotice from "@/components/SetupNotice";
+import { getServerSupabase } from "@/lib/supabase/server";
+import {
+  checkoutPrefill,
+  parseSavedBuyerInfo,
+  type CheckoutPrefill,
+} from "@/lib/saved-info";
 import { DEFAULT_THEME, type EzForm, type Product, type Promotion, type ShippingOption } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -52,6 +58,36 @@ export default async function PublicFormPage({
 
   const theme = { ...DEFAULT_THEME, ...(typedForm.theme ?? {}) };
 
+  // Saved checkout info (P1-12): a signed-in buyer's saved information
+  // pre-fills this form (and every other form) - name, contact, and
+  // shipping address - as editable starting values. Guests get no
+  // prefill. The profile read goes through the buyer's own session
+  // (profiles are RLS read-own); before the buyer-accounts migration
+  // runs the saved_buyer_info column is missing, the read errors, and
+  // the prefill falls back to the account email alone.
+  let prefill: CheckoutPrefill | null = null;
+  try {
+    const serverClient = await getServerSupabase();
+    if (serverClient) {
+      const {
+        data: { user },
+      } = await serverClient.auth.getUser();
+      if (user) {
+        const { data: profile } = await serverClient
+          .from("profiles")
+          .select("saved_buyer_info")
+          .eq("id", user.id)
+          .single();
+        prefill = checkoutPrefill(
+          parseSavedBuyerInfo(profile?.saved_buyer_info),
+          user.email ?? null,
+        );
+      }
+    }
+  } catch {
+    prefill = null;
+  }
+
   return (
     <PublicShell
       form={typedForm}
@@ -59,6 +95,7 @@ export default async function PublicFormPage({
       products={(products.data ?? []) as Product[]}
       shippingOptions={(shipping.data ?? []) as ShippingOption[]}
       promotions={(promotions.data ?? []) as Promotion[]}
+      prefill={prefill}
     />
   );
 }

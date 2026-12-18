@@ -10,6 +10,7 @@ import {
   type CartItemInput,
   type PricedLine,
 } from "@/lib/pricing";
+import type { CheckoutPrefill } from "@/lib/saved-info";
 import { MAX_COUPON_CODES } from "@/lib/coupons";
 import {
   normalizePaymentVerification,
@@ -149,6 +150,7 @@ export default function CheckoutForm({
   onBack,
   onPlaced,
   preview = false,
+  prefill = null,
 }: {
   form: EzForm;
   products: Product[];
@@ -157,6 +159,8 @@ export default function CheckoutForm({
   items: CartItemInput[];
   onBack: () => void;
   onPlaced: (details: PlacedDetails) => void;
+  /** Signed-in buyer's saved checkout info (P1-12): initial field values, editable, never written back from here. */
+  prefill?: CheckoutPrefill | null;
   /**
    * Builder preview (via Storefront): totals and coupon checks stay live,
    * but the order is never submitted (submit disabled, /api/submit never
@@ -168,12 +172,14 @@ export default function CheckoutForm({
   const accent = theme.primary_color;
   const manifest = isManifestTheme(theme);
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
+  const [firstName, setFirstName] = useState(prefill?.first_name ?? "");
+  const [lastName, setLastName] = useState(prefill?.last_name ?? "");
   const [username, setUsername] = useState("");
-  const [buyerContact, setBuyerContact] = useState("");
+  const [buyerContact, setBuyerContact] = useState(prefill?.contact ?? "");
   const [buyerNotes, setBuyerNotes] = useState("");
-  const [address, setAddress] = useState<Record<string, string>>({});
+  const [address, setAddress] = useState<Record<string, string>>(
+    prefill?.address ?? {},
+  );
   const [shippingId, setShippingId] = useState<string | null>(
     shippingOptions.length === 1 ? shippingOptions[0].id : null,
   );

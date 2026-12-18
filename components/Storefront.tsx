@@ -14,6 +14,7 @@ import {
   QuantityControl,
 } from "@/components/form-ui";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
+import type { CheckoutPrefill } from "@/lib/saved-info";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
   effectiveBasePrice,
@@ -57,6 +58,7 @@ export default function Storefront({
   shippingOptions,
   promotions,
   preview = false,
+  prefill = null,
 }: {
   form: EzForm;
   products: Product[];
@@ -68,6 +70,8 @@ export default function Storefront({
    * slug) and checkout renders with ordering disabled.
    */
   preview?: boolean;
+  /** Signed-in buyer's saved checkout info (P1-12), passed to CheckoutForm. */
+  prefill?: CheckoutPrefill | null;
 }) {
   const theme = form.theme;
   const accent = theme.primary_color;
@@ -263,6 +267,7 @@ export default function Storefront({
           shippingOptions={shippingOptions}
           promotions={promotions}
           preview={preview}
+          prefill={prefill}
           items={items}
           onBack={() => setView("store")}
           onPlaced={(details) => {

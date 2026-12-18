@@ -4,7 +4,19 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getBrowserSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
+import { safeNextPath } from "@/lib/purchases";
 import SetupNotice from "@/components/SetupNotice";
+
+/**
+ * Post-signup landing: the ?next= a confirmation-email link carried
+ * through the login page, validated by safeNextPath (same-site paths
+ * only). A guest who signs up with the email on their order finds it
+ * waiting in My Purchases (the claim rule, lib/purchases.ts).
+ */
+function nextTarget(): string {
+  if (typeof window === "undefined") return "/dashboard";
+  return safeNextPath(new URLSearchParams(window.location.search).get("next"));
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -34,7 +46,7 @@ export default function SignupPage() {
       return;
     }
     if (data.session) {
-      router.push("/dashboard");
+      router.push(nextTarget());
       router.refresh();
     } else {
       // Email confirmation is enabled on the Supabase project.
@@ -44,7 +56,11 @@ export default function SignupPage() {
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-sm flex-col justify-center px-4">
-      <h1 className="text-2xl font-bold">Create your organizer account</h1>
+      <h1 className="text-2xl font-bold">Create your account</h1>
+      <p className="mt-1 text-sm text-neutral-600">
+        One account for buying and selling: your purchases and your booths
+        live in the same place.
+      </p>
       <form onSubmit={onSubmit} className="mt-6 space-y-4">
         <label className="block">
           <span className="text-sm font-medium">Email</span>

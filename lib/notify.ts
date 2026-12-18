@@ -186,6 +186,32 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
         payload.submission.payment_verification?.trim() ||
           payload.submission.payment_proof_url,
       );
+    // Buyer self-service links (P1-12): the EZFormz confirmation
+    // buttons, as labeled links in this plain-text email. "View My
+    // Purchases" always; "Pay & Upload Proof" only when payment is
+    // actually outstanding (payment_due) - an order whose payment was
+    // submitted with it never gets a pay link, per Fix 2's rule that
+    // the email never re-asks for a payment already made; "Edit Your
+    // Order" while the order is new (it always is at confirmation).
+    // The links land behind the login and return the buyer to the
+    // purchase afterwards; a guest who signs up with this same email
+    // finds the order claimed (lib/purchases.ts). No links at all when
+    // the app URL is not configured.
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/+$/, "");
+    const detailUrl = appUrl
+      ? `${appUrl}/dashboard/purchases/${payload.submission.id}`
+      : null;
+    const accountLines = detailUrl
+      ? [
+          "",
+          "Manage this order from your account:",
+          `View My Purchases: ${appUrl}/dashboard/purchases`,
+          ...(payload.submission.payment_due
+            ? [`Pay & Upload Proof: ${detailUrl}`]
+            : []),
+          `Edit Your Order: ${detailUrl}`,
+        ]
+      : [];
     const buyerText = [
       `Thanks for your order on "${payload.formTitle}".`,
       ...(payload.submission.order_number
@@ -211,6 +237,7 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
           : payload.paymentMethod
             ? "Send your payment using the details above, and keep your order number handy."
             : "The seller will reach out with payment and delivery details.",
+      ...accountLines,
     ].join("\n");
     jobs.push(
       resendSend(
@@ -376,4 +403,78 @@ export async function notifyOrderEdited(payload: {
     `Your order ${num} was updated: ${formTitle}`,
     text,
   );
+}
+
+/**
+ * P1-12: seller email for a BUYER edit (Edit Your Order). Unlike the
+ * seller-edit email above, this one is not opt-in: a buyer changing
+ * their own order always tells the seller, because the seller is the
+ * one who has to fulfil the changed order. Mirrors notifyOrderEdited's
+ * shape (changes, updated items, new total), addressed the other way.
+ * No-ops when no seller inbox is resolvable (profile email, then the
+ * NOTIFY_EMAIL_TO fallback), like notifyNewSubmission's seller email.
+ */
+export async function notifyBuyerEdit(payload: {
+  formTitle: string;
+  submission: Submission;
+  changes: OrderEditChange[];
+  itemLines: string[];
+  sellerEmail?: string | null;
+}): Promise<void> {
+  const { formTitle, submission, changes, itemLines } = payload;
+  if (changes.length === 0) return;
+  const inbox = payload.sellerEmail ?? process.env.NOTIFY_EMAIL_TO;
+  if (!inbox) return;
+  const num = submission.order_number
+    ? formatOrderNumber(submission.order_number)
+    : "order";
+  const text = [
+    `${submission.buyer_name} updated their order ${num} on "${formTitle}".`,
+    "",
+    "What changed:",
+    ...changes.map((c) => `- ${describeEditChange(c)}`),
+    "",
+    "The updated order:",
+    ...itemLines,
+    `Total: ${formatMoney(submission.total_cents)}`,
+  ].join("\n");
+  await resendSend(inbox, `Buyer updated order ${num}: ${formTitle}`, text);
+}
+
+/**
+ * P1-12: seller email when a buyer attaches their payment after the
+ * fact (Pay & Upload Proof on a payment_due order). Says what arrived
+ * (screenshot and/or verification value) so the seller can confirm it
+ * against the payment method. No-ops under the same inbox rule as
+ * notifyBuyerEdit.
+ */
+export async function notifyPaymentAttached(payload: {
+  formTitle: string;
+  submission: Submission;
+  sellerEmail?: string | null;
+}): Promise<void> {
+  const { formTitle, submission } = payload;
+  const inbox = payload.sellerEmail ?? process.env.NOTIFY_EMAIL_TO;
+  if (!inbox) return;
+  const num = submission.order_number
+    ? formatOrderNumber(submission.order_number)
+    : "order";
+  const attached: string[] = [];
+  if (submission.payment_proof_url) attached.push("a payment screenshot");
+  if (submission.payment_verification?.trim()) {
+    attached.push(`verification: ${submission.payment_verification.trim()}`);
+  }
+  if (attached.length === 0) return;
+  const text = [
+    `${submission.buyer_name} added their payment for order ${num} on "${formTitle}".`,
+    "",
+    `Attached: ${attached.join(" and ")}`,
+    ...(submission.payment_method
+      ? [`Payment method: ${submission.payment_method}`]
+      : []),
+    `Total: ${formatMoney(submission.total_cents)}`,
+    "",
+    "Confirm it against the payment method, then mark the order paid.",
+  ].join("\n");
+  await resendSend(inbox, `Payment added for order ${num}: ${formTitle}`, text);
 }

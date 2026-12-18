@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import { PaymentMethodsEditor } from "@/components/builder-editors";
+import {
+  EMPTY_SAVED_ADDRESS,
+  type SavedBuyerInfo,
+} from "@/lib/saved-info";
 import type { PaymentMethod } from "@/lib/types";
 
 interface ApiKeyRow {
@@ -33,6 +37,7 @@ export default function SettingsClient({
   initialDisplayName,
   initialTelegram,
   initialSavedPayments,
+  initialSavedInfo,
   initialKeys,
   initialPasskeys,
 }: {
@@ -41,12 +46,17 @@ export default function SettingsClient({
   initialDisplayName: string;
   initialTelegram: string;
   initialSavedPayments: PaymentMethod[];
+  initialSavedInfo: SavedBuyerInfo;
   initialKeys: ApiKeyRow[];
   initialPasskeys: PasskeyRow[];
 }) {
   const [displayName, setDisplayName] = useState(initialDisplayName);
   const [telegram, setTelegram] = useState(initialTelegram);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  // Saved checkout info (P1-12): pre-fills checkout on every form for
+  // this account. Edited only here; checkout edits never write back.
+  const [savedInfo, setSavedInfo] = useState<SavedBuyerInfo>(initialSavedInfo);
+  const [savedInfoMsg, setSavedInfoMsg] = useState<string | null>(null);
   const [savedPayments, setSavedPayments] = useState<PaymentMethod[]>(initialSavedPayments);
   const [savedPaymentsMsg, setSavedPaymentsMsg] = useState<string | null>(null);
   const [keys, setKeys] = useState(initialKeys);
@@ -68,6 +78,27 @@ export default function SettingsClient({
       .update({ display_name: displayName || null, telegram_chat_id: telegram || null })
       .eq("id", userId);
     setProfileMsg(error ? error.message : "Saved.");
+  }
+
+  async function saveSavedInfo() {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    const address = savedInfo.address ?? { ...EMPTY_SAVED_ADDRESS };
+    const allBlank = Object.values(address).every((v) => !v.trim());
+    const record: SavedBuyerInfo = {
+      full_name: savedInfo.full_name.trim(),
+      email: savedInfo.email.trim(),
+      phone: savedInfo.phone.trim(),
+      address: allBlank ? null : address,
+    };
+    const { error } = await supabase
+      .from("profiles")
+      .update({ saved_buyer_info: record })
+      .eq("id", userId);
+    // Before the buyer-accounts migration runs this update errors with
+    // the missing column; the message says so instead of failing mute.
+    setSavedInfoMsg(error ? error.message : "Saved.");
+    if (!error) setSavedInfo(record);
   }
 
   async function saveSavedPayments() {
@@ -183,6 +214,83 @@ export default function SettingsClient({
           Save profile
         </button>
         {profileMsg && <span className="ml-3 text-sm text-neutral-600">{profileMsg}</span>}
+      </section>
+
+      <section className={sectionCls}>
+        <h2 className={h2Cls}>Saved information</h2>
+        <p className="mt-1 text-sm text-neutral-500">
+          Your checkout details, saved once. When you are signed in, every
+          form fills these in for you; you can always change them on the
+          order itself, and ordering never overwrites what is saved here.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm font-medium">
+            Full name
+            <input
+              value={savedInfo.full_name}
+              onChange={(e) => setSavedInfo((s) => ({ ...s, full_name: e.target.value }))}
+              className={inputCls}
+              autoComplete="name"
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Email
+            <input
+              type="email"
+              value={savedInfo.email}
+              onChange={(e) => setSavedInfo((s) => ({ ...s, email: e.target.value }))}
+              className={inputCls}
+              autoComplete="email"
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Phone
+            <input
+              value={savedInfo.phone}
+              onChange={(e) => setSavedInfo((s) => ({ ...s, phone: e.target.value }))}
+              className={inputCls}
+              autoComplete="tel"
+            />
+          </label>
+        </div>
+        <p className="mt-4 text-sm font-semibold">Default shipping address</p>
+        <div className="mt-2 grid gap-3 sm:grid-cols-2">
+          {(
+            [
+              ["name", "Name on the parcel"],
+              ["line1", "Street address"],
+              ["line2", "Apt / suite (optional)"],
+              ["city", "City"],
+              ["state", "State / region"],
+              ["postal", "ZIP / postal code"],
+              ["country", "Country"],
+            ] as const
+          ).map(([key, label]) => (
+            <label
+              key={key}
+              className={`block text-sm font-medium ${key === "line1" || key === "line2" ? "sm:col-span-2" : ""}`}
+            >
+              {label}
+              <input
+                value={savedInfo.address?.[key] ?? ""}
+                onChange={(e) =>
+                  setSavedInfo((s) => ({
+                    ...s,
+                    address: {
+                      ...(s.address ?? EMPTY_SAVED_ADDRESS),
+                      [key]: e.target.value,
+                    },
+                  }))
+                }
+                className={inputCls}
+              />
+            </label>
+          ))}
+        </div>
+        <button onClick={saveSavedInfo} className="mt-3 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700">
+          Save information
+        </button>
+        {savedInfoMsg && <span className="ml-3 text-sm text-neutral-600">{savedInfoMsg}</span>}
       </section>
 
       <section className={sectionCls}>

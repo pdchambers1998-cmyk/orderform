@@ -434,10 +434,13 @@ export default async function OrderDetailPage({
                 <li key={`${entry.at}-${idx}`} className="border-b border-neutral-100 pb-3 text-sm last:border-0 last:pb-0">
                   <p className="text-neutral-500">
                     {new Date(entry.at).toLocaleString()} ·{" "}
-                    {entry.actor_email ?? "Seller"} · Total{" "}
-                    {formatMoney(entry.total_before_cents)} →{" "}
+                    {entry.actor_kind === "buyer"
+                      ? `Buyer${entry.actor_email ? ` (${entry.actor_email})` : ""}`
+                      : (entry.actor_email ?? "Seller")}{" "}
+                    · Total {formatMoney(entry.total_before_cents)} →{" "}
                     {formatMoney(entry.total_after_cents)}
                     {entry.buyer_notified ? " · Buyer emailed" : ""}
+                    {entry.seller_notified ? " · Seller emailed" : ""}
                   </p>
                   <ul className="mt-1 list-disc space-y-0.5 pl-5 text-neutral-700">
                     {entry.changes.map((c, ci) => (
