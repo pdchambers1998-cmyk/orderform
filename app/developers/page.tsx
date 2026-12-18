@@ -47,7 +47,7 @@ export default function DevelopersPage() {
     <main className="mx-auto w-full max-w-4xl px-4 py-12">
       <h1 className="text-3xl font-bold">Developer API</h1>
       <p className="mt-3 text-neutral-600">
-        OrderForm has a full REST API so your scripts, tools, and AI agents can create forms,
+        BoothForm has a full REST API so your scripts, tools, and AI agents can create forms,
         manage products, and work orders on your behalf. It is free, like everything here.
       </p>
 

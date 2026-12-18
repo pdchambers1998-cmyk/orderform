@@ -102,7 +102,7 @@ export default async function StoreIndexPage({
           })}
         </div>
         <footer className="pb-4 pt-10 text-center text-xs text-neutral-400">
-          Powered by <span className="font-semibold">OrderForm</span>
+          Powered by <span className="font-semibold">BoothForm</span>
         </footer>
       </div>
     </main>

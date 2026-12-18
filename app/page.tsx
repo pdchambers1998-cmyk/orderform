@@ -75,7 +75,7 @@ export default function HomePage() {
       <div className="mx-auto w-full max-w-4xl px-4 pb-20 pt-14 sm:pt-20">
         {/* Poster headline */}
         <p className="text-center text-[13px] font-extrabold uppercase tracking-[0.22em]" style={{ color: MANIFEST.gold }}>
-          OrderForm · The Manifest System
+          BoothForm · The Manifest System
         </p>
         <h1 className="font-display mt-4 text-center text-5xl font-black leading-[1.05] sm:text-6xl">
           Run your group buy
@@ -85,7 +85,7 @@ export default function HomePage() {
         <div aria-hidden="true" className="mx-auto mt-6 h-[3px] w-28 rounded-full" style={{ backgroundColor: MANIFEST.gold }} />
         <p className="mx-auto mt-6 max-w-xl text-center text-lg font-medium leading-relaxed" style={{ opacity: 0.85 }}>
           Every group buy runs on a manifest: what's in the crate, how many, when it ships, who
-          signed for it. OrderForm prints that manifest like a poster and organizes it like a
+          signed for it. BoothForm prints that manifest like a poster and organizes it like a
           card binder. Buyers never need an account, and it is free forever: no paid tier, no
           payment processing, just orders.
         </p>

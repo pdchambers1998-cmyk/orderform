@@ -30,7 +30,7 @@ export default function DashboardNav({ email }: { email: string }) {
     <header className="border-b border-neutral-200 bg-white">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
         <Link href="/dashboard" className="text-lg font-bold tracking-tight">
-          OrderForm
+          BoothForm
         </Link>
         <nav className="flex items-center gap-1 text-sm">
           <Link

@@ -418,7 +418,7 @@ export default function Storefront({
         <span>
           {theme.powered_by && (
             <>
-              Powered by <span className="font-semibold">OrderForm</span>
+              Powered by <span className="font-semibold">BoothForm</span>
             </>
           )}
         </span>

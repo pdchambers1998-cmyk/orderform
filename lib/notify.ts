@@ -116,7 +116,7 @@ function orderText(payload: NotifyPayload): string {
 async function resendSend(to: string, subject: string, text: string): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return;
-  const from = process.env.NOTIFY_EMAIL_FROM ?? "OrderForm <onboarding@resend.dev>";
+  const from = process.env.NOTIFY_EMAIL_FROM ?? "BoothForm <onboarding@resend.dev>";
   try {
     await fetch("https://api.resend.com/emails", {
       method: "POST",

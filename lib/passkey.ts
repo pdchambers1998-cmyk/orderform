@@ -6,11 +6,11 @@ export function rpInfo(req: Request): { rpID: string; origin: string; rpName: st
   const configured = process.env.NEXT_PUBLIC_APP_URL;
   if (configured) {
     const url = new URL(configured);
-    return { rpID: url.hostname, origin: url.origin, rpName: "OrderForm" };
+    return { rpID: url.hostname, origin: url.origin, rpName: "BoothForm" };
   }
   const host = req.headers.get("host") ?? "localhost";
   const proto = host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https";
-  return { rpID: host.split(":")[0], origin: `${proto}://${host}`, rpName: "OrderForm" };
+  return { rpID: host.split(":")[0], origin: `${proto}://${host}`, rpName: "BoothForm" };
 }
 
 const CHALLENGE_COOKIE = "of_passkey_challenge";

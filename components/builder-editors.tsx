@@ -3679,7 +3679,7 @@ export function ThemeEditor({
         </div>
         <label className="flex items-end gap-2 pb-2 text-sm font-medium">
           <input type="checkbox" checked={theme.powered_by} onChange={(e) => update({ powered_by: e.target.checked })} className="h-4 w-4" />
-          Show the &quot;Powered by OrderForm&quot; footer badge
+          Show the &quot;Powered by BoothForm&quot; footer badge
         </label>
       </div>
     </section>

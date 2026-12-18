@@ -94,7 +94,7 @@ const styleFontClasses = [
 ].map((f) => f.variable).join(" ");
 
 export const metadata: Metadata = {
-  title: "OrderForm",
+  title: "BoothForm",
   description: "Simple group-buy order forms: product lists, live totals, instant order notifications.",
 };
 

@@ -5,7 +5,7 @@ export default function SupportPage() {
     <main className="mx-auto w-full max-w-3xl px-4 py-12">
       <h1 className="text-3xl font-bold">Support</h1>
       <p className="mt-3 text-neutral-600">
-        OrderForm is free forever. There is no paid tier and no payment processing: sellers
+        BoothForm is free forever. There is no paid tier and no payment processing: sellers
         collect payment themselves using the instructions on their forms.
       </p>
 
@@ -52,7 +52,7 @@ export default function SupportPage() {
       <section className="mt-10">
         <h2 className="text-xl font-semibold">Still stuck?</h2>
         <p className="mt-3 text-neutral-700">
-          Reach the operator of this OrderForm instance through the contact they publish on
+          Reach the operator of this BoothForm instance through the contact they publish on
           their main site. When you write, include your form link and the order ID if your
           question is about a specific order.
         </p>
