@@ -1,20 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import {
-  BlocksEditor,
-  CouponsEditor,
-  ProductsEditor,
-  PromotionsEditor,
-  SalesEditor,
-  ShippingEditor,
-  ThemeEditor,
-  addBtnCls,
-  inputCls,
-  labelCls,
-  sectionCls,
   type CouponDraft,
   type ProductDraft,
   type PromoDraft,
@@ -23,11 +13,12 @@ import {
 import {
   DEFAULT_SETTINGS,
   DEFAULT_THEME,
-  defaultBlocks,
+  SINGLETON_BLOCKS,
   isSavedPaymentDuplicate,
-  productLayout,
   slugify,
+  uid,
   type Block,
+  type BlockType,
   type Coupon,
   type BoothForm,
   type FormSettings,
@@ -37,6 +28,19 @@ import {
   type Promotion,
   type ShippingOption,
 } from "@/lib/types";
+import {
+  blankBlocks,
+  makeBlock,
+  standardBlocks,
+} from "@/lib/builder-model";
+import { useBuilderDrag } from "@/components/builder/drag";
+import BuilderRail from "@/components/builder/BuilderRail";
+import BuilderCanvas from "@/components/builder/BuilderCanvas";
+import BuilderPanels, { type PanelCtx } from "@/components/builder/BuilderPanels";
+import BuilderAppearance from "@/components/builder/BuilderAppearance";
+import BuilderSettings, { type SettingsCtx } from "@/components/builder/BuilderSettings";
+import BuilderPublish from "@/components/builder/BuilderPublish";
+import type { PreviewCtx } from "@/components/builder/BlockPreview";
 import { writePreviewSnapshot, type PreviewSnapshot } from "@/lib/preview";
 import { validateFormSave, type SaveIssueGroup } from "@/lib/save-validation";
 import { SaveIssuesAlert, SaveStatePill } from "@/components/save-ux";
@@ -46,52 +50,6 @@ interface CollaboratorRow {
   invited_email: string;
   user_id: string | null;
   role: string;
-}
-
-/**
- * A collapsible builder section (de-clutter pass): collapsed, it is one
- * slim bar with the section title; open, the editor renders as before.
- * Children stay MOUNTED while collapsed (hidden, not unmounted) so an
- * editor's internal UI state survives a collapse/expand round trip.
- */
-function BuilderSection({
-  id,
-  title,
-  defaultOpen = false,
-  children,
-}: {
-  id: string;
-  title: string;
-  defaultOpen?: boolean;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div id={id} className="scroll-mt-28">
-      {!open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="flex w-full items-center justify-between rounded-xl bg-white px-5 py-4 text-left shadow-sm hover:bg-neutral-50"
-        >
-          <span className="font-semibold">{title}</span>
-          <span className="text-sm text-neutral-400">▸ Show</span>
-        </button>
-      )}
-      <div className={open ? undefined : "hidden"}>
-        <div className="mb-1 flex items-center justify-end px-1">
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="text-xs font-medium text-neutral-500 hover:text-neutral-800"
-          >
-            Collapse {title} ▴
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
 }
 
 interface Props {
@@ -118,7 +76,7 @@ export default function FormBuilder({
   const [slugTouched, setSlugTouched] = useState(Boolean(initialForm));
   const [description, setDescription] = useState(initialForm?.description ?? "");
   const [status, setStatus] = useState(initialForm?.status ?? "draft");
-  const [blocks, setBlocks] = useState<Block[]>(initialForm?.blocks ?? defaultBlocks());
+  const [blocks, setBlocks] = useState<Block[]>(initialForm?.blocks ?? standardBlocks());
   const [theme, setTheme] = useState<FormTheme>({ ...DEFAULT_THEME, ...(initialForm?.theme ?? {}) });
   const [settings, setSettings] = useState<FormSettings>({
     ...DEFAULT_SETTINGS,
@@ -141,7 +99,6 @@ export default function FormBuilder({
   );
   const [collaborators, setCollaborators] = useState<CollaboratorRow[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [dangerConfirm, setDangerConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [savedNote, setSavedNote] = useState<string | null>(null);
@@ -207,10 +164,6 @@ export default function FormBuilder({
     return () => clearTimeout(t);
   }, [toast]);
 
-  function jumpToSection(anchor: string) {
-    document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
   // ------------------------------------------------------------- undo history
   // In-memory snapshot stack over the collection state (blocks, products,
   // shipping, coupons, promotions). Every tracked setter records the
@@ -233,6 +186,7 @@ export default function FormBuilder({
     const now = Date.now();
     if (now - lastHistoryPushRef.current < 500) return;
     lastHistoryPushRef.current = now;
+    clearRedo();
     historyRef.current.push({ blocks, products, shipping, coupons, promotions });
     if (historyRef.current.length > 50) historyRef.current.shift();
     setHistoryDepth(historyRef.current.length);
@@ -267,6 +221,8 @@ export default function FormBuilder({
   function onUndo() {
     const snap = historyRef.current.pop();
     if (!snap) return;
+    redoRef.current.push({ blocks, products, shipping, coupons, promotions });
+    setRedoDepth(redoRef.current.length);
     setHistoryDepth(historyRef.current.length);
     // The restore itself must not be recorded as a fresh edit.
     lastHistoryPushRef.current = Date.now();
@@ -685,28 +641,231 @@ export default function FormBuilder({
   }
 
   const publicUrl = initialForm ? `/f/${slug}` : null;
-  const effectiveLayout = productLayout({ settings });
+  const effectiveSlug = slugify(slug || title);
+
+  // ------------------------------------------------------------ builder UI state
+  const [tab, setTab] = useState<"build" | "appearance" | "settings" | "publish">("build");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedBlock = blocks.find((b) => b.id === selectedId) ?? null;
+
+  // Redo stack: onUndo moves the current snapshot here; any fresh edit
+  // clears it. Snapshots share the undo history's shape.
+  const redoRef = useRef<HistorySnapshot[]>([]);
+  const [redoDepth, setRedoDepth] = useState(0);
+  function clearRedo() {
+    redoRef.current = [];
+    setRedoDepth(0);
+  }
+  function onRedo() {
+    const snap = redoRef.current.pop();
+    if (!snap) return;
+    setRedoDepth(redoRef.current.length);
+    historyRef.current.push({ blocks, products, shipping, coupons, promotions });
+    setHistoryDepth(historyRef.current.length);
+    lastHistoryPushRef.current = Date.now();
+    setBlocks(snap.blocks);
+    setProducts(snap.products);
+    setShipping(snap.shipping);
+    setCoupons(snap.coupons);
+    setPromotions(snap.promotions);
+    setToast("Redone");
+  }
+
+  function updateBlock(id: string, patch: Partial<Block>) {
+    setBlocksTracked(blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+  }
+
+  // Image uploads for block surfaces (logo, image blocks, image
+  // choices): the product-images bucket path the old builder used.
+  async function uploadBlockImage(file: File, apply: (url: string) => void) {
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+    const path = `${userId}/block-${uid()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const { error: uploadError } = await supabase.storage.from("product-images").upload(path, file);
+    if (uploadError) {
+      setError(`Image upload failed: ${uploadError.message}`);
+      return;
+    }
+    const { data } = supabase.storage.from("product-images").getPublicUrl(path);
+    apply(data.publicUrl);
+  }
+
+  // Rail click-to-add: an in-use section is selected by the rail
+  // itself; a fresh block lands after the selected block, else at the
+  // end of the last page.
+  function addBlockFromRail(type: BlockType) {
+    if (
+      (SINGLETON_BLOCKS as string[]).includes(type) &&
+      blocks.some((b) => b.type === type)
+    ) {
+      const existing = blocks.find((b) => b.type === type);
+      if (existing) setSelectedId(existing.id);
+      return;
+    }
+    const base = makeBlock(type);
+    const sel = selectedId ? blocks.findIndex((b) => b.id === selectedId) : -1;
+    const next = [...blocks];
+    next.splice(sel >= 0 ? sel + 1 : blocks.length, 0, base);
+    setBlocksTracked(next);
+    setSelectedId(base.id);
+  }
+
+  const drag = useBuilderDrag({
+    blocks,
+    setBlocks: setBlocksTracked,
+    onSelect: setSelectedId,
+  });
+
+  // Order-notes placement mirrors the public renderers (Address panel).
+  const addressBlockForNotes = blocks.find((b) => b.type === "address");
+  const notesPlacement: "customer_info" | "address" | "none" =
+    addressBlockForNotes && addressBlockForNotes.show_order_notes === true
+      ? "address"
+      : addressBlockForNotes && addressBlockForNotes.show_order_notes === false
+        ? "none"
+        : "customer_info";
+
+  const previewCtx: PreviewCtx = {
+    formTitle: title,
+    formDescription: description,
+    products,
+    shipping,
+    settings,
+    notesPlacement,
+  };
+
+  const panelCtx: PanelCtx = {
+    userId,
+    blocks,
+    updateBlock,
+    setBlocks: setBlocksTracked,
+    products,
+    setProducts: setProductsTracked,
+    shipping,
+    setShipping: setShippingTracked,
+    coupons,
+    setCoupons: setCouponsTracked,
+    promotions,
+    setPromotions: setPromotionsTracked,
+    settings,
+    setSettings,
+    savedPayments,
+    onSavePaymentToAccount: (m) => void savePaymentToAccount(m),
+    onError: setError,
+    uploadImage: uploadBlockImage,
+    onClose: () => setSelectedId(null),
+  };
+
+  const settingsCtx: SettingsCtx = {
+    isNew: !initialForm,
+    isOwner,
+    title,
+    setTitle,
+    slug,
+    setSlug,
+    setSlugTouched,
+    description,
+    setDescription,
+    status,
+    onSave: (s) => void onSave(s),
+    busy,
+    settings,
+    setSettings,
+    blocks,
+    setBlocks: setBlocksTracked,
+    publicUrl: status === "published" || initialForm ? publicUrl : null,
+    collaborators,
+    inviteEmail,
+    setInviteEmail,
+    onInvite: () => void invite(),
+    onUninvite: (email) => void uninvite(email),
+    onDuplicate: () => void onDuplicate(),
+    onDeleteBooth: () => void onDeleteBooth(),
+  };
+
+  function jumpToIssues(anchor: string) {
+    if (anchor === "builder-form-details") {
+      setTab("settings");
+      return;
+    }
+    setTab("build");
+    if (anchor === "builder-products" || anchor === "builder-sales") {
+      const p = blocks.find((b) => b.type === "products");
+      if (p) setSelectedId(p.id);
+    } else if (anchor === "builder-coupons") {
+      const c = blocks.find((b) => b.type === "coupon");
+      if (c) setSelectedId(c.id);
+    }
+  }
+
+  const tabBtn = (key: typeof tab, label: string) => (
+    <button
+      key={key}
+      type="button"
+      onClick={() => setTab(key)}
+      className={`rounded-lg px-4 py-2 text-sm font-bold tracking-wide ${
+        tab === key ? "bg-neutral-900 text-white" : "text-neutral-500 hover:bg-neutral-100"
+      }`}
+    >
+      {label}
+    </button>
+  );
 
   return (
-    <div className="space-y-8">
-      <div className="sticky top-0 z-30 flex flex-wrap items-center gap-3 rounded-xl bg-white/95 p-3 shadow-sm backdrop-blur">
-        <SaveStatePill state={busy ? "saving" : dirty ? "dirty" : "saved"} />
-        <span className="text-xs text-neutral-500">
-          Changes are saved only when you click Save changes.
-        </span>
-        <div className="ml-auto flex items-center gap-2">
+    <div>
+      {/* Top bar (reference §1): back, title, save state, undo/redo, preview, save. */}
+      <div className="sticky top-0 z-30 rounded-xl bg-white/95 shadow-sm backdrop-blur">
+        <div className="flex flex-wrap items-center gap-3 p-3">
+          <Link
+            href="/dashboard"
+            className="rounded-lg border border-neutral-300 px-2.5 py-2 text-sm font-semibold hover:bg-neutral-100"
+            aria-label="Back to dashboard"
+          >
+            ←
+          </Link>
+          <input
+            value={title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              if (!slugTouched) setSlug(slugify(e.target.value));
+            }}
+            placeholder="Untitled booth"
+            className="min-w-0 flex-1 rounded-lg border border-transparent px-2 py-1.5 text-lg font-bold hover:border-neutral-200 focus:border-neutral-300 focus:outline-none"
+            aria-label="Booth title"
+          />
+          <SaveStatePill state={busy ? "saving" : dirty ? "dirty" : "saved"} />
           <button
             onClick={onUndo}
             disabled={busy || historyDepth === 0}
-            title={
-              busy && historyDepth > 0
-                ? "Resolve Save before using editor Undo"
-                : "Undo the last edit"
-            }
+            title="Undo the last edit"
             className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50"
           >
             ↶ Undo
           </button>
+          <button
+            onClick={onRedo}
+            disabled={busy || redoDepth === 0}
+            title="Redo"
+            className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50"
+          >
+            ↷ Redo
+          </button>
+          {initialForm ? (
+            <button
+              onClick={openPreview}
+              className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold hover:bg-neutral-100"
+            >
+              Preview
+            </button>
+          ) : (
+            <button
+              disabled
+              title="Save the form first to preview it."
+              className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold opacity-50"
+            >
+              Preview
+            </button>
+          )}
           <button
             onClick={() => onSave()}
             disabled={busy || !dirty}
@@ -715,15 +874,24 @@ export default function FormBuilder({
             {busy ? "Saving…" : initialForm ? "Save changes" : "Create form (draft)"}
           </button>
         </div>
+        <div className="flex gap-1 border-t border-neutral-100 px-3 py-2">
+          {tabBtn("build", "BUILD")}
+          {tabBtn("appearance", "APPEARANCE")}
+          {tabBtn("settings", "SETTINGS")}
+          {tabBtn("publish", "PUBLISH")}
+        </div>
       </div>
 
       {saveIssues.length > 0 && (
-        <div ref={alertRef} className="scroll-mt-28">
-          <SaveIssuesAlert groups={saveIssues} onJump={jumpToSection} />
+        <div ref={alertRef} className="mt-4 scroll-mt-28">
+          <SaveIssuesAlert groups={saveIssues} onJump={jumpToIssues} />
         </div>
       )}
       {error && !saveIssues.length && (
-        <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>
+        <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>
+      )}
+      {savedNote && (
+        <p className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{savedNote}</p>
       )}
       {toast && (
         <div className="fixed right-4 top-4 z-50 rounded-lg bg-sky-100 px-4 py-2 text-sm font-medium text-sky-900 shadow">
@@ -731,388 +899,101 @@ export default function FormBuilder({
         </div>
       )}
 
-      <section id="builder-form-details" className={`${sectionCls} scroll-mt-28`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-semibold">Form details</h2>
-          <span
-            className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              status === "published"
-                ? "bg-emerald-100 text-emerald-800"
-                : "bg-amber-100 text-amber-800"
-            }`}
-          >
-            {status === "published" ? "Published" : "Draft"}
-          </span>
-        </div>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label className={labelCls}>
-            Title
-            <input
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                if (!slugTouched) setSlug(slugify(e.target.value));
-              }}
-              className={inputCls}
-              placeholder="December group buy"
-            />
-          </label>
-          <label className={labelCls}>
-            Link slug (your form lives at /f/&lt;slug&gt;)
-            <input
-              value={slug}
-              onChange={(e) => {
-                setSlug(e.target.value);
-                setSlugTouched(true);
-              }}
-              className={inputCls}
-              placeholder="december-group-buy"
-            />
-          </label>
-        </div>
+      {tab === "build" && (
         <div className="mt-4">
-          <p className={labelCls}>Product layout</p>
-          <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => setSettings({ ...settings, product_layout: "list", mode: "group_buy" })}
-              className={`rounded-lg border p-3 text-left ${
-                effectiveLayout === "list"
-                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                  : "border-neutral-300 hover:bg-neutral-50"
-              }`}
-            >
-              <span className="block text-sm font-semibold">List (order sheet)</span>
-              <span className="mt-0.5 block text-xs text-neutral-500">
-                One stacked list: buyers step quantities up and down and place one order. The classic group-buy sheet.
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettings({ ...settings, product_layout: "store", mode: "storefront" })}
-              className={`rounded-lg border p-3 text-left ${
-                effectiveLayout === "store"
-                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                  : "border-neutral-300 hover:bg-neutral-50"
-              }`}
-            >
-              <span className="block text-sm font-semibold">Store</span>
-              <span className="mt-0.5 block text-xs text-neutral-500">
-                A browsable store: category filters, search, product pages, and a cart buyers fill while browsing.
-              </span>
-            </button>
-          </div>
-          <p className="mt-2 text-xs text-neutral-500">
-            One booth model: blocks, products, payments, coupons, sales, and the MOQ all work
-            the same in both layouts. This only changes how the products area is presented,
-            so a group buy is just a booth built with the standard tools below.
-          </p>
-        </div>
-        <div className="mt-4">
-          <p className={labelCls}>Store catalog layout</p>
-          <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => setSettings({ ...settings, store_layout: "stacked" })}
-              className={`rounded-lg border p-3 text-left ${
-                settings.store_layout !== "grid"
-                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                  : "border-neutral-300 hover:bg-neutral-50"
-              }`}
-            >
-              <span className="block text-sm font-semibold">Stacked list</span>
-              <span className="mt-0.5 block text-xs text-neutral-500">
-                One wide card per product, flowing down the page. The reference look.
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettings({ ...settings, store_layout: "grid" })}
-              className={`rounded-lg border p-3 text-left ${
-                settings.store_layout === "grid"
-                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                  : "border-neutral-300 hover:bg-neutral-50"
-              }`}
-            >
-              <span className="block text-sm font-semibold">Grid</span>
-              <span className="mt-0.5 block text-xs text-neutral-500">
-                Products in a multi-column grid of tiles, two or three across.
-              </span>
-            </button>
-          </div>
-          <p className="mt-2 text-xs text-neutral-500">
-            Applies when the product layout is Store.
-          </p>
-        </div>
-        <label className={`${labelCls} mt-4`}>
-          Description (shown under the header)
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={2}
-            className={inputCls}
-            placeholder="Closes Friday at midnight."
-          />
-        </label>
-        {publicUrl && status === "published" && (
-          <p className="mt-3 text-sm text-neutral-600">
-            Live at{" "}
-            <a href={publicUrl} target="_blank" rel="noreferrer" className="font-medium text-emerald-700 underline">
-              {publicUrl}
-            </a>
-          </p>
-        )}
-        {initialForm && status === "published" && (
-          <p className="mt-1 text-sm text-neutral-600">
-            This booth also appears on your booth index at{" "}
-            <a href={`/store/${initialForm.owner_id}`} target="_blank" rel="noreferrer" className="font-medium text-emerald-700 underline">
-              /store/{initialForm.owner_id}
-            </a>{" "}
-            (lists all your published booths).
-          </p>
-        )}
-        <div className="mt-4 flex flex-wrap gap-2">
-          {status === "draft" ? (
-            <button onClick={() => onSave("published")} disabled={busy} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
-              Save and publish
-            </button>
-          ) : (
-            <button onClick={() => onSave("draft")} disabled={busy} className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50">
-              Unpublish (back to draft)
-            </button>
-          )}
-        </div>
-      </section>
-
-      <div id="builder-blocks" className="scroll-mt-28">
-        <BlocksEditor
-          blocks={blocks}
-          setBlocks={setBlocksTracked}
-          userId={userId}
-          onError={setError}
-          savedPayments={savedPayments}
-          onSavePaymentToAccount={(m) => void savePaymentToAccount(m)}
-        />
-      </div>
-      <BuilderSection id="builder-products" title="Products" defaultOpen>
-        <ProductsEditor
-          userId={userId}
-          products={products}
-          setProducts={setProductsTracked}
-          onError={setError}
-          display={settings.product_display}
-          setDisplay={(product_display) => setSettings({ ...settings, product_display })}
-        />
-      </BuilderSection>
-      <BuilderSection id="builder-shipping" title="Shipping">
-        <ShippingEditor options={shipping} setOptions={setShippingTracked} />
-      </BuilderSection>
-      <BuilderSection id="builder-coupons" title="Coupons">
-        <CouponsEditor
-          coupons={coupons}
-          setCoupons={setCouponsTracked}
-          products={products}
-          allowMultiple={Boolean(settings.allow_multiple_coupons)}
-          setAllowMultiple={(b) => setSettings({ ...settings, allow_multiple_coupons: b })}
-        />
-      </BuilderSection>
-      <BuilderSection id="builder-promotions" title="Promotions">
-        <PromotionsEditor promotions={promotions} setPromotions={setPromotionsTracked} products={products} />
-      </BuilderSection>
-      <BuilderSection id="builder-sales" title="Sale">
-        <SalesEditor sale={settings.sale} setSale={(sale) => setSettings({ ...settings, sale })} />
-      </BuilderSection>
-      <BuilderSection id="builder-theme" title="Appearance">
-        <ThemeEditor theme={theme} setTheme={setTheme} userId={userId} onError={setError} />
-      </BuilderSection>
-
-      <BuilderSection id="builder-settings" title="Settings">
-      <section className={sectionCls}>
-        <h2 className="font-semibold">Settings</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label className={labelCls}>
-            Minimum order quantity (MOQ, 0 = none)
-            <input
-              type="number"
-              min="0"
-              value={settings.moq}
-              onChange={(e) => setSettings({ ...settings, moq: Number(e.target.value) })}
-              className={inputCls}
-            />
-            <span className="mt-1 block text-xs font-normal text-neutral-500">
-              Applies in both layouts. The MOQ progress block shows buyers the load bar toward it.
-            </span>
-          </label>
-          <label className={labelCls}>
-            Order success message
-            <input
-              value={settings.success_message ?? ""}
-              onChange={(e) => setSettings({ ...settings, success_message: e.target.value })}
-              className={inputCls}
-              placeholder="Thanks! The organizer will reach out about payment."
-            />
-          </label>
-        </div>
-        <label className="mt-4 flex items-center gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={settings.seller_email_notify}
-            onChange={(e) => setSettings({ ...settings, seller_email_notify: e.target.checked })}
-            className="h-4 w-4"
-          />
-          Email me on every new order (Telegram pings still apply if connected)
-        </label>
-        <label className="mt-3 flex items-start gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={Boolean(settings.cover_step)}
-            onChange={(e) => setSettings({ ...settings, cover_step: e.target.checked })}
-            className="mt-0.5 h-4 w-4"
-          />
-          <span>
-            Two-step form (cover step)
-            <span className="mt-0.5 block text-xs font-normal text-neutral-500">
-              List-layout forms open on a cover screen (header image, title, description, Next button)
-              as Step 1 of 2; the order form is Step 2 with a Back button. Off = the form opens
-              directly, as before.
-            </span>
-          </span>
-        </label>
-        <label className="mt-3 flex items-start gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={Boolean(settings.request_payment_later)}
-            onChange={(e) => setSettings({ ...settings, request_payment_later: e.target.checked })}
-            className="mt-0.5 h-4 w-4"
-          />
-          <span>
-            Request payment later
-            <span className="mt-0.5 block text-xs font-normal text-neutral-500">
-              Let buyers place orders now and request payment later. Buyers can submit
-              without the payment proof or transaction ID their method would normally
-              require, and the order is marked payment due so you can collect after.
-            </span>
-          </span>
-        </label>
-      </section>
-      </BuilderSection>
-
-      {initialForm && isOwner && (
-        <section className={sectionCls}>
-          <h2 className="font-semibold">Share with collaborators</h2>
-          <p className="mt-1 text-sm text-neutral-500">
-            Collaborators can edit this form and manage its orders. You stay the owner.
-          </p>
-          <div className="mt-3 flex gap-2">
-            <input
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              className={inputCls}
-              placeholder="teammate@email.com"
-              type="email"
-            />
-            <button onClick={invite} className={`${addBtnCls} shrink-0`}>
-              Invite
-            </button>
-          </div>
-          <ul className="mt-3 divide-y divide-neutral-100">
-            {collaborators.map((c) => (
-              <li key={c.id} className="flex items-center justify-between py-2 text-sm">
-                <span>
-                  {c.invited_email}{" "}
-                  <span className="text-neutral-500">
-                    ({c.role}
-                    {c.user_id ? ", account linked" : ", invite pending signup"})
+          {!initialForm && (
+            <div className="mb-4 rounded-xl bg-white p-4 shadow-sm">
+              <p className="font-semibold">Start from a template</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setBlocksTracked(standardBlocks())}
+                  className="rounded-lg border border-emerald-600 bg-emerald-50 p-3 text-left ring-1 ring-emerald-600"
+                >
+                  <span className="block text-sm font-semibold">Standard</span>
+                  <span className="mt-0.5 block text-xs text-neutral-500">
+                    Form Header, Products, Name &amp; Email, Address, Payment Info, and
+                    Payment Proof. The default starting point.
                   </span>
-                </span>
-                <button onClick={() => uninvite(c.invited_email)} className="font-medium text-red-600">
-                  Remove
-                </button>
-              </li>
-            ))}
-            {collaborators.length === 0 && (
-              <li className="py-2 text-sm text-neutral-500">Not shared with anyone.</li>
-            )}
-          </ul>
-        </section>
-      )}
-
-      {initialForm && isOwner && (
-        <section className="rounded-xl border border-red-200 bg-white p-5 shadow-sm">
-          <h2 className="font-semibold text-red-700">Danger zone</h2>
-          <p className="mt-1 text-sm text-neutral-600">
-            Deleting this booth permanently deletes its products, orders, coupons, and
-            settings. This cannot be undone.
-          </p>
-          {dangerConfirm ? (
-            <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
-              <p className="text-sm text-red-900">
-                Delete <strong>{title || initialForm.title}</strong>? Its products, orders,
-                and settings are permanently deleted. This cannot be undone.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void onDeleteBooth()}
-                  disabled={busy}
-                  className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                >
-                  {busy ? "Deleting…" : "Delete permanently"}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDangerConfirm(false)}
-                  disabled={busy}
-                  className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm font-medium hover:bg-neutral-100 disabled:opacity-50"
+                  onClick={() => setBlocksTracked(blankBlocks())}
+                  className="rounded-lg border border-neutral-300 p-3 text-left hover:bg-neutral-50"
                 >
-                  Cancel
+                  <span className="block text-sm font-semibold">Blank</span>
+                  <span className="mt-0.5 block text-xs text-neutral-500">
+                    Just a Form Header and Products. Build the rest yourself.
+                  </span>
                 </button>
               </div>
+              <p className="mt-2 text-xs text-neutral-500">
+                Picking a template replaces the canvas blocks; it is undoable until you
+                save.
+              </p>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setDangerConfirm(true)}
-              className="mt-3 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50"
-            >
-              Delete this booth
-            </button>
           )}
-        </section>
+          <div className="grid items-start gap-4 xl:grid-cols-[250px_minmax(0,1fr)_360px]">
+            <BuilderRail
+              blocks={blocks}
+              drag={drag}
+              onSelectBlock={setSelectedId}
+              onAddBlock={addBlockFromRail}
+            />
+            <BuilderCanvas
+              blocks={blocks}
+              setBlocks={setBlocksTracked}
+              drag={drag}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              updateBlock={updateBlock}
+              previewCtx={previewCtx}
+            />
+            <div>
+              {selectedBlock ? (
+                <BuilderPanels key={selectedBlock.id} block={selectedBlock} ctx={panelCtx} />
+              ) : (
+                <div className="rounded-xl bg-white p-4 text-sm text-neutral-500 shadow-sm lg:sticky lg:top-24">
+                  Select a card on the canvas (or a section in the Form Elements panel) to
+                  edit its settings here.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
-      {savedNote && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{savedNote}</p>}
+      {tab === "appearance" && (
+        <div className="mt-4">
+          <BuilderAppearance
+            theme={theme}
+            setTheme={setTheme}
+            settings={settings}
+            setSettings={setSettings}
+            userId={userId}
+            onError={setError}
+            selectedBlock={selectedBlock}
+            updateBlock={updateBlock}
+          />
+        </div>
+      )}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          onClick={() => onSave()}
-          disabled={busy || !dirty}
-          className="rounded-xl bg-emerald-600 px-5 py-2.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-        >
-          {busy ? "Saving…" : initialForm ? "Save changes" : "Create form (draft)"}
-        </button>
-        {initialForm ? (
-          <button
-            onClick={openPreview}
-            className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold hover:bg-neutral-100"
-          >
-            Preview
-          </button>
-        ) : (
-          <button
-            disabled
-            title="Save the form first to preview it."
-            className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold opacity-50"
-          >
-            Preview
-          </button>
-        )}
-        {initialForm && (
-          <button onClick={onDuplicate} disabled={busy} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50">
-            Duplicate form
-          </button>
-        )}
-      </div>
+      {tab === "settings" && (
+        <div className="mt-4">
+          <BuilderSettings ctx={settingsCtx} />
+        </div>
+      )}
+
+      {tab === "publish" && (
+        <div className="mt-4">
+          <BuilderPublish
+            slug={effectiveSlug}
+            title={title || "Untitled booth"}
+            status={status}
+            isNew={!initialForm}
+          />
+        </div>
+      )}
     </div>
   );
 }

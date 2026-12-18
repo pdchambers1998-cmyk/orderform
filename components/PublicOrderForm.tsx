@@ -11,7 +11,12 @@ import {
   type PricedLine,
 } from "@/lib/pricing";
 import type { CheckoutPrefill } from "@/lib/saved-info";
-import { MAX_COUPON_CODES, resolveCouponApply } from "@/lib/coupons";
+import {
+  MAX_COUPON_CODES,
+  resolveCouponApply,
+  resolveCouponRefresh,
+  type CouponApplyValidation,
+} from "@/lib/coupons";
 import {
   normalizePaymentVerification,
   validatePaymentVerification,
@@ -26,6 +31,12 @@ import {
 } from "@/lib/field-errors";
 import { sliderAnswerValue } from "@/lib/slider";
 import { blockStyleCss } from "@/lib/block-style";
+import {
+  addressFieldRequired,
+  customerInfoConfig,
+  groupRuns,
+  type AddressFieldKey,
+} from "@/lib/builder-model";
 import { countdownTargetMs } from "@/lib/countdown";
 import {
   FIELD_UPLOAD_ACCEPT,
@@ -69,6 +80,7 @@ import {
   paymentMethodPublished,
   productImages,
   resolveProductDisplay,
+  sortProductsTagsFirst,
   unitPriceFor,
   variantBasePrice,
   variantOutOfStock,
@@ -213,6 +225,12 @@ export default function PublicOrderForm({
   const [lastName, setLastName] = useState(prefill?.last_name ?? "");
   const [username, setUsername] = useState("");
   const [buyerContact, setBuyerContact] = useState(prefill?.contact ?? "");
+  // Name & Email completeness (builder rebuild): the optional display
+  // name (stored on the answers record) and the confirm-email echo.
+  const [displayName, setDisplayName] = useState(
+    prefill ? `${prefill.first_name} ${prefill.last_name}`.trim() : "",
+  );
+  const [confirmContact, setConfirmContact] = useState("");
   const [buyerNotes, setBuyerNotes] = useState("");
   const [address, setAddress] = useState<Record<string, string>>(
     prefill?.address ?? {},
@@ -223,6 +241,15 @@ export default function PublicOrderForm({
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupons, setAppliedCoupons] = useState<AppliedCoupon[]>([]);
   const [couponMsg, setCouponMsg] = useState<string | null>(null);
+  // Coupon auto-refresh (post-rebuild fix): refs let the refresh loop
+  // always read the latest cart/coupons without re-subscribing.
+  const appliedCouponsRef = useRef<AppliedCoupon[]>([]);
+  const itemsRef = useRef<CartItemInput[]>([]);
+  const shippingIdRef = useRef<string | null>(null);
+  const fingerprintRef = useRef("");
+  const buyerContactRef = useRef("");
+  const couponRefreshRunning = useRef(false);
+
   const [couponBusy, setCouponBusy] = useState(false);
   const [proofPath, setProofPath] = useState<string | null>(null);
   const [proofName, setProofName] = useState<string | null>(null);
@@ -317,7 +344,13 @@ export default function PublicOrderForm({
   const selectedConfirmation = selectedMethod ? methodConfirmation(selectedMethod) : null;
   const customerBlock = form.blocks.find((b) => b.type === "customer_info");
   const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
-  const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
+  // Name & Email completeness toggles; no block = the legacy shape.
+  const ciCfg = customerBlock ? customerInfoConfig(customerBlock) : null;
+  const buyerName =
+    `${firstName.trim()} ${lastName.trim()}`.trim() ||
+    displayName.trim() ||
+    username.trim().replace(/^@+/, "") ||
+    buyerContact.trim();
 
   const items = useMemo(() => Object.values(lines), [lines]);
   const fingerprint = useMemo(
@@ -333,6 +366,11 @@ export default function PublicOrderForm({
   const couponsCurrent =
     appliedCoupons.length > 0 &&
     appliedCoupons.every((c) => c.fingerprint === fingerprint);
+  appliedCouponsRef.current = appliedCoupons;
+  itemsRef.current = items;
+  shippingIdRef.current = shippingId;
+  fingerprintRef.current = fingerprint;
+  buyerContactRef.current = buyerContact;
   const couponDiscount = couponsCurrent
     ? appliedCoupons.reduce((s, c) => s + c.discount_cents, 0)
     : 0;
@@ -389,6 +427,20 @@ export default function PublicOrderForm({
     () => visibleBlockIds(form.blocks, enrichedAnswers),
     [form.blocks, enrichedAnswers],
   );
+
+  // Order-notes placement (builder rebuild, Address panel): the notes
+  // field historically rides in Name & Email. An address block can
+  // claim it (show_order_notes = true, notes render in the address
+  // card instead) or dismiss it (false on the only address block,
+  // notes render nowhere). Unset keeps the legacy placement.
+  const addressBlock = form.blocks.find((b) => b.type === "address");
+  const notesPlacement: "customer_info" | "address" | "none" =
+    addressBlock && addressBlock.show_order_notes === true
+      ? "address"
+      : addressBlock && addressBlock.show_order_notes === false
+        ? "none"
+        : "customer_info";
+  const shippingRequired = form.settings?.shipping_required !== false;
 
   // Hidden fields (tranche 2): never rendered; their value comes from
   // the buyer's URL when it carries the configured parameter, else the
@@ -632,7 +684,7 @@ export default function PublicOrderForm({
         codes,
         items: forItems,
         shipping_option_id: forShippingId,
-        buyer_contact: buyerContact.trim() || undefined,
+        buyer_contact: buyerContactRef.current.trim() || undefined,
       }),
     });
     return (await res.json()) as {
@@ -648,7 +700,14 @@ export default function PublicOrderForm({
     if (!code) return;
     const existingCodes = appliedCoupons.map((c) => c.code);
     if (existingCodes.includes(code)) {
-      setCouponMsg("That code is already applied.");
+      if (couponsCurrent) {
+        setCouponMsg("That code is already applied.");
+      } else {
+        // Stale snapshot: re-applying an applied code refreshes the
+        // whole set instead of dead-ending (post-rebuild fix).
+        setCouponMsg("Refreshing your discounts...");
+        void refreshCoupons();
+      }
       return;
     }
     const candidate = allowMultipleCoupons ? [...existingCodes, code] : [code];
@@ -706,6 +765,77 @@ export default function PublicOrderForm({
       setAppliedCoupons(remaining.map((c) => ({ ...c, fingerprint: "stale" })));
     }
   }
+
+// Re-price the applied coupons against the current cart/shipping
+  // (post-rebuild fix). Loops until the applied set's fingerprint
+  // matches the live cart (a change mid-flight triggers another
+  // pass). A code that genuinely no longer validates is removed WITH
+  // a message naming it; the set is never left applied-but-unpriced,
+  // and re-applying an applied code refreshes instead of dead-ending.
+  async function refreshCoupons() {
+    if (couponRefreshRunning.current) return;
+    couponRefreshRunning.current = true;
+    try {
+      for (let pass = 0; pass < 3; pass++) {
+        const existing = appliedCouponsRef.current;
+        if (existing.length === 0) return;
+        const fp = fingerprintRef.current;
+        if (existing.every((c) => c.fingerprint === fp)) return;
+        const codes = existing.map((c) => c.code);
+        const forItems = itemsRef.current;
+        const forShipping = shippingIdRef.current;
+        let combined: CouponApplyValidation;
+        try {
+          combined = await checkCouponCodes(codes, forItems, forShipping);
+        } catch {
+          return; // network hiccup: leave the set; submit re-validates
+        }
+        let solo = new Map<string, CouponApplyValidation>();
+        let survivorsCombined: CouponApplyValidation | null = null;
+        if (!combined.ok) {
+          const results = await Promise.all(
+            codes.map(async (code) => {
+              try {
+                return [code, await checkCouponCodes([code], forItems, forShipping)] as const;
+              } catch {
+                return [code, { ok: false, error: "That code could not be re-checked." }] as const;
+              }
+            }),
+          );
+          solo = new Map(results);
+          const survivors = codes.filter((c) => solo.get(c)?.ok);
+          if (survivors.length > 1) {
+            try {
+              survivorsCombined = await checkCouponCodes(survivors, forItems, forShipping);
+            } catch {
+              survivorsCombined = null;
+            }
+          }
+        }
+        const outcome = resolveCouponRefresh({
+          existing,
+          combined,
+          solo,
+          survivorsCombined,
+          fingerprint: fp,
+        });
+        // Only write back if the buyer has not changed the applied
+        // set (applied/removed a code) while the checks ran.
+        if (appliedCouponsRef.current.map((c) => c.code).join(",") === codes.join(",")) {
+          setAppliedCoupons(outcome.applied);
+          if (outcome.message) setCouponMsg(outcome.message);
+        }
+      }
+    } finally {
+      couponRefreshRunning.current = false;
+    }
+  }
+
+  useEffect(() => {
+    if (appliedCoupons.length === 0 || couponsCurrent) return;
+    void refreshCoupons();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fingerprint, couponsCurrent, appliedCoupons]);
 
   async function uploadProof(file: File) {
     if (preview) {
@@ -819,27 +949,52 @@ export default function PublicOrderForm({
           else if (moq > 0 && priced.total_quantity < moq)
             push("products", "Products", `This form needs a minimum of ${moq} items.`);
           break;
-        case "customer_info":
-          if (!firstName.trim()) push("first_name", "First name", "First name is required.");
-          if (!lastName.trim()) push("last_name", "Last name", "Last name is required.");
-          if (!username.trim()) push("username", "Username", "Username is required.");
-          if (!buyerContact.trim()) push("contact", "Contact", "Contact is required.");
+        case "customer_info": {
+          // Name & Email completeness (builder rebuild): only the
+          // fields the block shows can be required, and the block's
+          // own Required toggle rules them all.
+          const cfg = customerInfoConfig(block);
+          if (cfg.required) {
+            if (cfg.showFullName) {
+              if (!firstName.trim()) push("first_name", "First name", "First name is required.");
+              if (!lastName.trim()) push("last_name", "Last name", "Last name is required.");
+            }
+            if (cfg.showUsername && !username.trim())
+              push("username", "Username", "Username is required.");
+            if (cfg.showEmail && !buyerContact.trim())
+              push("contact", "Contact", "Contact is required.");
+          }
+          if (
+            cfg.confirmEmail &&
+            cfg.showEmail &&
+            buyerContact.trim() &&
+            confirmContact.trim() !== buyerContact.trim()
+          )
+            push("contact_confirm", "Confirm email", "The email addresses do not match.");
           break;
-        case "address":
-          if (shippingOptions.length > 0 && !shippingId)
+        }
+      case "address":
+          if (shippingOptions.length > 0 && !shippingId && shippingRequired)
             push("shipping", "Shipping method", "Please choose a shipping option.");
           for (const f of ADDRESS_FIELDS) {
-            if (f.required && !String(address[f.key] ?? "").trim())
+            if (
+              addressFieldRequired(block, f.key as AddressFieldKey) &&
+              !String(address[f.key] ?? "").trim()
+            )
               push(`address.${f.key}`, f.label, `${f.label} is required.`);
           }
           break;
         case "payment_instructions":
           if (methods.length > 0) {
-            if (!selectedMethod)
-              push("payment_method", "Payment method", "Please choose a payment method.");
-            else if (paymentLimitErr)
+            // Payment Info Required toggle off: choosing a method is
+            // the buyer's choice; a chosen method's own rules (limit,
+            // TXID) still apply below.
+            if (!selectedMethod) {
+              if (block.required !== false)
+                push("payment_method", "Payment method", "Please choose a payment method.");
+            } else if (paymentLimitErr) {
               push("payment_method", "Payment method", paymentLimitErr);
-            else if (selectedConfirmation === "hash" && selectedMethod.verification_label) {
+            } else if (selectedConfirmation === "hash" && selectedMethod.verification_label) {
               if (!payLater && !verification.trim())
                 push(
                   "payment_verification",
@@ -958,9 +1113,21 @@ export default function PublicOrderForm({
         body: JSON.stringify({
           slug: form.slug,
           buyer_name: buyerName,
-          buyer_first_name: firstName.trim(),
-          buyer_last_name: lastName.trim(),
-          buyer_username: username.trim().replace(/^@+/, ""),
+          // The split identity fields are only sent when the Name &
+          // Email block shows them: the route's parity check keys off
+          // their presence, so a hidden field must not arrive as "".
+          buyer_first_name:
+            ciCfg && !ciCfg.showFullName ? undefined : firstName.trim(),
+          buyer_last_name:
+            ciCfg && !ciCfg.showFullName ? undefined : lastName.trim(),
+          buyer_username:
+            ciCfg && !ciCfg.showUsername
+              ? undefined
+              : username.trim().replace(/^@+/, ""),
+          buyer_display_name:
+            ciCfg?.showDisplayName && displayName.trim()
+              ? displayName.trim()
+              : undefined,
           buyer_contact: buyerContact.trim(),
           buyer_notes: buyerNotes.trim() || null,
           address: form.blocks.some((b) => b.type === "address") ? address : null,
@@ -1318,25 +1485,65 @@ export default function PublicOrderForm({
     );
   }
 
-  function renderBlock(block: Block) {
+  function renderBlock(block: Block, grouped = false) {
+    // Merge groups (builder rebuild): a grouped block renders inside
+    // the group's shared container, so its own card chrome and body
+    // heading are suppressed; its block style still applies.
+    const wrapCls = grouped ? "" : cardCls;
+    const wrapStyle = grouped
+      ? blockStyleCss(block.style)
+      : { ...cardStyle, ...blockStyleCss(block.style) };
     switch (block.type) {
-      case "form_header":
+      case "form_header": {
         if (coverEnabled) return null; // the cover step already showed it
+        const sizeCls =
+          block.header_size === "small"
+            ? "text-xl"
+            : block.header_size === "large"
+              ? "text-3xl"
+              : "text-2xl";
+        const manifestSize =
+          block.header_size === "small"
+            ? "text-2xl"
+            : block.header_size === "large"
+              ? "text-4xl"
+              : "text-3xl";
+        const alignCls =
+          block.header_align === "center"
+            ? "text-center"
+            : block.header_align === "right"
+              ? "text-right"
+              : "";
         return (
-          <header key={block.id} className="mb-2" style={blockStyleCss(block.style)}>
+          <header
+            key={block.id}
+            className={`mb-2 ${alignCls}`}
+            style={{
+              ...blockStyleCss(block.style),
+              ...(block.header_align ? { textAlign: block.header_align } : {}),
+            }}
+          >
             {block.image_url && (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={block.image_url} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
+            )}
+            {block.show_logo && block.logo_url && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={block.logo_url}
+                alt=""
+                className={`mb-3 h-14 w-auto ${block.header_align === "center" ? "mx-auto" : block.header_align === "right" ? "ml-auto" : ""}`}
+              />
             )}
             {manifest ? (
               <ManifestTitle
                 title={block.heading || form.title}
                 description={block.subheading || form.description}
-                size="text-3xl"
+                size={manifestSize}
               />
             ) : (
               <>
-                <h1 className="text-2xl font-bold tracking-tight">{block.heading || form.title}</h1>
+                <h1 className={`${sizeCls} font-bold tracking-tight`}>{block.heading || form.title}</h1>
                 {(block.subheading || form.description) && (
                   <p className="mt-2 whitespace-pre-wrap opacity-80">
                     {block.subheading || form.description}
@@ -1346,6 +1553,7 @@ export default function PublicOrderForm({
             )}
           </header>
         );
+      }
       case "products":
         return (
           <section key={block.id} data-err="products">
@@ -1370,7 +1578,7 @@ export default function PublicOrderForm({
             )}
             {productsOpen && (
               <div className="mt-3 space-y-4">
-                {products.map((product) => (
+                {sortProductsTagsFirst(products, productDisplay.tags_first).map((product) => (
                   <ProductCard
                     key={product.id}
                     product={product}
@@ -1396,7 +1604,7 @@ export default function PublicOrderForm({
         const pct = Math.min(100, Math.round((priced.total_quantity / moq) * 100));
         if (manifest) {
           return (
-            <section key={block.id} className={cardCls} style={cardStyle}>
+            <section key={block.id} className={wrapCls} style={wrapStyle}>
               <LoadBar
                 value={priced.total_quantity}
                 max={moq}
@@ -1412,9 +1620,9 @@ export default function PublicOrderForm({
           );
         }
         return (
-          <section key={block.id} className={cardCls} style={cardStyle}>
+          <section key={block.id} className={wrapCls} style={wrapStyle}>
             <div className="flex justify-between text-sm font-medium">
-              <span>Minimum order: {moq} items</span>
+              <span>{block.heading || `Minimum order: ${moq} items`}</span>
               <span>{priced.total_quantity} / {moq}</span>
             </div>
             <div className="mt-2 h-3 overflow-hidden rounded-full bg-neutral-200">
@@ -1424,84 +1632,120 @@ export default function PublicOrderForm({
               />
             </div>
             <p className="mt-2 text-xs text-neutral-500">
-              {priced.total_quantity >= moq
-                ? "Minimum reached, you can place your order."
-                : `Add ${moq - priced.total_quantity} more item${moq - priced.total_quantity === 1 ? "" : "s"} to order.`}
+              {block.text ||
+                (priced.total_quantity >= moq
+                  ? "Minimum reached, you can place your order."
+                  : `Add ${moq - priced.total_quantity} more item${moq - priced.total_quantity === 1 ? "" : "s"} to order.`)}
             </p>
           </section>
         );
       }
-      case "customer_info":
+      case "customer_info": {
+        const cfg = customerInfoConfig(block);
+        const star = cfg.required ? <span className="text-red-600">*</span> : null;
         return (
-          <section key={block.id} className={`${cardCls} space-y-4`} style={cardStyle}>
-            <h2 className="font-semibold">Your details</h2>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div data-err="first_name">
+          <section key={block.id} className={`${wrapCls} space-y-4`} style={wrapStyle}>
+            {!grouped && <h2 className="font-semibold">{block.heading || "Your details"}</h2>}
+            {cfg.showFullName && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div data-err="first_name">
+                  <label className="block text-sm font-medium">
+                    First name {star}
+                    <input
+                      value={firstName}
+                      onChange={(e) => { clearError("first_name"); setFirstName(e.target.value); }}
+                      className={inputCls}
+                      placeholder="First name"
+                      name="given-name"
+                      autoComplete="given-name"
+                    />
+                  </label>
+                  <FieldError message={fieldErrors.first_name} />
+                </div>
+                <div data-err="last_name">
+                  <label className="block text-sm font-medium">
+                    Last name {star}
+                    <input
+                      value={lastName}
+                      onChange={(e) => { clearError("last_name"); setLastName(e.target.value); }}
+                      className={inputCls}
+                      placeholder="Last name"
+                      name="family-name"
+                      autoComplete="family-name"
+                    />
+                  </label>
+                  <FieldError message={fieldErrors.last_name} />
+                </div>
+              </div>
+            )}
+            {cfg.showDisplayName && (
+              <div data-err="display_name">
                 <label className="block text-sm font-medium">
-                  First name <span className="text-red-600">*</span>
+                  Display name (optional)
                   <input
-                    value={firstName}
-                    onChange={(e) => { clearError("first_name"); setFirstName(e.target.value); }}
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
                     className={inputCls}
-                    placeholder="First name"
-                    name="given-name"
-                    autoComplete="given-name"
+                    placeholder="The name shown on your order"
+                    name="display-name"
+                    autoComplete="nickname"
                   />
                 </label>
-                <FieldError message={fieldErrors.first_name} />
               </div>
-              <div data-err="last_name">
+            )}
+            {cfg.showEmail && (
+              <div data-err="contact">
                 <label className="block text-sm font-medium">
-                  Last name <span className="text-red-600">*</span>
-                  <input
-                    value={lastName}
-                    onChange={(e) => { clearError("last_name"); setLastName(e.target.value); }}
-                    className={inputCls}
-                    placeholder="Last name"
-                    name="family-name"
-                    autoComplete="family-name"
-                  />
+                  Contact (Telegram handle, email, or phone) {star}
+                  <input value={buyerContact} onChange={(e) => { clearError("contact"); setBuyerContact(e.target.value); }} className={inputCls} placeholder="@yourhandle" name="email" autoComplete="email" />
                 </label>
-                <FieldError message={fieldErrors.last_name} />
+                <FieldError message={fieldErrors.contact} />
               </div>
-            </div>
-            <div data-err="contact">
+            )}
+            {cfg.showEmail && cfg.confirmEmail && (
+              <div data-err="contact_confirm">
+                <label className="block text-sm font-medium">
+                  Confirm email {star}
+                  <input value={confirmContact} onChange={(e) => { clearError("contact_confirm"); setConfirmContact(e.target.value); }} className={inputCls} placeholder="Repeat your email" name="confirm-email" autoComplete="email" />
+                </label>
+                <FieldError message={fieldErrors.contact_confirm} />
+              </div>
+            )}
+            {cfg.showUsername && (
+              <div data-err="username">
+                <label className="block text-sm font-medium">
+                  {usernameLabel} {star}
+                  <span className="relative mt-1 block">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400">@</span>
+                    <input
+                      value={username}
+                      onChange={(e) => { clearError("username"); setUsername(e.target.value); }}
+                      className={`${inputFlatCls} pl-7`}
+                      placeholder="username"
+                      name="username"
+                      autoComplete="username"
+                    />
+                  </span>
+                </label>
+                <FieldError message={fieldErrors.username} />
+              </div>
+            )}
+            {notesPlacement === "customer_info" && (
               <label className="block text-sm font-medium">
-                Contact (Telegram handle, email, or phone) <span className="text-red-600">*</span>
-                <input value={buyerContact} onChange={(e) => { clearError("contact"); setBuyerContact(e.target.value); }} className={inputCls} placeholder="@yourhandle" name="email" autoComplete="email" />
+                Notes (optional)
+                <textarea value={buyerNotes} onChange={(e) => setBuyerNotes(e.target.value)} rows={2} className={inputCls} />
               </label>
-              <FieldError message={fieldErrors.contact} />
-            </div>
-            <div data-err="username">
-              <label className="block text-sm font-medium">
-                {usernameLabel} <span className="text-red-600">*</span>
-                <span className="relative mt-1 block">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400">@</span>
-                  <input
-                    value={username}
-                    onChange={(e) => { clearError("username"); setUsername(e.target.value); }}
-                    className={`${inputFlatCls} pl-7`}
-                    placeholder="username"
-                    name="username"
-                    autoComplete="username"
-                  />
-                </span>
-              </label>
-              <FieldError message={fieldErrors.username} />
-            </div>
-            <label className="block text-sm font-medium">
-              Notes (optional)
-              <textarea value={buyerNotes} onChange={(e) => setBuyerNotes(e.target.value)} rows={2} className={inputCls} />
-            </label>
+            )}
           </section>
         );
+      }
       case "address":
         return (
-          <section key={block.id} className={`${cardCls} space-y-4`} style={cardStyle}>
-            <h2 className="font-semibold">Shipping address</h2>
+          <section key={block.id} className={`${wrapCls} space-y-4`} style={wrapStyle}>
+            {!grouped && <h2 className="font-semibold">Shipping address</h2>}
             {shippingOptions.length > 0 && (
               <div className="space-y-2" data-err="shipping">
-                <p className="text-sm font-medium">Shipping method <span className="text-red-600">*</span></p>
+                <p className="text-sm font-medium">Shipping method {shippingRequired && <span className="text-red-600">*</span>}</p>
                 {shippingOptions.map((s) => (
                   <label key={s.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3 py-2 text-sm">
                     <span className="flex items-center gap-2">
@@ -1524,16 +1768,18 @@ export default function PublicOrderForm({
               </div>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
-              {ADDRESS_FIELDS.map((f) => (
+              {ADDRESS_FIELDS.map((f) => {
+                const fieldRequired = addressFieldRequired(block, f.key as AddressFieldKey);
+                return (
                 <div
                   key={f.key}
                   data-err={`address.${f.key}`}
                   className={f.key === "line1" || f.key === "name" ? "sm:col-span-2" : ""}
                 >
                   <label className="block text-sm font-medium">
-                    {f.label}
-                    {f.required && <span className="text-red-600"> *</span>}
-                    {f.key === "state" ? (
+                    {f.key === "line2" && fieldRequired ? "Apt / suite" : f.label}
+                    {fieldRequired && <span className="text-red-600"> *</span>}
+                    {f.key === "state" && !block.international ? (
                       <select
                         value={address[f.key] ?? ""}
                         name={f.fieldName}
@@ -1567,15 +1813,22 @@ export default function PublicOrderForm({
                   </label>
                   <FieldError message={fieldErrors[`address.${f.key}`]} />
                 </div>
-              ))}
+                );
+              })}
             </div>
+            {notesPlacement === "address" && (
+              <label className="block text-sm font-medium">
+                Order Notes
+                <textarea value={buyerNotes} onChange={(e) => setBuyerNotes(e.target.value)} rows={2} className={inputCls} />
+              </label>
+            )}
           </section>
         );
       case "payment_instructions":
         if (!block.text && methods.length === 0) return null;
         return (
-          <section key={block.id} className={cardCls} style={cardStyle}>
-            <h2 className="font-semibold">How to pay</h2>
+          <section key={block.id} className={wrapCls} style={wrapStyle}>
+            {!grouped && <h2 className="font-semibold">How to pay</h2>}
             {block.text && (
               <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
             )}
@@ -1616,10 +1869,12 @@ export default function PublicOrderForm({
             ? `Upload a screenshot of your ${selectedMethod.label} confirmation.`
             : block.instructions || "Upload a screenshot or receipt of your payment.";
         return (
-          <section key={block.id} className={cardCls} style={cardStyle} data-err="payment_proof">
-            <h2 className="font-semibold">
-              Payment proof {proofRequired && <span className="text-red-600">*</span>}
-            </h2>
+          <section key={block.id} className={wrapCls} style={wrapStyle} data-err="payment_proof">
+            {!grouped && (
+              <h2 className="font-semibold">
+                Payment proof {proofRequired && <span className="text-red-600">*</span>}
+              </h2>
+            )}
             <p className="mt-1 text-sm text-neutral-600">{proofCopy}</p>
             <ProofUpload
               fileName={proofName}
@@ -1637,8 +1892,11 @@ export default function PublicOrderForm({
       }
       case "coupon":
         return (
-          <section key={block.id} className={cardCls} style={cardStyle}>
-            <h2 className="font-semibold">Coupon code</h2>
+          <section key={block.id} className={wrapCls} style={wrapStyle}>
+            {!grouped && <h2 className="font-semibold">Coupon code</h2>}
+            {block.text && (
+              <p className="mt-1 whitespace-pre-wrap text-sm text-neutral-600">{block.text}</p>
+            )}
             <div className="mt-2 flex gap-2">
               <input
                 value={couponInput}
@@ -1683,14 +1941,14 @@ export default function PublicOrderForm({
               </div>
             )}
             {appliedCoupons.length > 0 && !couponsCurrent && (
-              <p className="mt-1 text-xs text-amber-700">Your cart changed. Apply a code again to refresh the discounts.</p>
+              <p className="mt-1 text-xs text-amber-700">Your cart changed. Your coupons are being re-checked.</p>
             )}
           </section>
         );
       case "confirmation": {
         const checked = answers[block.id] === "yes";
         return (
-          <section key={block.id} className={cardCls} style={{ ...cardStyle, ...blockStyleCss(block.style) }} data-err={block.id}>
+          <section key={block.id} className={wrapCls} style={wrapStyle} data-err={block.id}>
             <label className="flex cursor-pointer items-start gap-3 text-sm">
               <input
                 type="checkbox"
@@ -1711,7 +1969,7 @@ export default function PublicOrderForm({
       case "text_panel":
         if (!block.text && !block.heading) return null;
         return (
-          <section key={block.id} className={cardCls} style={{ ...cardStyle, ...blockStyleCss(block.style) }}>
+          <section key={block.id} className={wrapCls} style={wrapStyle}>
             {block.heading && <h2 className="font-semibold">{block.heading}</h2>}
             {block.text && (
               <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
@@ -1720,7 +1978,7 @@ export default function PublicOrderForm({
         );
       case "countdown":
         return (
-          <section key={block.id} className={cardCls} style={{ ...cardStyle, ...blockStyleCss(block.style) }}>
+          <section key={block.id} className={wrapCls} style={wrapStyle}>
             <CountdownBlock
               title={block.heading}
               text={block.text}
@@ -1744,7 +2002,7 @@ export default function PublicOrderForm({
         return <ImageSection key={block.id} block={block} />;
       case "section":
         return (
-          <SectionHeader key={block.id} block={block} cardCls={cardCls} cardStyle={cardStyle} />
+          <SectionHeader key={block.id} block={block} cardCls={wrapCls} cardStyle={wrapStyle} />
         );
       case "agreement":
         return (
@@ -1757,13 +2015,17 @@ export default function PublicOrderForm({
               setAnswers((a) => agreementToggleAnswers(block, a, itemId, checked));
             }}
             accent={accent}
-            cardCls={cardCls}
-            cardStyle={cardStyle}
+            cardCls={wrapCls}
+            cardStyle={wrapStyle}
             error={fieldErrors[block.id]}
           />
         );
       default:
-        return (
+        // Field blocks style themselves inside renderFieldBlock, so
+        // the wrapper carries only the card (or nothing, grouped).
+        return grouped ? (
+          <div key={block.id}>{renderFieldBlock(block)}</div>
+        ) : (
           <section key={block.id} className={cardCls} style={cardStyle}>
             {renderFieldBlock(block)}
           </section>
@@ -1771,12 +2033,34 @@ export default function PublicOrderForm({
     }
   }
 
+  /**
+   * Render one page's visible blocks, wrapping merge groups (runs of
+   * consecutive blocks sharing a group_id) in ONE container with the
+   * group name as its only heading (audit effect row 6).
+   */
+  function renderPageBlocks(pageBlocks: Block[]) {
+    const visible = pageBlocks.filter((b) => visibleIds.has(b.id));
+    return groupRuns(visible).map((run) => {
+      if (run.groupId && run.blocks.length > 1) {
+        return (
+          <div key={run.groupId} className={`${cardCls} space-y-5`} style={cardStyle}>
+            {run.blocks[0].group_name && (
+              <h2 className="font-semibold">{run.blocks[0].group_name}</h2>
+            )}
+            {run.blocks.map((b) => renderBlock(b, true))}
+          </div>
+        );
+      }
+      return run.blocks.map((b) => renderBlock(b));
+    });
+  }
+
   const headerBlock = form.blocks.find((b) => b.type === "form_header");
 
   const coverImage = headerBlock?.image_url || theme.header_image_url;
 
   const orderForm = (
-    <form onSubmit={onSubmit} className="space-y-5" ref={formTopRef}>
+    <form onSubmit={onSubmit} className="flex flex-col" style={{ gap: theme.section_spacing ?? 20 }} ref={formTopRef}>
       <input
         type="text"
         name="website"
@@ -1814,7 +2098,7 @@ export default function PublicOrderForm({
 
       {/* Add Page: only the current page's blocks render. Without page
           breaks there is one page holding every block, as before. */}
-      {pages[page].map((block) => (visibleIds.has(block.id) ? renderBlock(block) : null))}
+      {renderPageBlocks(pages[page])}
 
       {paginated && !isLastPage && (
         <div className="rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
@@ -2236,7 +2520,7 @@ function ProductCard({
                 {product.label}
               </span>
             )}
-            <ProductTagBadges product={product} accent={accent} />
+            <ProductTagBadges product={product} accent={accent} show={display.show_tags} />
             {selected && (
               <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 align-middle text-[11px] font-semibold text-white">
                 ✓ In your order

@@ -3,7 +3,7 @@ import Storefront from "@/components/Storefront";
 import type { CheckoutPrefill } from "@/lib/saved-info";
 import { backgroundCss, FONT_STACKS, isDarkBackground, isManifestTheme, MANIFEST } from "@/lib/themes";
 import { ManifestTitle } from "@/components/Manifest";
-import { productLayout, type BoothForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
+import { productLayout, productSoldOut, type BoothForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
 
 /**
  * The public page composition, shared by the live page (/f/[slug]) and the
@@ -42,10 +42,13 @@ export function PublicShell({
   const imageBg = theme.background.kind === "image";
   const manifest = isManifestTheme(theme);
 
+  const visibleProducts = form.settings?.hide_sold_out
+    ? products.filter((p) => !productSoldOut(p))
+    : products;
   const modeContent = storefront ? (
     <Storefront
       form={{ ...form, theme }}
-      products={products}
+      products={visibleProducts}
       shippingOptions={shippingOptions}
       promotions={promotions}
       preview={preview}
@@ -68,7 +71,7 @@ export function PublicShell({
         ))}
       <PublicOrderForm
         form={form}
-        products={products}
+        products={visibleProducts}
         shippingOptions={shippingOptions}
         promotions={promotions}
         preview={preview}
@@ -77,13 +80,42 @@ export function PublicShell({
     </>
   );
 
+  // Background sub-tab treatments (builder rebuild): only when the
+  // seller set one does the image render as a treated layer (blur /
+  // image opacity / color overlay); otherwise the page background is
+  // exactly the themed CSS it has always been.
+  const customBg =
+    imageBg &&
+    (theme.bg_blur != null || theme.bg_image_opacity != null || theme.bg_overlay_opacity != null);
   const mainProps = {
-    className: `min-h-screen ${dark ? "text-neutral-100" : "text-neutral-900"}`,
+    className: `relative min-h-screen ${dark ? "text-neutral-100" : "text-neutral-900"}`,
     style: {
-      background: backgroundCss(theme),
+      background: customBg ? "#111111" : backgroundCss(theme),
       fontFamily: FONT_STACKS[theme.font] ?? FONT_STACKS.sans,
+      ...(theme.text_color ? { color: theme.text_color } : {}),
     },
   };
+  const bgLayer = customBg ? (
+    <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={theme.background.value}
+        alt=""
+        className="h-full w-full object-cover"
+        style={{
+          filter: theme.bg_blur ? `blur(${theme.bg_blur}px)` : undefined,
+          opacity: theme.bg_image_opacity != null ? theme.bg_image_opacity / 100 : undefined,
+        }}
+      />
+      <div
+        className="absolute inset-0"
+        style={{
+          backgroundColor: theme.bg_overlay_color ?? "#ffffff",
+          opacity: (theme.bg_overlay_opacity ?? 0) / 100,
+        }}
+      />
+    </div>
+  ) : null;
 
   if (!imageBg) {
     return (
@@ -95,7 +127,12 @@ export function PublicShell({
         {storefront ? (
           <div className="mx-auto w-full max-w-5xl px-4 py-8">{modeContent}</div>
         ) : (
-          <div className="mx-auto w-full max-w-xl px-4 py-8">{modeContent}</div>
+          <div
+            className="mx-auto w-full px-4 py-8"
+            style={{ maxWidth: theme.form_width ?? 576 }}
+          >
+            {modeContent}
+          </div>
         )}
       </main>
     );
@@ -103,15 +140,16 @@ export function PublicShell({
 
   return (
     <main {...mainProps}>
+      {bgLayer}
       <div
-        className={`mx-auto w-full px-3 py-6 sm:px-4 sm:py-12 ${
+        className={`relative mx-auto w-full px-3 py-6 sm:px-4 sm:py-12 ${
           storefront ? "max-w-6xl" : "max-w-3xl"
         }`}
       >
         <div
           className="overflow-hidden rounded-[24px] text-neutral-900 shadow-[0_24px_70px_rgba(0,0,0,0.50)]"
           style={{
-            backgroundColor: manifest ? MANIFEST.paper : "#ffffff",
+            backgroundColor: manifest ? MANIFEST.paper : (theme.surface_color ?? "#ffffff"),
             ...(manifest ? { border: `2px solid ${MANIFEST.ink}` } : {}),
           }}
         >
@@ -122,7 +160,10 @@ export function PublicShell({
             // eslint-disable-next-line @next/next/no-img-element
             <img src={theme.header_image_url} alt="" className="h-40 w-full object-cover sm:h-56" />
           )}
-          <div className={storefront ? "px-4 py-8 sm:px-8" : "mx-auto w-full max-w-xl px-4 py-8"}>
+          <div
+            className={storefront ? "px-4 py-8 sm:px-8" : "mx-auto w-full px-4 py-8"}
+            style={storefront ? undefined : { maxWidth: theme.form_width ?? 576 }}
+          >
             {modeContent}
           </div>
         </div>

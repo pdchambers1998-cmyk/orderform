@@ -125,7 +125,7 @@ export default async function PurchaseDetailPage({
     .map((o) => ({ id: o.id, name: o.name, price_cents: o.price_cents }));
 
   const history = parseEditHistory(s.edit_history);
-  const editable = buyerCanEditOrder(s);
+  const editable = buyerCanEditOrder(s) && form.settings?.buyer_edits !== false;
 
   return (
     <div className="space-y-6">
@@ -145,7 +145,7 @@ export default async function PurchaseDetailPage({
           </span>
         </div>
         <p className="mt-1 text-sm text-neutral-600">
-          Placed as {s.buyer_name}
+          {`Placed as ${s.buyer_name}`}
           {s.buyer_contact ? ` · ${s.buyer_contact}` : ""} · {form.title} ·
           Sold by {sellerLabel} ·{" "}
           {new Date(s.created_at).toLocaleString("en-US", {

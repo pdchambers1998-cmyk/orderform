@@ -23,6 +23,7 @@ import {
   lowStockCount,
   productImages,
   resolveProductDisplay,
+  sortProductsTagsFirst,
   storeLayout,
   unitPriceFor,
   variantBasePrice,
@@ -164,7 +165,7 @@ export default function Storefront({
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return products.filter((p) => {
+    return sortProductsTagsFirst(products.filter((p) => {
       if (category && (p.category?.trim() || "") !== category) return false;
       if (!q) return true;
       return (
@@ -172,8 +173,8 @@ export default function Storefront({
         (p.description ?? "").toLowerCase().includes(q) ||
         (p.category ?? "").toLowerCase().includes(q)
       );
-    });
-  }, [products, category, query]);
+    }), display.tags_first);
+  }, [products, category, query, display.tags_first]);
 
   function setLine(product: Product, variantId: string | null, quantity: number) {
     const key = `${product.id}:${variantId ?? "base"}`;
@@ -739,7 +740,7 @@ function StoreCard({
                 {product.label}
               </span>
             )}
-            <ProductTagBadges product={product} accent={accent} />
+            <ProductTagBadges product={product} accent={accent} show={display.show_tags} />
           </h3>
           {product.category?.trim() && (
             <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-neutral-400">
@@ -910,7 +911,7 @@ function StoreListCard({
                 {product.label}
               </span>
             )}
-            <ProductTagBadges product={product} accent={accent} />
+            <ProductTagBadges product={product} accent={accent} show={display.show_tags} />
           </h3>
           {product.category?.trim() && (
             <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-neutral-400">
@@ -1081,7 +1082,7 @@ function ProductDetail({
                   {product.label}
                 </span>
               )}
-              <ProductTagBadges product={product} accent={accent} />
+              <ProductTagBadges product={product} accent={accent} show={display.show_tags} />
             </h2>
             <button
               type="button"

@@ -55,6 +55,14 @@ export async function POST(
     return NextResponse.json({ error: "Order not found." }, { status: 404 });
   }
   const { submission } = claimed;
+  // Settings > Order Edits (builder rebuild): the booth can turn
+  // buyer editing off entirely.
+  if (claimed.form.settings?.buyer_edits === false) {
+    return NextResponse.json(
+      { error: "The seller has turned off order editing for this booth." },
+      { status: 403 },
+    );
+  }
   if (!buyerCanEditOrder(submission)) {
     return NextResponse.json(
       {

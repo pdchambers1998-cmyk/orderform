@@ -522,6 +522,51 @@ export interface Block {
   heading?: string;
   subheading?: string;
   image_url?: string;
+  // form_header (builder rebuild, reference §3): display size/alignment
+  // for the header text, and an optional logo shown above the title.
+  // Absent = today's rendering (large, left, no logo).
+  header_size?: "small" | "medium" | "large";
+  header_align?: "left" | "center" | "right";
+  show_logo?: boolean;
+  logo_url?: string;
+  // merge groups (builder rebuild, reference §4): consecutive blocks
+  // sharing a group_id render inside ONE container on the public form,
+  // with non-anchor members' body headings suppressed. group_name lives
+  // on the group's first member (the anchor) only.
+  group_id?: string | null;
+  group_name?: string;
+  // customer_info completeness (builder rebuild, reference §3 Name &
+  // Email panel): which identity fields the block shows. Absent = shown
+  // (today's behavior). The contact field is governed by show_email
+  // (it is the block's email/contact field). Display name has no column
+  // of its own: it rides the answers record under
+  // `${block.id}__display_name` (see the submit route).
+  show_full_name?: boolean;
+  show_email?: boolean;
+  confirm_email?: boolean;
+  show_display_name?: boolean;
+  show_username?: boolean;
+  // address field requirements (builder rebuild, reference §3 Address
+  // panel): per-field required flags keyed by the renderers' address
+  // field keys (line1 = Street, line2 = Apt/Unit, city, state, postal =
+  // ZIP). Absent = the field's built-in default (line2/state optional,
+  // the rest required). Only consulted while the block itself is
+  // required; block.required === false makes the whole address optional.
+  address_required_fields?: {
+    line1?: boolean;
+    line2?: boolean;
+    city?: boolean;
+    state?: boolean;
+    postal?: boolean;
+  };
+  /** Address: show the order-notes field with the address (default: it rides in customer_info). */
+  show_order_notes?: boolean;
+  /** Address: accept international addresses (state/province free text, country kept). */
+  international?: boolean;
+  // payment_proof (builder rebuild, reference §3/§6): when on, the
+  // seller's order page offers one-click "Verify proof & mark Paid"
+  // on the proof section, which flips the order to Paid.
+  auto_mark_paid?: boolean;
   // payment_instructions
   text?: string;
   methods?: PaymentMethod[]; // structured payment methods (item 1)
@@ -597,6 +642,21 @@ export interface FormTheme {
    * shadows) on top of the plain color/font theme. Absent = no treatments.
    */
   signature?: string;
+  // Appearance tab (builder rebuild, reference §6). All optional;
+  // absent = today's rendering.
+  /** Card/surface color for the floating form card on image backgrounds. */
+  surface_color?: string;
+  /** Page text color override (the shell's inherited text color). */
+  text_color?: string;
+  /** Content column max width in px (list layout); absent = 576 (max-w-xl). */
+  form_width?: number;
+  /** Vertical spacing between form sections in px; absent = the renderer's default rhythm. */
+  section_spacing?: number;
+  /** Image-background treatment (Background sub-tab): white overlay color + strength, blur, image opacity. */
+  bg_overlay_color?: string;
+  bg_overlay_opacity?: number; // 0-100
+  bg_blur?: number; // px
+  bg_image_opacity?: number; // 0-100
 }
 
 export const DEFAULT_THEME: FormTheme = {
@@ -705,6 +765,10 @@ export interface ProductDisplaySettings {
   /** Buyer Low Stock Display: "Shows 'X left' when stock is at or below this number. Use 0 to hide it." Null/absent = legacy (always show the count). */
   low_stock_threshold?: number | null;
   quantity_style?: QuantityInputStyle;
+  /** Tags tab (builder rebuild): show tag badges on products. Absent = shown. */
+  show_tags?: boolean;
+  /** Tags tab: products carrying this tag label sort first on public pages. Absent = catalog order. */
+  tags_first?: string;
 }
 
 export interface ResolvedProductDisplay {
@@ -712,6 +776,8 @@ export interface ResolvedProductDisplay {
   image_size: ProductImageSize | null;
   low_stock_threshold: number | null;
   quantity_style: QuantityInputStyle;
+  show_tags: boolean;
+  tags_first: string | null;
 }
 
 export function resolveProductDisplay(
@@ -726,7 +792,29 @@ export function resolveProductDisplay(
     low_stock_threshold:
       typeof d?.low_stock_threshold === "number" ? d.low_stock_threshold : null,
     quantity_style: d?.quantity_style === "dropdown" ? "dropdown" : "number",
+    show_tags: d?.show_tags !== false,
+    tags_first:
+      typeof d?.tags_first === "string" && d.tags_first.trim() ? d.tags_first.trim() : null,
   };
+}
+
+/**
+ * Order a product list for public display honoring the Tags tab's
+ * "products with this tag show first" (builder rebuild). A stable
+ * partition: tagged products keep their relative catalog order, as do
+ * the rest. No tag configured = the input order, untouched.
+ */
+export function sortProductsTagsFirst<T extends Product>(
+  products: T[],
+  tagsFirst: string | null | undefined,
+): T[] {
+  if (!tagsFirst) return products;
+  const tagged: T[] = [];
+  const rest: T[] = [];
+  for (const p of products) {
+    (productTags(p).includes(tagsFirst) ? tagged : rest).push(p);
+  }
+  return [...tagged, ...rest];
 }
 
 /**
@@ -768,6 +856,10 @@ export interface FormSettings {
   allow_multiple_coupons?: boolean; // buyers may stack up to 5 codes (P0-6); absent/false = a new code replaces the current one
   request_payment_later?: boolean; // "Let buyers place orders now and request payment later." (P0-7); absent/false = payment confirmation is due at checkout per each method's rules
   product_display?: ProductDisplaySettings; // Display tab (P1-10); absent = legacy defaults
+  shipping_required?: boolean; // Products > Shipping tab (builder rebuild): buyers must pick a shipping method when options exist; absent = required
+  buyer_confirmation_email?: boolean; // Settings > Confirmation Email (builder rebuild): send the buyer a confirmation email on order; absent = sent
+  buyer_edits?: boolean; // Settings > Order Edits (builder rebuild): buyers may edit a Received order from My Purchases; absent = allowed
+  hide_sold_out?: boolean; // Appearance (builder rebuild): hide sold-out products from public catalogs; absent = shown with their sold-out state
 }
 
 export const DEFAULT_SETTINGS: FormSettings = {
@@ -906,6 +998,20 @@ export function variantStock(v: ProductVariant): number | null {
 export function variantOutOfStock(v: ProductVariant): boolean {
   const stock = variantStock(v);
   return stock != null && stock <= 0;
+}
+
+/**
+ * Whether a whole product is sold out (Appearance > Hide sold out,
+ * builder rebuild): with published variants, every published variant
+ * is out of stock; without variants, the product's own tracked stock
+ * is at zero. Untracked stock is never sold out. The cards keep
+ * showing the sold-out state either way; this only drives the
+ * optional catalog filter.
+ */
+export function productSoldOut(p: Product): boolean {
+  const variants = (p.variants ?? []).filter(variantPublished);
+  if (variants.length > 0) return variants.every((v) => variantOutOfStock(v));
+  return p.stock_quantity != null && p.stock_quantity <= 0;
 }
 
 /**

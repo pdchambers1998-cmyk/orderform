@@ -541,6 +541,615 @@ const BLOCK_LABELS: Record<BlockType, string> = {
   page_break: "Page Break (Add Page)",
 };
 
+
+/**
+ * The full per-block editor (fields, style panel, conditions) for one
+ * block, extracted from BlocksEditor so the rebuilt builder's
+ * properties panels compose the exact same editors. Style and
+ * conditional-logic sections ride at the bottom, as before.
+ */
+export function BlockEditorFields({
+  block,
+  blocks,
+  update,
+  userId,
+  onError,
+  savedPayments,
+  onSavePaymentToAccount,
+  uploadImage,
+}: {
+  block: Block;
+  blocks: Block[];
+  update: (id: string, patch: Partial<Block>) => void;
+  userId?: string;
+  onError?: (msg: string) => void;
+  savedPayments?: PaymentMethod[];
+  onSavePaymentToAccount?: (m: PaymentMethod) => void;
+  uploadImage: (file: File, apply: (url: string) => void) => void;
+}) {
+  const uploadBlockImage = uploadImage;
+  return (
+<>
+      {block.type === "form_header" && (
+        <div className="mt-3 grid gap-3">
+          <label className={labelCls}>
+            Heading (blank = form title)
+            <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} />
+          </label>
+          <label className={labelCls}>
+            Subheading
+            <input value={block.subheading ?? ""} onChange={(e) => update(block.id, { subheading: e.target.value })} className={inputCls} />
+          </label>
+          <label className={labelCls}>
+            Header image URL
+            <input value={block.image_url ?? ""} onChange={(e) => update(block.id, { image_url: e.target.value })} className={inputCls} placeholder="https://..." />
+          </label>
+        </div>
+      )}
+
+      {block.type === "payment_instructions" && (
+        <div className="mt-3 grid gap-3">
+          <label className={labelCls}>
+            Instructions (free text, shown above any payment methods below)
+            <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={3} className={inputCls} placeholder="Pay within 24 hours of ordering..." />
+          </label>
+          <PaymentMethodsEditor
+            methods={block.methods ?? []}
+            onChange={(methods) => update(block.id, { methods })}
+            userId={userId}
+            onError={onError}
+            savedMethods={savedPayments}
+            onImportSaved={(s) =>
+              update(block.id, {
+                methods: [...(block.methods ?? []), copyPaymentMethodForForm(s)],
+              })
+            }
+            onSaveToAccount={onSavePaymentToAccount}
+          />
+        </div>
+      )}
+
+      {block.type === "confirmation" && (
+        <div className="mt-3 grid gap-3">
+          <label className={labelCls}>
+            Short label (used in error messages and the orders dashboard)
+            <input value={block.label ?? ""} onChange={(e) => update(block.id, { label: e.target.value })} className={inputCls} placeholder="e.g. Research use agreement" />
+          </label>
+          <label className={labelCls}>
+            Confirmation text (shown next to the checkbox)
+            <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={3} className={inputCls} placeholder="I confirm these products are for laboratory research use only..." />
+          </label>
+          <p className="text-xs text-neutral-500">
+            Always required: the order cannot be submitted until the buyer checks the box.
+            The error reads &quot;Please confirm: &lt;short label&gt;&quot;.
+          </p>
+        </div>
+      )}
+
+      {block.type === "text_panel" && (
+        <div className="mt-3 grid gap-3">
+          <label className={labelCls}>
+            Heading (optional)
+            <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Ordering instructions" />
+          </label>
+          <label className={labelCls}>
+            Panel text (read-only for buyers)
+            <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={4} className={inputCls} placeholder="Order by Friday. Payment is due within 24 hours..." />
+          </label>
+        </div>
+      )}
+
+      {block.type === "countdown" && (
+        <div className="mt-3 grid gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className={labelCls}>
+              Title
+              <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Sale ends in" />
+            </label>
+            <label className={labelCls}>
+              Text
+              <input value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} className={inputCls} placeholder="Order before the timer runs out" />
+            </label>
+            <label className={labelCls}>
+              Target date
+              <input type="date" value={block.target_date ?? ""} onChange={(e) => update(block.id, { target_date: e.target.value })} className={inputCls} />
+            </label>
+            <label className={labelCls}>
+              Target time
+              <input type="time" value={block.target_time ?? ""} onChange={(e) => update(block.id, { target_time: e.target.value })} className={inputCls} />
+            </label>
+            <label className={labelCls}>
+              Time zone
+              <select value={block.target_tz ?? "CT"} onChange={(e) => update(block.id, { target_tz: e.target.value })} className={inputCls}>
+                {COUNTDOWN_TIMEZONES.map((tz) => (
+                  <option key={tz.value} value={tz.value}>{tz.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+            <CountdownBlock
+              title={block.heading || undefined}
+              text={block.text || undefined}
+              targetMs={countdownTargetMs(block.target_date, block.target_time, block.target_tz)}
+            />
+          </div>
+          <p className="text-xs text-neutral-500">
+            Buyers see four boxes (Days / Hours / Minutes / Seconds) counting down to the
+            target in the chosen time zone. With no complete target set, the block shows
+            &quot;Set a target date and time in the builder.&quot;
+          </p>
+        </div>
+      )}
+
+      {block.type === "heading" && (
+        <div className="mt-3 grid gap-3">
+          <label className={labelCls}>
+            Heading text
+            <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Almost done" />
+          </label>
+          <label className={labelCls}>
+            Smaller text under it (optional)
+            <input value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} className={inputCls} />
+          </label>
+          <p className="text-xs text-neutral-500">Display only. Use the Style panel below to size, color, and align it.</p>
+        </div>
+      )}
+
+      {block.type === "hyperlink" && (
+        <div className="mt-3 grid gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className={labelCls}>
+              Link text
+              <input value={block.link_text ?? ""} onChange={(e) => update(block.id, { link_text: e.target.value })} className={inputCls} placeholder="Read the FAQ" />
+            </label>
+            <label className={labelCls}>
+              Presentation
+              <select value={block.link_style ?? "link"} onChange={(e) => update(block.id, { link_style: e.target.value as Block["link_style"] })} className={inputCls}>
+                <option value="link">Text link</option>
+                <option value="button">Button</option>
+              </select>
+            </label>
+          </div>
+          <label className={labelCls}>
+            URL
+            <input value={block.link_url ?? ""} onChange={(e) => update(block.id, { link_url: e.target.value })} className={inputCls} placeholder="https://..." />
+            <span className="mt-1 block text-xs font-normal text-neutral-500">Opens in a new tab when buyers click it.</span>
+          </label>
+        </div>
+      )}
+
+      {block.type === "divider" && (
+        <p className="mt-2 text-sm text-neutral-500">A horizontal line that separates the blocks above and below it. Nothing to set.</p>
+      )}
+
+      {block.type === "image" && (
+        <div className="mt-3 grid gap-3">
+          <label className={labelCls}>
+            Image URL
+            <input value={block.image_url ?? ""} onChange={(e) => update(block.id, { image_url: e.target.value })} className={inputCls} placeholder="https://..." />
+          </label>
+          {userId && (
+            <div>
+              <label className="inline-block cursor-pointer rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium hover:bg-neutral-50">
+                Upload image
+                <input
+                  type="file" accept="image/*" className="hidden"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadBlockImage(f, (url) => update(block.id, { image_url: url })); e.target.value = ""; }}
+                />
+              </label>
+              {block.image_url && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={block.image_url} alt="" className="mt-2 h-20 w-auto rounded border border-neutral-200 object-cover" />
+              )}
+            </div>
+          )}
+          <label className={labelCls}>
+            Alt text (for screen readers)
+            <input value={block.alt_text ?? ""} onChange={(e) => update(block.id, { alt_text: e.target.value })} className={inputCls} placeholder="What the image shows" />
+          </label>
+        </div>
+      )}
+
+      {block.type === "section" && (
+        <div className="mt-3 grid gap-3">
+          <label className={labelCls}>
+            Section title
+            <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Your details" />
+          </label>
+          <label className={labelCls}>
+            Description (optional)
+            <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={2} className={inputCls} />
+          </label>
+          <p className="text-xs text-neutral-500">
+            A titled header that marks where a group of blocks starts. (The reference audit never opened this block&apos;s own settings, so title, description, and the Style panel are all it carries.)
+          </p>
+        </div>
+      )}
+
+      {block.type === "agreement" && (
+        <div className="mt-3 grid gap-3">
+          <label className={labelCls}>
+            Short label (used in error messages and the orders dashboard)
+            <input value={block.label ?? ""} onChange={(e) => update(block.id, { label: e.target.value })} className={inputCls} placeholder="e.g. Terms of sale" />
+          </label>
+          <label className={labelCls}>
+            Heading (shown above the items)
+            <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Please review and agree" />
+          </label>
+          <div>
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium">Items</p>
+              <button
+                type="button"
+                onClick={() => update(block.id, { agreement_items: [...(block.agreement_items ?? []), { id: uid(), text: "" }] })}
+                className="text-sm font-medium text-emerald-700 underline"
+              >
+                Add item
+              </button>
+            </div>
+            <div className="mt-2 space-y-2">
+              {(block.agreement_items ?? []).map((item, itemIdx) => (
+                <div key={item.id} className="flex items-start gap-2">
+                  <div className="flex-1">
+                    <textarea
+                      value={item.text}
+                      onChange={(e) => update(block.id, { agreement_items: (block.agreement_items ?? []).map((it, j) => (j === itemIdx ? { ...it, text: e.target.value } : it)) })}
+                      rows={2}
+                      className={inputCls}
+                      placeholder="I agree that..."
+                    />
+                    <label className="mt-1 flex items-center gap-2 text-xs font-medium text-neutral-600">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.required)}
+                        onChange={(e) => update(block.id, { agreement_items: (block.agreement_items ?? []).map((it, j) => (j === itemIdx ? { ...it, required: e.target.checked } : it)) })}
+                        className="h-4 w-4"
+                      />
+                      Required: the order cannot be submitted until this is checked
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => update(block.id, { agreement_items: (block.agreement_items ?? []).filter((_, j) => j !== itemIdx) })}
+                    className="px-1 pt-2 text-sm font-medium text-red-600"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              {(block.agreement_items ?? []).length === 0 && (
+                <p className="text-xs text-neutral-500">No items yet. Add the statements buyers must agree to.</p>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-neutral-500">
+              Every item is its own checkbox, recorded separately on the order. Only items you mark Required block the order; unmarked items are optional opt-ins (a mailing-list signup, say) the buyer may leave unchecked. For a single all-in-one consent, the Confirmation block still works as before.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {block.type === "page_break" && (
+        <p className="mt-2 text-sm text-neutral-500">
+          Everything below this break lands on the next page. Buyers move with Next / Previous, each page validates before they can advance, and the last page places the order. A page whose blocks are all hidden by conditions is skipped. Storefront checkout ignores page breaks.
+        </p>
+      )}
+
+      {block.type === "payment_proof" && (
+        <div className="mt-3 grid gap-3">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={Boolean(block.required)} onChange={(e) => update(block.id, { required: e.target.checked })} className="h-4 w-4" />
+            Buyer must upload proof before ordering
+          </label>
+          <label className={labelCls}>
+            Instructions
+            <input value={block.instructions ?? ""} onChange={(e) => update(block.id, { instructions: e.target.value })} className={inputCls} placeholder="Upload a screenshot of your payment" />
+          </label>
+        </div>
+      )}
+
+      {(FIELD_BLOCK_TYPES as string[]).includes(block.type) && (
+        <div className="mt-3 grid gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              value={block.label ?? ""}
+              onChange={(e) => update(block.id, { label: e.target.value })}
+              className={`${inputCls} flex-1`}
+              placeholder="Question label"
+            />
+            {block.type !== "hidden" && block.type !== "calculation" && (
+              <label className="flex items-center gap-1 text-sm">
+                <input type="checkbox" checked={Boolean(block.required)} onChange={(e) => update(block.id, { required: e.target.checked })} className="h-4 w-4" />
+                Required
+              </label>
+            )}
+          </div>
+          {(block.type === "dropdown" || block.type === "checkboxes" || block.type === "radio" || block.type === "multi_select" || block.type === "poll") && (
+            <label className={labelCls}>
+              Options (one per line)
+              <textarea
+                value={(block.options ?? []).join("\n")}
+                onChange={(e) => update(block.id, { options: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })}
+                rows={3}
+                className={inputCls}
+              />
+            </label>
+          )}
+          {block.type === "price" && (
+            <label className={labelCls}>
+              Preset amount (optional, buyer can change it)
+              <input
+                value={block.default_value ?? ""}
+                onChange={(e) => update(block.id, { default_value: e.target.value.replace(/[^0-9.]/g, "") })}
+                className={inputCls}
+                placeholder="0.00"
+                inputMode="decimal"
+              />
+              <span className="mt-1 block text-xs font-normal text-neutral-500">
+                Reference amount only - it never adds to the order total or Profit &amp; Loss.
+              </span>
+            </label>
+          )}
+          {block.type === "file_upload" && (
+            <p className="text-xs text-neutral-500">
+              Buyers upload one image or PDF (max 25MB). The file is stored privately and
+              appears as a link on the order. There are no type or size settings for this
+              field.
+            </p>
+          )}
+          {block.type === "rating" && (
+            <p className="text-xs text-neutral-500">
+              Buyers pick 1-5 stars. The pick is stored with the order like any other answer.
+            </p>
+          )}
+          {block.type === "multi_select" && (
+            <p className="text-xs text-neutral-500">
+              Multiple Choice: buyers tick any number of the choices above; the order records the list they picked.
+            </p>
+          )}
+          {block.type === "poll" && (
+            <p className="text-xs text-neutral-500">
+              Buyers pick one option; the pick is recorded on their order, and the Orders page shows simple per-option counts across orders.
+            </p>
+          )}
+          {(block.type === "date" || block.type === "time") && (
+            <label className={labelCls}>
+              Default {block.type === "date" ? "date" : "time"} (optional, buyer can change it)
+              <input
+                type={block.type}
+                value={block.default_value ?? ""}
+                onChange={(e) => update(block.id, { default_value: e.target.value })}
+                className={inputCls}
+              />
+            </label>
+          )}
+          {block.type === "slider" && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className={labelCls}>
+                Minimum
+                <input type="number" value={block.slider_min ?? ""} onChange={(e) => update(block.id, { slider_min: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} placeholder="0" />
+              </label>
+              <label className={labelCls}>
+                Maximum
+                <input type="number" value={block.slider_max ?? ""} onChange={(e) => update(block.id, { slider_max: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} placeholder="100" />
+              </label>
+              <label className={labelCls}>
+                Step
+                <input type="number" value={block.slider_step ?? ""} onChange={(e) => update(block.id, { slider_step: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} placeholder="1" />
+              </label>
+              <label className={labelCls}>
+                Start value
+                <input type="number" value={block.slider_start ?? ""} onChange={(e) => update(block.id, { slider_start: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} placeholder="Minimum" />
+              </label>
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={block.slider_show_value !== false} onChange={(e) => update(block.id, { slider_show_value: e.target.checked })} className="h-4 w-4" />
+                Show the current value next to the slider
+              </label>
+            </div>
+          )}
+          {block.type === "image_choice" && (
+            <div>
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-medium">Options</p>
+                <button
+                  type="button"
+                  onClick={() => update(block.id, { image_options: [...(block.image_options ?? []), { label: "", image_url: "" }] })}
+                  className="text-sm font-medium text-emerald-700 underline"
+                >
+                  Add option
+                </button>
+              </div>
+              <div className="mt-2 space-y-2">
+                {(block.image_options ?? []).map((opt, optIdx) => (
+                  <div key={optIdx} className="flex items-center gap-2">
+                    {opt.image_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={opt.image_url} alt="" className="h-10 w-10 shrink-0 rounded object-cover" />
+                    ) : (
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-neutral-100 text-lg">🖼️</span>
+                    )}
+                    <input
+                      value={opt.label}
+                      onChange={(e) => update(block.id, { image_options: (block.image_options ?? []).map((o, j) => (j === optIdx ? { ...o, label: e.target.value } : o)) })}
+                      className={inputCls}
+                      placeholder="Label (recorded on the order)"
+                    />
+                    <input
+                      value={opt.image_url}
+                      onChange={(e) => update(block.id, { image_options: (block.image_options ?? []).map((o, j) => (j === optIdx ? { ...o, image_url: e.target.value } : o)) })}
+                      className={inputCls}
+                      placeholder="Image URL"
+                    />
+                    {userId && (
+                      <label className="shrink-0 cursor-pointer rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:bg-neutral-100">
+                        Upload
+                        <input
+                          type="file" accept="image/*" className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void uploadBlockImage(f, (url) => update(block.id, { image_options: (block.image_options ?? []).map((o, j) => (j === optIdx ? { ...o, image_url: url } : o)) }));
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => update(block.id, { image_options: (block.image_options ?? []).filter((_, j) => j !== optIdx) })}
+                      className="shrink-0 px-1 text-sm font-medium text-red-600"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                {(block.image_options ?? []).length === 0 && (
+                  <p className="text-xs text-neutral-500">No options yet. Add one per choice; the label is what the order records.</p>
+                )}
+              </div>
+              <label className="mt-2 flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={Boolean(block.allow_multiple)} onChange={(e) => update(block.id, { allow_multiple: e.target.checked })} className="h-4 w-4" />
+                Allow multiple picks (off = buyers pick exactly one)
+              </label>
+            </div>
+          )}
+          {block.type === "hidden" && (
+            <div className="grid gap-3">
+              <label className={labelCls}>
+                Value (recorded on every order)
+                <input value={block.hidden_value ?? ""} onChange={(e) => update(block.id, { hidden_value: e.target.value })} className={inputCls} placeholder="e.g. holiday-drive" />
+              </label>
+              <label className={labelCls}>
+                URL parameter (optional)
+                <input value={block.url_param ?? ""} onChange={(e) => update(block.id, { url_param: e.target.value })} className={inputCls} placeholder="e.g. source" />
+                <span className="mt-1 block text-xs font-normal text-neutral-500">
+                  When the buyer&apos;s link carries this parameter (…?source=instagram), its value is recorded instead of the fixed value above. Buyers never see this field. The value is data for your records, not a secret.
+                </span>
+              </label>
+            </div>
+          )}
+          {block.type === "calculation" && (
+            <div className="grid gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className={labelCls}>
+                  Operation
+                  <select
+                    value={block.calculation?.operation ?? "sum"}
+                    onChange={(e) => update(block.id, { calculation: { operation: e.target.value as NonNullable<Block["calculation"]>["operation"], source_ids: block.calculation?.source_ids ?? [], display: block.calculation?.display ?? "number" } })}
+                    className={inputCls}
+                  >
+                    <option value="sum">Sum of the sources</option>
+                    <option value="average">Average of the sources</option>
+                    <option value="product">Product of the sources</option>
+                    <option value="difference">Difference (first minus second)</option>
+                  </select>
+                </label>
+                <label className={labelCls}>
+                  Display as
+                  <select
+                    value={block.calculation?.display ?? "number"}
+                    onChange={(e) => update(block.id, { calculation: { operation: block.calculation?.operation ?? "sum", source_ids: block.calculation?.source_ids ?? [], display: e.target.value as NonNullable<Block["calculation"]>["display"] } })}
+                    className={inputCls}
+                  >
+                    <option value="number">Number</option>
+                    <option value="currency">Currency</option>
+                    <option value="percent">Percent</option>
+                  </select>
+                </label>
+              </div>
+              <div>
+                <p className="text-sm font-medium">Sources</p>
+                <div className="mt-1.5 space-y-1">
+                  {blocks.filter((b) => b.id !== block.id && isCalculationSource(b)).map((source) => {
+                    const picked = (block.calculation?.source_ids ?? []).includes(source.id);
+                    return (
+                      <label key={source.id} className="flex items-center gap-2 text-sm font-normal">
+                        <input
+                          type="checkbox"
+                          checked={picked}
+                          onChange={(e) => {
+                            const current = block.calculation?.source_ids ?? [];
+                            update(block.id, {
+                              calculation: {
+                                operation: block.calculation?.operation ?? "sum",
+                                display: block.calculation?.display ?? "number",
+                                source_ids: e.target.checked ? [...current, source.id] : current.filter((id) => id !== source.id),
+                              },
+                            });
+                          }}
+                          className="h-4 w-4"
+                        />
+                        {source.label?.trim() || BLOCK_LABELS[source.type]}
+                      </label>
+                    );
+                  })}
+                  {blocks.filter((b) => b.id !== block.id && isCalculationSource(b)).length === 0 && (
+                    <p className="text-xs text-neutral-500">No numeric fields yet. Add a Number, Slider, Price, or Rating field first.</p>
+                  )}
+                </div>
+              </div>
+              <p className="rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-600">
+                {calculationFormulaText(block, blocks, (b) => b.label?.trim() || BLOCK_LABELS[b.type])}
+                <span className="mt-0.5 block text-xs text-neutral-500">
+                  Shown to buyers live and recorded on the order. It never changes the order total.
+                </span>
+              </p>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {block.type !== "rating" && block.type !== "file_upload" && block.type !== "slider" && block.type !== "multi_select" && block.type !== "image_choice" && block.type !== "hidden" && block.type !== "calculation" && block.type !== "poll" && (
+              <label className={labelCls}>
+                Placeholder
+                <input value={block.placeholder ?? ""} onChange={(e) => update(block.id, { placeholder: e.target.value })} className={inputCls} />
+              </label>
+            )}
+            <label className={labelCls}>
+              Help text
+              <input value={block.help_text ?? ""} onChange={(e) => update(block.id, { help_text: e.target.value })} className={inputCls} />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {block.type === "products" && (
+        <p className="mt-2 text-sm text-neutral-500">Your product list (edited in the Products section below).</p>
+      )}
+      {block.type === "moq_progress" && (
+        <p className="mt-2 text-sm text-neutral-500">Shows buyers a progress bar toward the minimum order quantity set in Settings.</p>
+      )}
+      {block.type === "customer_info" && (
+        <div className="mt-3 grid gap-3">
+          <p className="text-sm text-neutral-500">
+            First name, last name, contact, and a username field, all required, plus an optional notes field.
+          </p>
+          <label className={labelCls}>
+            Username field label
+            <input
+              value={block.username_label ?? ""}
+              onChange={(e) => update(block.id, { username_label: e.target.value })}
+              className={inputCls}
+              placeholder="Username (Telegram / Discord / WhatsApp)"
+            />
+            <span className="mt-1 block text-xs font-normal text-neutral-500">
+              The field always shows a fixed @ prefix. Blank uses the default label above.
+            </span>
+          </label>
+        </div>
+      )}
+      {block.type === "address" && (
+        <p className="mt-2 text-sm text-neutral-500">Standard shipping address fields. All fields required.</p>
+      )}
+      {block.type === "coupon" && (
+        <p className="mt-2 text-sm text-neutral-500">Lets buyers enter a discount code (codes are managed in the Coupons section).</p>
+      )}
+
+      {STYLEABLE_BLOCK_TYPES.includes(block.type) && (
+        <StyleEditor block={block} update={update} />
+      )}
+
+      <ConditionsEditor block={block} blocks={blocks} update={update} />
+</>
+  );
+}
 export function BlocksEditor({
   blocks,
   setBlocks,
@@ -936,587 +1545,19 @@ export function BlocksEditor({
   ];
 
   /** The full per-block editor (fields, style panel, conditions) for the inspector. */
+  /** The full per-block editor (fields, style panel, conditions) for the inspector. */
   function blockEditor(block: Block) {
     return (
-      <>
-            {block.type === "form_header" && (
-              <div className="mt-3 grid gap-3">
-                <label className={labelCls}>
-                  Heading (blank = form title)
-                  <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} />
-                </label>
-                <label className={labelCls}>
-                  Subheading
-                  <input value={block.subheading ?? ""} onChange={(e) => update(block.id, { subheading: e.target.value })} className={inputCls} />
-                </label>
-                <label className={labelCls}>
-                  Header image URL
-                  <input value={block.image_url ?? ""} onChange={(e) => update(block.id, { image_url: e.target.value })} className={inputCls} placeholder="https://..." />
-                </label>
-              </div>
-            )}
-
-            {block.type === "payment_instructions" && (
-              <div className="mt-3 grid gap-3">
-                <label className={labelCls}>
-                  Instructions (free text, shown above any payment methods below)
-                  <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={3} className={inputCls} placeholder="Pay within 24 hours of ordering..." />
-                </label>
-                <PaymentMethodsEditor
-                  methods={block.methods ?? []}
-                  onChange={(methods) => update(block.id, { methods })}
-                  userId={userId}
-                  onError={onError}
-                  savedMethods={savedPayments}
-                  onImportSaved={(s) =>
-                    update(block.id, {
-                      methods: [...(block.methods ?? []), copyPaymentMethodForForm(s)],
-                    })
-                  }
-                  onSaveToAccount={onSavePaymentToAccount}
-                />
-              </div>
-            )}
-
-            {block.type === "confirmation" && (
-              <div className="mt-3 grid gap-3">
-                <label className={labelCls}>
-                  Short label (used in error messages and the orders dashboard)
-                  <input value={block.label ?? ""} onChange={(e) => update(block.id, { label: e.target.value })} className={inputCls} placeholder="e.g. Research use agreement" />
-                </label>
-                <label className={labelCls}>
-                  Confirmation text (shown next to the checkbox)
-                  <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={3} className={inputCls} placeholder="I confirm these products are for laboratory research use only..." />
-                </label>
-                <p className="text-xs text-neutral-500">
-                  Always required: the order cannot be submitted until the buyer checks the box.
-                  The error reads &quot;Please confirm: &lt;short label&gt;&quot;.
-                </p>
-              </div>
-            )}
-
-            {block.type === "text_panel" && (
-              <div className="mt-3 grid gap-3">
-                <label className={labelCls}>
-                  Heading (optional)
-                  <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Ordering instructions" />
-                </label>
-                <label className={labelCls}>
-                  Panel text (read-only for buyers)
-                  <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={4} className={inputCls} placeholder="Order by Friday. Payment is due within 24 hours..." />
-                </label>
-              </div>
-            )}
-
-            {block.type === "countdown" && (
-              <div className="mt-3 grid gap-3">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className={labelCls}>
-                    Title
-                    <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Sale ends in" />
-                  </label>
-                  <label className={labelCls}>
-                    Text
-                    <input value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} className={inputCls} placeholder="Order before the timer runs out" />
-                  </label>
-                  <label className={labelCls}>
-                    Target date
-                    <input type="date" value={block.target_date ?? ""} onChange={(e) => update(block.id, { target_date: e.target.value })} className={inputCls} />
-                  </label>
-                  <label className={labelCls}>
-                    Target time
-                    <input type="time" value={block.target_time ?? ""} onChange={(e) => update(block.id, { target_time: e.target.value })} className={inputCls} />
-                  </label>
-                  <label className={labelCls}>
-                    Time zone
-                    <select value={block.target_tz ?? "CT"} onChange={(e) => update(block.id, { target_tz: e.target.value })} className={inputCls}>
-                      {COUNTDOWN_TIMEZONES.map((tz) => (
-                        <option key={tz.value} value={tz.value}>{tz.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-                  <CountdownBlock
-                    title={block.heading || undefined}
-                    text={block.text || undefined}
-                    targetMs={countdownTargetMs(block.target_date, block.target_time, block.target_tz)}
-                  />
-                </div>
-                <p className="text-xs text-neutral-500">
-                  Buyers see four boxes (Days / Hours / Minutes / Seconds) counting down to the
-                  target in the chosen time zone. With no complete target set, the block shows
-                  &quot;Set a target date and time in the builder.&quot;
-                </p>
-              </div>
-            )}
-
-            {block.type === "heading" && (
-              <div className="mt-3 grid gap-3">
-                <label className={labelCls}>
-                  Heading text
-                  <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Almost done" />
-                </label>
-                <label className={labelCls}>
-                  Smaller text under it (optional)
-                  <input value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} className={inputCls} />
-                </label>
-                <p className="text-xs text-neutral-500">Display only. Use the Style panel below to size, color, and align it.</p>
-              </div>
-            )}
-
-            {block.type === "hyperlink" && (
-              <div className="mt-3 grid gap-3">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className={labelCls}>
-                    Link text
-                    <input value={block.link_text ?? ""} onChange={(e) => update(block.id, { link_text: e.target.value })} className={inputCls} placeholder="Read the FAQ" />
-                  </label>
-                  <label className={labelCls}>
-                    Presentation
-                    <select value={block.link_style ?? "link"} onChange={(e) => update(block.id, { link_style: e.target.value as Block["link_style"] })} className={inputCls}>
-                      <option value="link">Text link</option>
-                      <option value="button">Button</option>
-                    </select>
-                  </label>
-                </div>
-                <label className={labelCls}>
-                  URL
-                  <input value={block.link_url ?? ""} onChange={(e) => update(block.id, { link_url: e.target.value })} className={inputCls} placeholder="https://..." />
-                  <span className="mt-1 block text-xs font-normal text-neutral-500">Opens in a new tab when buyers click it.</span>
-                </label>
-              </div>
-            )}
-
-            {block.type === "divider" && (
-              <p className="mt-2 text-sm text-neutral-500">A horizontal line that separates the blocks above and below it. Nothing to set.</p>
-            )}
-
-            {block.type === "image" && (
-              <div className="mt-3 grid gap-3">
-                <label className={labelCls}>
-                  Image URL
-                  <input value={block.image_url ?? ""} onChange={(e) => update(block.id, { image_url: e.target.value })} className={inputCls} placeholder="https://..." />
-                </label>
-                {userId && (
-                  <div>
-                    <label className="inline-block cursor-pointer rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium hover:bg-neutral-50">
-                      Upload image
-                      <input
-                        type="file" accept="image/*" className="hidden"
-                        onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadBlockImage(f, (url) => update(block.id, { image_url: url })); e.target.value = ""; }}
-                      />
-                    </label>
-                    {block.image_url && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={block.image_url} alt="" className="mt-2 h-20 w-auto rounded border border-neutral-200 object-cover" />
-                    )}
-                  </div>
-                )}
-                <label className={labelCls}>
-                  Alt text (for screen readers)
-                  <input value={block.alt_text ?? ""} onChange={(e) => update(block.id, { alt_text: e.target.value })} className={inputCls} placeholder="What the image shows" />
-                </label>
-              </div>
-            )}
-
-            {block.type === "section" && (
-              <div className="mt-3 grid gap-3">
-                <label className={labelCls}>
-                  Section title
-                  <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Your details" />
-                </label>
-                <label className={labelCls}>
-                  Description (optional)
-                  <textarea value={block.text ?? ""} onChange={(e) => update(block.id, { text: e.target.value })} rows={2} className={inputCls} />
-                </label>
-                <p className="text-xs text-neutral-500">
-                  A titled header that marks where a group of blocks starts. (The reference audit never opened this block&apos;s own settings, so title, description, and the Style panel are all it carries.)
-                </p>
-              </div>
-            )}
-
-            {block.type === "agreement" && (
-              <div className="mt-3 grid gap-3">
-                <label className={labelCls}>
-                  Short label (used in error messages and the orders dashboard)
-                  <input value={block.label ?? ""} onChange={(e) => update(block.id, { label: e.target.value })} className={inputCls} placeholder="e.g. Terms of sale" />
-                </label>
-                <label className={labelCls}>
-                  Heading (shown above the items)
-                  <input value={block.heading ?? ""} onChange={(e) => update(block.id, { heading: e.target.value })} className={inputCls} placeholder="Please review and agree" />
-                </label>
-                <div>
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-medium">Items</p>
-                    <button
-                      type="button"
-                      onClick={() => update(block.id, { agreement_items: [...(block.agreement_items ?? []), { id: uid(), text: "" }] })}
-                      className="text-sm font-medium text-emerald-700 underline"
-                    >
-                      Add item
-                    </button>
-                  </div>
-                  <div className="mt-2 space-y-2">
-                    {(block.agreement_items ?? []).map((item, itemIdx) => (
-                      <div key={item.id} className="flex items-start gap-2">
-                        <div className="flex-1">
-                          <textarea
-                            value={item.text}
-                            onChange={(e) => update(block.id, { agreement_items: (block.agreement_items ?? []).map((it, j) => (j === itemIdx ? { ...it, text: e.target.value } : it)) })}
-                            rows={2}
-                            className={inputCls}
-                            placeholder="I agree that..."
-                          />
-                          <label className="mt-1 flex items-center gap-2 text-xs font-medium text-neutral-600">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(item.required)}
-                              onChange={(e) => update(block.id, { agreement_items: (block.agreement_items ?? []).map((it, j) => (j === itemIdx ? { ...it, required: e.target.checked } : it)) })}
-                              className="h-4 w-4"
-                            />
-                            Required: the order cannot be submitted until this is checked
-                          </label>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => update(block.id, { agreement_items: (block.agreement_items ?? []).filter((_, j) => j !== itemIdx) })}
-                          className="px-1 pt-2 text-sm font-medium text-red-600"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))}
-                    {(block.agreement_items ?? []).length === 0 && (
-                      <p className="text-xs text-neutral-500">No items yet. Add the statements buyers must agree to.</p>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs text-neutral-500">
-                    Every item is its own checkbox, recorded separately on the order. Only items you mark Required block the order; unmarked items are optional opt-ins (a mailing-list signup, say) the buyer may leave unchecked. For a single all-in-one consent, the Confirmation block still works as before.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {block.type === "page_break" && (
-              <p className="mt-2 text-sm text-neutral-500">
-                Everything below this break lands on the next page. Buyers move with Next / Previous, each page validates before they can advance, and the last page places the order. A page whose blocks are all hidden by conditions is skipped. Storefront checkout ignores page breaks.
-              </p>
-            )}
-
-            {block.type === "payment_proof" && (
-              <div className="mt-3 grid gap-3">
-                <label className="flex items-center gap-2 text-sm font-medium">
-                  <input type="checkbox" checked={Boolean(block.required)} onChange={(e) => update(block.id, { required: e.target.checked })} className="h-4 w-4" />
-                  Buyer must upload proof before ordering
-                </label>
-                <label className={labelCls}>
-                  Instructions
-                  <input value={block.instructions ?? ""} onChange={(e) => update(block.id, { instructions: e.target.value })} className={inputCls} placeholder="Upload a screenshot of your payment" />
-                </label>
-              </div>
-            )}
-
-            {(FIELD_BLOCK_TYPES as string[]).includes(block.type) && (
-              <div className="mt-3 grid gap-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <input
-                    value={block.label ?? ""}
-                    onChange={(e) => update(block.id, { label: e.target.value })}
-                    className={`${inputCls} flex-1`}
-                    placeholder="Question label"
-                  />
-                  {block.type !== "hidden" && block.type !== "calculation" && (
-                    <label className="flex items-center gap-1 text-sm">
-                      <input type="checkbox" checked={Boolean(block.required)} onChange={(e) => update(block.id, { required: e.target.checked })} className="h-4 w-4" />
-                      Required
-                    </label>
-                  )}
-                </div>
-                {(block.type === "dropdown" || block.type === "checkboxes" || block.type === "radio" || block.type === "multi_select" || block.type === "poll") && (
-                  <label className={labelCls}>
-                    Options (one per line)
-                    <textarea
-                      value={(block.options ?? []).join("\n")}
-                      onChange={(e) => update(block.id, { options: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })}
-                      rows={3}
-                      className={inputCls}
-                    />
-                  </label>
-                )}
-                {block.type === "price" && (
-                  <label className={labelCls}>
-                    Preset amount (optional, buyer can change it)
-                    <input
-                      value={block.default_value ?? ""}
-                      onChange={(e) => update(block.id, { default_value: e.target.value.replace(/[^0-9.]/g, "") })}
-                      className={inputCls}
-                      placeholder="0.00"
-                      inputMode="decimal"
-                    />
-                    <span className="mt-1 block text-xs font-normal text-neutral-500">
-                      Reference amount only - it never adds to the order total or Profit &amp; Loss.
-                    </span>
-                  </label>
-                )}
-                {block.type === "file_upload" && (
-                  <p className="text-xs text-neutral-500">
-                    Buyers upload one image or PDF (max 25MB). The file is stored privately and
-                    appears as a link on the order. There are no type or size settings for this
-                    field.
-                  </p>
-                )}
-                {block.type === "rating" && (
-                  <p className="text-xs text-neutral-500">
-                    Buyers pick 1-5 stars. The pick is stored with the order like any other answer.
-                  </p>
-                )}
-                {block.type === "multi_select" && (
-                  <p className="text-xs text-neutral-500">
-                    Multiple Choice: buyers tick any number of the choices above; the order records the list they picked.
-                  </p>
-                )}
-                {block.type === "poll" && (
-                  <p className="text-xs text-neutral-500">
-                    Buyers pick one option; the pick is recorded on their order, and the Orders page shows simple per-option counts across orders.
-                  </p>
-                )}
-                {(block.type === "date" || block.type === "time") && (
-                  <label className={labelCls}>
-                    Default {block.type === "date" ? "date" : "time"} (optional, buyer can change it)
-                    <input
-                      type={block.type}
-                      value={block.default_value ?? ""}
-                      onChange={(e) => update(block.id, { default_value: e.target.value })}
-                      className={inputCls}
-                    />
-                  </label>
-                )}
-                {block.type === "slider" && (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className={labelCls}>
-                      Minimum
-                      <input type="number" value={block.slider_min ?? ""} onChange={(e) => update(block.id, { slider_min: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} placeholder="0" />
-                    </label>
-                    <label className={labelCls}>
-                      Maximum
-                      <input type="number" value={block.slider_max ?? ""} onChange={(e) => update(block.id, { slider_max: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} placeholder="100" />
-                    </label>
-                    <label className={labelCls}>
-                      Step
-                      <input type="number" value={block.slider_step ?? ""} onChange={(e) => update(block.id, { slider_step: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} placeholder="1" />
-                    </label>
-                    <label className={labelCls}>
-                      Start value
-                      <input type="number" value={block.slider_start ?? ""} onChange={(e) => update(block.id, { slider_start: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} placeholder="Minimum" />
-                    </label>
-                    <label className="flex items-center gap-2 text-sm font-medium">
-                      <input type="checkbox" checked={block.slider_show_value !== false} onChange={(e) => update(block.id, { slider_show_value: e.target.checked })} className="h-4 w-4" />
-                      Show the current value next to the slider
-                    </label>
-                  </div>
-                )}
-                {block.type === "image_choice" && (
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium">Options</p>
-                      <button
-                        type="button"
-                        onClick={() => update(block.id, { image_options: [...(block.image_options ?? []), { label: "", image_url: "" }] })}
-                        className="text-sm font-medium text-emerald-700 underline"
-                      >
-                        Add option
-                      </button>
-                    </div>
-                    <div className="mt-2 space-y-2">
-                      {(block.image_options ?? []).map((opt, optIdx) => (
-                        <div key={optIdx} className="flex items-center gap-2">
-                          {opt.image_url ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={opt.image_url} alt="" className="h-10 w-10 shrink-0 rounded object-cover" />
-                          ) : (
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-neutral-100 text-lg">🖼️</span>
-                          )}
-                          <input
-                            value={opt.label}
-                            onChange={(e) => update(block.id, { image_options: (block.image_options ?? []).map((o, j) => (j === optIdx ? { ...o, label: e.target.value } : o)) })}
-                            className={inputCls}
-                            placeholder="Label (recorded on the order)"
-                          />
-                          <input
-                            value={opt.image_url}
-                            onChange={(e) => update(block.id, { image_options: (block.image_options ?? []).map((o, j) => (j === optIdx ? { ...o, image_url: e.target.value } : o)) })}
-                            className={inputCls}
-                            placeholder="Image URL"
-                          />
-                          {userId && (
-                            <label className="shrink-0 cursor-pointer rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:bg-neutral-100">
-                              Upload
-                              <input
-                                type="file" accept="image/*" className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  if (f) void uploadBlockImage(f, (url) => update(block.id, { image_options: (block.image_options ?? []).map((o, j) => (j === optIdx ? { ...o, image_url: url } : o)) }));
-                                  e.target.value = "";
-                                }}
-                              />
-                            </label>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => update(block.id, { image_options: (block.image_options ?? []).filter((_, j) => j !== optIdx) })}
-                            className="shrink-0 px-1 text-sm font-medium text-red-600"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
-                      {(block.image_options ?? []).length === 0 && (
-                        <p className="text-xs text-neutral-500">No options yet. Add one per choice; the label is what the order records.</p>
-                      )}
-                    </div>
-                    <label className="mt-2 flex items-center gap-2 text-sm font-medium">
-                      <input type="checkbox" checked={Boolean(block.allow_multiple)} onChange={(e) => update(block.id, { allow_multiple: e.target.checked })} className="h-4 w-4" />
-                      Allow multiple picks (off = buyers pick exactly one)
-                    </label>
-                  </div>
-                )}
-                {block.type === "hidden" && (
-                  <div className="grid gap-3">
-                    <label className={labelCls}>
-                      Value (recorded on every order)
-                      <input value={block.hidden_value ?? ""} onChange={(e) => update(block.id, { hidden_value: e.target.value })} className={inputCls} placeholder="e.g. holiday-drive" />
-                    </label>
-                    <label className={labelCls}>
-                      URL parameter (optional)
-                      <input value={block.url_param ?? ""} onChange={(e) => update(block.id, { url_param: e.target.value })} className={inputCls} placeholder="e.g. source" />
-                      <span className="mt-1 block text-xs font-normal text-neutral-500">
-                        When the buyer&apos;s link carries this parameter (…?source=instagram), its value is recorded instead of the fixed value above. Buyers never see this field. The value is data for your records, not a secret.
-                      </span>
-                    </label>
-                  </div>
-                )}
-                {block.type === "calculation" && (
-                  <div className="grid gap-3">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className={labelCls}>
-                        Operation
-                        <select
-                          value={block.calculation?.operation ?? "sum"}
-                          onChange={(e) => update(block.id, { calculation: { operation: e.target.value as NonNullable<Block["calculation"]>["operation"], source_ids: block.calculation?.source_ids ?? [], display: block.calculation?.display ?? "number" } })}
-                          className={inputCls}
-                        >
-                          <option value="sum">Sum of the sources</option>
-                          <option value="average">Average of the sources</option>
-                          <option value="product">Product of the sources</option>
-                          <option value="difference">Difference (first minus second)</option>
-                        </select>
-                      </label>
-                      <label className={labelCls}>
-                        Display as
-                        <select
-                          value={block.calculation?.display ?? "number"}
-                          onChange={(e) => update(block.id, { calculation: { operation: block.calculation?.operation ?? "sum", source_ids: block.calculation?.source_ids ?? [], display: e.target.value as NonNullable<Block["calculation"]>["display"] } })}
-                          className={inputCls}
-                        >
-                          <option value="number">Number</option>
-                          <option value="currency">Currency</option>
-                          <option value="percent">Percent</option>
-                        </select>
-                      </label>
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium">Sources</p>
-                      <div className="mt-1.5 space-y-1">
-                        {blocks.filter((b) => b.id !== block.id && isCalculationSource(b)).map((source) => {
-                          const picked = (block.calculation?.source_ids ?? []).includes(source.id);
-                          return (
-                            <label key={source.id} className="flex items-center gap-2 text-sm font-normal">
-                              <input
-                                type="checkbox"
-                                checked={picked}
-                                onChange={(e) => {
-                                  const current = block.calculation?.source_ids ?? [];
-                                  update(block.id, {
-                                    calculation: {
-                                      operation: block.calculation?.operation ?? "sum",
-                                      display: block.calculation?.display ?? "number",
-                                      source_ids: e.target.checked ? [...current, source.id] : current.filter((id) => id !== source.id),
-                                    },
-                                  });
-                                }}
-                                className="h-4 w-4"
-                              />
-                              {source.label?.trim() || BLOCK_LABELS[source.type]}
-                            </label>
-                          );
-                        })}
-                        {blocks.filter((b) => b.id !== block.id && isCalculationSource(b)).length === 0 && (
-                          <p className="text-xs text-neutral-500">No numeric fields yet. Add a Number, Slider, Price, or Rating field first.</p>
-                        )}
-                      </div>
-                    </div>
-                    <p className="rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-600">
-                      {calculationFormulaText(block, blocks, (b) => b.label?.trim() || BLOCK_LABELS[b.type])}
-                      <span className="mt-0.5 block text-xs text-neutral-500">
-                        Shown to buyers live and recorded on the order. It never changes the order total.
-                      </span>
-                    </p>
-                  </div>
-                )}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {block.type !== "rating" && block.type !== "file_upload" && block.type !== "slider" && block.type !== "multi_select" && block.type !== "image_choice" && block.type !== "hidden" && block.type !== "calculation" && block.type !== "poll" && (
-                    <label className={labelCls}>
-                      Placeholder
-                      <input value={block.placeholder ?? ""} onChange={(e) => update(block.id, { placeholder: e.target.value })} className={inputCls} />
-                    </label>
-                  )}
-                  <label className={labelCls}>
-                    Help text
-                    <input value={block.help_text ?? ""} onChange={(e) => update(block.id, { help_text: e.target.value })} className={inputCls} />
-                  </label>
-                </div>
-              </div>
-            )}
-
-            {block.type === "products" && (
-              <p className="mt-2 text-sm text-neutral-500">Your product list (edited in the Products section below).</p>
-            )}
-            {block.type === "moq_progress" && (
-              <p className="mt-2 text-sm text-neutral-500">Shows buyers a progress bar toward the minimum order quantity set in Settings.</p>
-            )}
-            {block.type === "customer_info" && (
-              <div className="mt-3 grid gap-3">
-                <p className="text-sm text-neutral-500">
-                  First name, last name, contact, and a username field, all required, plus an optional notes field.
-                </p>
-                <label className={labelCls}>
-                  Username field label
-                  <input
-                    value={block.username_label ?? ""}
-                    onChange={(e) => update(block.id, { username_label: e.target.value })}
-                    className={inputCls}
-                    placeholder="Username (Telegram / Discord / WhatsApp)"
-                  />
-                  <span className="mt-1 block text-xs font-normal text-neutral-500">
-                    The field always shows a fixed @ prefix. Blank uses the default label above.
-                  </span>
-                </label>
-              </div>
-            )}
-            {block.type === "address" && (
-              <p className="mt-2 text-sm text-neutral-500">Standard shipping address fields. All fields required.</p>
-            )}
-            {block.type === "coupon" && (
-              <p className="mt-2 text-sm text-neutral-500">Lets buyers enter a discount code (codes are managed in the Coupons section).</p>
-            )}
-
-            {STYLEABLE_BLOCK_TYPES.includes(block.type) && (
-              <StyleEditor block={block} update={update} />
-            )}
-
-            <ConditionsEditor block={block} blocks={blocks} update={update} />
-      </>
+      <BlockEditorFields
+        block={block}
+        blocks={blocks}
+        update={update}
+        userId={userId}
+        onError={onError}
+        savedPayments={savedPayments}
+        onSavePaymentToAccount={onSavePaymentToAccount}
+        uploadImage={uploadBlockImage}
+      />
     );
   }
 
@@ -2498,6 +2539,129 @@ function ProductTagsEditor({
   );
 }
 
+
+/**
+ * The product Display settings editor (P1-10), extracted from
+ * ProductsEditor so the rebuilt builder's Products > Display tab
+ * renders the same controls without mounting the product list.
+ */
+export function ProductDisplayEditor({
+  display,
+  setDisplay,
+}: {
+  display?: ProductDisplaySettings;
+  setDisplay: (d: ProductDisplaySettings) => void;
+}) {
+  const resolvedDisplay: ResolvedProductDisplay = resolveProductDisplay({
+    moq: 0,
+    currency: "USD",
+    seller_email_notify: true,
+    product_display: display,
+  });
+  return (
+      <div className="mt-4 rounded-lg border border-neutral-200 p-4">
+        <p className="text-sm font-semibold">Display</p>
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+          <div>
+            <p className={labelCls}>Product Display Style</p>
+            <div className="mt-1.5 flex gap-2">
+              {(
+                [
+                  { value: "individual", label: "Individual" },
+                  { value: "dropdown", label: "Dropdown buy multiple" },
+                ] as const
+              ).map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => setDisplay({ ...display, display_style: o.value })}
+                  className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
+                    resolvedDisplay.display_style === o.value
+                      ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                      : "border-neutral-300 hover:bg-neutral-50"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-neutral-500">
+              Individual gives every variant its own quantity row. Dropdown keeps one
+              option picker per product.
+            </p>
+          </div>
+          <div>
+            <p className={labelCls}>Quantity Input Style</p>
+            <div className="mt-1.5 flex gap-2">
+              {(
+                [
+                  { value: "number", label: "Number Input" },
+                  { value: "dropdown", label: "Dropdown preset" },
+                ] as const
+              ).map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => setDisplay({ ...display, quantity_style: o.value })}
+                  className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
+                    resolvedDisplay.quantity_style === o.value
+                      ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                      : "border-neutral-300 hover:bg-neutral-50"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className={labelCls}>
+            Image Size
+            <select
+              value={display?.image_size ?? ""}
+              onChange={(e) =>
+                setDisplay({
+                  ...display,
+                  image_size:
+                    e.target.value === ""
+                      ? null
+                      : (e.target.value as NonNullable<ProductDisplaySettings["image_size"]>),
+                })
+              }
+              className={inputCls}
+            >
+              <option value="">Default</option>
+              <option value="small">Small 120</option>
+              <option value="medium">Medium 200</option>
+              <option value="large">Large 320</option>
+              <option value="square">Square 1:1</option>
+              <option value="original">Original</option>
+            </select>
+          </label>
+          <label className={labelCls}>
+            Buyer Low Stock Display
+            <input
+              type="number"
+              min="0"
+              value={display?.low_stock_threshold ?? ""}
+              onChange={(e) =>
+                setDisplay({
+                  ...display,
+                  low_stock_threshold:
+                    e.target.value === "" ? null : Number(e.target.value),
+                })
+              }
+              className={inputCls}
+              placeholder="Always show"
+            />
+            <span className="mt-1 block text-xs font-normal text-neutral-500">
+              Shows &apos;X left&apos; when stock is at or below this number. Use 0 to
+              hide it.
+            </span>
+          </label>
+        </div>
+      </div>
+  );
+}
 export function ProductsEditor({
   userId,
   products,
@@ -2584,107 +2748,7 @@ export function ProductsEditor({
         </button>
       </div>
       {setDisplay && (
-        <div className="mt-4 rounded-lg border border-neutral-200 p-4">
-          <p className="text-sm font-semibold">Display</p>
-          <div className="mt-3 grid gap-4 sm:grid-cols-2">
-            <div>
-              <p className={labelCls}>Product Display Style</p>
-              <div className="mt-1.5 flex gap-2">
-                {(
-                  [
-                    { value: "individual", label: "Individual" },
-                    { value: "dropdown", label: "Dropdown buy multiple" },
-                  ] as const
-                ).map((o) => (
-                  <button
-                    key={o.value}
-                    type="button"
-                    onClick={() => setDisplay({ ...display, display_style: o.value })}
-                    className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
-                      resolvedDisplay.display_style === o.value
-                        ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                        : "border-neutral-300 hover:bg-neutral-50"
-                    }`}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-1 text-xs text-neutral-500">
-                Individual gives every variant its own quantity row. Dropdown keeps one
-                option picker per product.
-              </p>
-            </div>
-            <div>
-              <p className={labelCls}>Quantity Input Style</p>
-              <div className="mt-1.5 flex gap-2">
-                {(
-                  [
-                    { value: "number", label: "Number Input" },
-                    { value: "dropdown", label: "Dropdown preset" },
-                  ] as const
-                ).map((o) => (
-                  <button
-                    key={o.value}
-                    type="button"
-                    onClick={() => setDisplay({ ...display, quantity_style: o.value })}
-                    className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
-                      resolvedDisplay.quantity_style === o.value
-                        ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                        : "border-neutral-300 hover:bg-neutral-50"
-                    }`}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <label className={labelCls}>
-              Image Size
-              <select
-                value={display?.image_size ?? ""}
-                onChange={(e) =>
-                  setDisplay({
-                    ...display,
-                    image_size:
-                      e.target.value === ""
-                        ? null
-                        : (e.target.value as NonNullable<ProductDisplaySettings["image_size"]>),
-                  })
-                }
-                className={inputCls}
-              >
-                <option value="">Default</option>
-                <option value="small">Small 120</option>
-                <option value="medium">Medium 200</option>
-                <option value="large">Large 320</option>
-                <option value="square">Square 1:1</option>
-                <option value="original">Original</option>
-              </select>
-            </label>
-            <label className={labelCls}>
-              Buyer Low Stock Display
-              <input
-                type="number"
-                min="0"
-                value={display?.low_stock_threshold ?? ""}
-                onChange={(e) =>
-                  setDisplay({
-                    ...display,
-                    low_stock_threshold:
-                      e.target.value === "" ? null : Number(e.target.value),
-                  })
-                }
-                className={inputCls}
-                placeholder="Always show"
-              />
-              <span className="mt-1 block text-xs font-normal text-neutral-500">
-                Shows &apos;X left&apos; when stock is at or below this number. Use 0 to
-                hide it.
-              </span>
-            </label>
-          </div>
-        </div>
+        <ProductDisplayEditor display={display} setDisplay={setDisplay} />
       )}
       <div className="mt-4 space-y-4">
         {products.length === 0 && (

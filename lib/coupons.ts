@@ -78,6 +78,90 @@ export function resolveCouponApply<T extends CouponApplicationLike & { fingerpri
 }
 
 /**
+ * Resolve an automatic coupon REFRESH (post-rebuild fix, Dec 18,
+ * 2026): the cart or shipping changed after codes were applied, so
+ * the priced snapshot is stale. The old behavior zeroed the discounts
+ * while keeping the chips "applied" and told the buyer to re-apply,
+ * which the already-applied guard then refused: a dead end. Now the
+ * renderers re-check automatically and this function decides the
+ * outcome from the validation results they gathered:
+ *
+ * - combined (all codes together) ok: the set is re-priced from the
+ *   fresh applications, stamped with the current fingerprint.
+ * - combined fails: codes that also fail SOLO are genuinely dead
+ *   (minimum no longer met, expired, ...) and are removed, named,
+ *   with their solo error as the reason. Survivors are re-priced
+ *   together (survivorsCombined).
+ * - combined fails but every code passes solo (an interaction-only
+ *   failure, e.g. exclusivity): keep the first code at its solo
+ *   pricing and drop the rest with the combined error as the reason.
+ *
+ * No code ever disappears silently: anything not in the returned
+ * applied set appears in `removed` with a reason, and the message
+ * names them for the buyer.
+ */
+export interface CouponRefreshOutcome<T> {
+  applied: T[];
+  removed: { code: string; reason: string }[];
+  message: string | null;
+}
+
+export function resolveCouponRefresh<
+  T extends CouponApplicationLike & { fingerprint: string },
+>(args: {
+  existing: T[];
+  combined: CouponApplyValidation;
+  solo: Map<string, CouponApplyValidation>;
+  survivorsCombined: CouponApplyValidation | null;
+  fingerprint: string;
+}): CouponRefreshOutcome<T> {
+  const { existing, combined, solo, survivorsCombined, fingerprint } = args;
+  const stamp = (apps: CouponApplicationLike[]): T[] =>
+    apps.map((a) => ({ ...a, fingerprint }) as T);
+  if (combined.ok && combined.applications) {
+    return { applied: stamp(combined.applications), removed: [], message: null };
+  }
+  const codes = existing.map((c) => c.code);
+  const failures = codes.filter((c) => !solo.get(c)?.ok);
+  const survivors = codes.filter((c) => solo.get(c)?.ok);
+  const removed: { code: string; reason: string }[] = failures.map((code) => ({
+    code,
+    reason: solo.get(code)?.error ?? combined.error ?? "That code is not valid.",
+  }));
+  let applied: T[] = [];
+  if (survivors.length === 1) {
+    const s = solo.get(survivors[0]);
+    if (s?.ok && s.applications) applied = stamp(s.applications);
+  } else if (survivors.length > 1) {
+    if (survivorsCombined?.ok && survivorsCombined.applications) {
+      applied = stamp(survivorsCombined.applications);
+    } else {
+      const first = solo.get(survivors[0]);
+      if (first?.ok && first.applications) applied = stamp(first.applications);
+      for (const code of survivors.slice(1)) {
+        removed.push({
+          code,
+          reason:
+            survivorsCombined?.error ?? combined.error ?? "That code can't be combined.",
+        });
+      }
+    }
+  }
+  // Safety sweep: a code that ends up neither applied nor removed
+  // would vanish silently; name it with the combined reason instead.
+  const appliedCodes = new Set(applied.map((a) => a.code));
+  for (const code of codes) {
+    if (!appliedCodes.has(code) && !removed.some((r) => r.code === code)) {
+      removed.push({ code, reason: combined.error ?? "That code is not valid." });
+    }
+  }
+  const message = removed.length
+    ? `Removed ${removed.map((r) => `${r.code} (${r.reason})`).join(", ")}.`
+    : null;
+  return { applied, removed, message };
+}
+
+/**
  * What the pricing engine needs to know about the buyer's history to
  * enforce the history-based limits (per-customer uses, first-order-only).
  * Assembled server-side from submissions + coupon_redemptions; absent

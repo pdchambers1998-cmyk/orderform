@@ -28,8 +28,7 @@ export default async function EditFormPage({
   ]);
 
   return (
-    <div>
-      <h1 className="mb-6 text-2xl font-bold">Edit form</h1>
+    <div className="relative left-1/2 w-[min(97vw,1500px)] -translate-x-1/2">
       <FormBuilder
         userId={user!.id}
         initialForm={form as BoothForm}

@@ -697,12 +697,15 @@ export function QuantityControl({
 export function ProductTagBadges({
   product,
   accent,
+  show = true,
 }: {
   product: Product;
   accent: string;
+  /** Tags tab (builder rebuild): the booth's "show product tags" toggle. */
+  show?: boolean;
 }) {
   const tags = productTags(product);
-  if (tags.length === 0) return null;
+  if (!show || tags.length === 0) return null;
   return (
     <>
       {tags.map((t) => (

@@ -230,6 +230,10 @@ export default async function OrderDetailPage({
             initialStatus={order.status}
             initialTracking={order.tracking_number}
             initialNotes={order.seller_notes}
+            autoMarkPaid={Boolean(
+              typedForm.blocks.find((b) => b.type === "payment_proof")?.auto_mark_paid,
+            )}
+            hasProof={Boolean(order.payment_proof_url)}
           />
 
           <section className="rounded-xl bg-white p-5 shadow-sm">

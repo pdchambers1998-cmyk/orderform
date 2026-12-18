@@ -23,6 +23,7 @@ import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/st
 import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, variantPublished, type Coupon, type BoothForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 import { normalizePaymentVerification, validatePaymentVerification } from "@/lib/payment-verification";
 import { isValidFieldUploadPath } from "@/lib/file-upload";
+import { addressFieldRequired, customerInfoConfig } from "@/lib/builder-model";
 
 interface SubmitBody {
   slug?: string;
@@ -30,6 +31,7 @@ interface SubmitBody {
   buyer_first_name?: string;
   buyer_last_name?: string;
   buyer_username?: string;
+  buyer_display_name?: string;
   buyer_contact?: string;
   buyer_notes?: string | null;
   address?: Record<string, string> | null;
@@ -79,21 +81,14 @@ export async function POST(req: Request) {
   if (!slug || !buyerName || !buyerContact) {
     return NextResponse.json({ error: "Name, contact, and form are required." }, { status: 400 });
   }
-  // Parity customer info: clients that send the split fields must fill them.
+  // Split customer-info fields (parsed here; validated against the
+  // Name & Email block's completeness config once the form is loaded,
+  // below). Clients that send the split fields used to have to fill
+  // them all; now only the fields the block SHOWS are required, so a
+  // booth that hides the username never rejects an order over it.
   const buyerFirstName = (body.buyer_first_name ?? "").trim();
   const buyerLastName = (body.buyer_last_name ?? "").trim();
   const buyerUsername = (body.buyer_username ?? "").trim().replace(/^@+/, "");
-  if (body.buyer_first_name !== undefined || body.buyer_username !== undefined) {
-    if (!buyerFirstName) {
-      return NextResponse.json({ error: "First name is required." }, { status: 400 });
-    }
-    if (!buyerLastName) {
-      return NextResponse.json({ error: "Last name is required." }, { status: 400 });
-    }
-    if (!buyerUsername) {
-      return NextResponse.json({ error: "Username is required." }, { status: 400 });
-    }
-  }
   const items = (body.items ?? []).filter(
     (i) => i && typeof i.product_id === "string" && Number(i.quantity) > 0,
   );
@@ -122,6 +117,38 @@ export async function POST(req: Request) {
   // authoritative half of the rule; the renderers run the same engine
   // so a buyer is never shown a field the server would reject them for.
   const visibleIds = visibleBlockIds(typedForm.blocks, answers);
+  // Name & Email completeness (builder rebuild): the split identity
+  // fields are required exactly when the block shows them and its
+  // Required toggle is on. A booth with NO customer_info block keeps
+  // the historical parity rule for clients that send the fields.
+  const customerInfoBlock = typedForm.blocks.find((b) => b.type === "customer_info");
+  if (customerInfoBlock && visibleIds.has(customerInfoBlock.id)) {
+    const ciCfg = customerInfoConfig(customerInfoBlock);
+    if (ciCfg.required) {
+      if (ciCfg.showFullName && (!buyerFirstName || !buyerLastName)) {
+        return NextResponse.json(
+          { error: "First and last name are required." },
+          { status: 400 },
+        );
+      }
+      if (ciCfg.showUsername && !buyerUsername) {
+        return NextResponse.json({ error: "Username is required." }, { status: 400 });
+      }
+    }
+  } else if (
+    !customerInfoBlock &&
+    (body.buyer_first_name !== undefined || body.buyer_username !== undefined)
+  ) {
+    if (!buyerFirstName) {
+      return NextResponse.json({ error: "First name is required." }, { status: 400 });
+    }
+    if (!buyerLastName) {
+      return NextResponse.json({ error: "Last name is required." }, { status: 400 });
+    }
+    if (!buyerUsername) {
+      return NextResponse.json({ error: "Username is required." }, { status: 400 });
+    }
+  }
   for (const block of typedForm.blocks) {
     if (!visibleIds.has(block.id)) continue;
     // Consent blocks: the client sends "yes" only when the box is checked.
@@ -199,8 +226,13 @@ export async function POST(req: Request) {
   const addressBlock = typedForm.blocks.find((b) => b.type === "address");
   if (addressBlock && visibleIds.has(addressBlock.id)) {
     const addr = body.address ?? {};
-    for (const key of ["name", "line1", "city", "postal", "country"]) {
-      if (!String(addr[key] ?? "").trim()) {
+    // Required address fields follow the block's Address panel config
+    // (builder rebuild); the renderers run the same helper.
+    for (const key of ["name", "line1", "line2", "city", "state", "postal", "country"] as const) {
+      if (
+        addressFieldRequired(addressBlock, key) &&
+        !String(addr[key] ?? "").trim()
+      ) {
         return NextResponse.json(
           { error: "Please complete the shipping address." },
           { status: 400 },
@@ -237,13 +269,17 @@ export async function POST(req: Request) {
   if (paymentMethods.length > 0 && paymentVisible) {
     chosenMethod =
       paymentMethods.find((m) => m.id === body.payment_method_id) ?? null;
-    if (!chosenMethod) {
+    if (!chosenMethod && paymentBlock?.required === false) {
+      // Payment Info's Required toggle is off: ordering without
+      // choosing a method is valid, and the confirmation checks below
+      // (all keyed off a chosen method) skip themselves.
+    } else if (!chosenMethod) {
       return NextResponse.json(
         { error: "Please choose a payment method." },
         { status: 400 },
       );
     }
-    if (!payLater) {
+    if (chosenMethod && !payLater) {
       if (methodConfirmation(chosenMethod) === "hash") {
         if (chosenMethod.verification_label?.trim() && !paymentVerification) {
           return NextResponse.json(
@@ -263,7 +299,7 @@ export async function POST(req: Request) {
     // the classic failure) and stored in normalized form. This runs
     // even under request-payment-later: the waiver makes the TXID
     // optional, not exempt from a sanity check when one is supplied.
-    if (paymentVerification && methodConfirmation(chosenMethod) === "hash") {
+    if (chosenMethod && paymentVerification && methodConfirmation(chosenMethod) === "hash") {
       const verificationError = validatePaymentVerification(
         chosenMethod,
         paymentVerification,
@@ -496,6 +532,31 @@ export async function POST(req: Request) {
     buyerUserId = null;
   }
 
+  const storedAnswers = withFieldDefaults(
+    typedForm.blocks,
+    withCalculationAnswers(
+      typedForm.blocks,
+      withFieldDefaults(
+        typedForm.blocks,
+        effectiveAnswers(typedForm.blocks, answers),
+      ),
+    ),
+  );
+  // Display name (Name & Email completeness, builder rebuild): it has
+  // no column of its own, so it rides the answers record under the
+  // block's key. Set only when the block shows the field and the buyer
+  // supplied a value; answerRows() iterates blocks, so the extra key
+  // never renders as a stray row.
+  const buyerDisplayName = (body.buyer_display_name ?? "").trim();
+  if (
+    buyerDisplayName &&
+    customerInfoBlock &&
+    customerInfoConfig(customerInfoBlock).showDisplayName
+  ) {
+    storedAnswers[`${customerInfoBlock.id}__display_name`] =
+      buyerDisplayName.slice(0, 100);
+  }
+
   const writer = admin ?? reader;
   const baseRow = {
     form_id: typedForm.id,
@@ -521,16 +582,7 @@ export async function POST(req: Request) {
     // value counts as its source value even when untouched). The
     // outer withFieldDefaults is unchanged behavior for every other
     // field; the inner one only feeds the calculation sources.
-    answers: withFieldDefaults(
-      typedForm.blocks,
-      withCalculationAnswers(
-        typedForm.blocks,
-        withFieldDefaults(
-          typedForm.blocks,
-          effectiveAnswers(typedForm.blocks, answers),
-        ),
-      ),
-    ),
+    answers: storedAnswers,
     shipping_option_id: shippingOption?.id ?? null,
     shipping_name: shippingOption?.name ?? null,
     payment_proof_url: body.payment_proof_url ?? null,
@@ -721,7 +773,10 @@ export async function POST(req: Request) {
     sellerTelegram = (profile?.telegram_chat_id as string) ?? null;
   }
 
-  if (typedForm.settings?.seller_email_notify !== false || sellerTelegram) {
+  const sellerNotify =
+    typedForm.settings?.seller_email_notify !== false || Boolean(sellerTelegram);
+  const buyerEmailOn = typedForm.settings?.buyer_confirmation_email !== false;
+  if (sellerNotify || buyerEmailOn) {
     await notifyNewSubmission({
       formTitle: typedForm.title,
       formSlug: typedForm.slug,
@@ -733,6 +788,8 @@ export async function POST(req: Request) {
       paymentMethod: chosenMethod,
       sellerEmail,
       sellerTelegramChatId: sellerTelegram,
+      sellerNotify,
+      buyerConfirmationEmail: buyerEmailOn,
     });
   }
 

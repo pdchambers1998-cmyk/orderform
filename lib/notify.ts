@@ -32,6 +32,10 @@ interface NotifyPayload {
   paymentMethod?: PaymentMethod | null;
   sellerEmail?: string | null;
   sellerTelegramChatId?: string | null;
+  /** Settings > Confirmation Email (builder rebuild): false suppresses the buyer confirmation email. Absent = sent. */
+  buyerConfirmationEmail?: boolean;
+  /** False suppresses BOTH seller channels (email + Telegram). Absent = sent, as before. */
+  sellerNotify?: boolean;
 }
 
 function paymentLines(payload: NotifyPayload): string[] {
@@ -157,7 +161,7 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
   const text = orderText(payload);
 
   const sellerInbox = payload.sellerEmail ?? process.env.NOTIFY_EMAIL_TO;
-  if (sellerInbox) {
+  if (payload.sellerNotify !== false && sellerInbox) {
     jobs.push(
       resendSend(
         sellerInbox,
@@ -168,7 +172,7 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
   }
 
   const chatId = payload.sellerTelegramChatId ?? process.env.TELEGRAM_CHAT_ID;
-  if (chatId) jobs.push(telegramSend(chatId, text));
+  if (payload.sellerNotify !== false && chatId) jobs.push(telegramSend(chatId, text));
 
   // Buyer confirmation, only when the contact is an email address. Includes
   // the order number and, when a structured payment method was chosen, the
@@ -179,7 +183,7 @@ export async function notifyNewSubmission(payload: NotifyPayload): Promise<void>
   // "Send your payment" closing remain only for a method that collected
   // nothing at submit, where payment genuinely remains open. The
   // payment_due branch stays the only payment-still-to-come copy.
-  if (EMAIL_RE.test(payload.submission.buyer_contact)) {
+  if (payload.buyerConfirmationEmail !== false && EMAIL_RE.test(payload.submission.buyer_contact)) {
     const paymentSubmitted =
       !payload.submission.payment_due &&
       Boolean(
