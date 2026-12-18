@@ -1,4 +1,5 @@
 import type { Block, BlockCondition, ConditionOperator } from "@/lib/types";
+import { sliderAnswerString, sliderAnswerValue } from "@/lib/slider";
 
 /**
  * Conditional logic engine (P0-8, BACKEND-PARITY.md item 8; audit §3).
@@ -116,21 +117,53 @@ export function conditionSourceKind(block: Block): ConditionSourceKind | null {
     case "number":
     case "price": // a currency amount compares numerically (P1-9)
     case "rating": // a 1-5 star pick compares numerically (P1-9)
+    case "slider": // a thumb position compares numerically (tranche 2)
+    case "calculation": // the computed result compares numerically (tranche 2)
       return "number";
     case "file_upload":
       // The answer is a storage path; only the empty/not-empty operators
       // are meaningful, but they ride the text family like other strings.
       return "text";
+    case "hidden":
+      // The seller-set value (or the URL parameter it captured) is a
+      // plain string; the classic use is "?audience=wholesale" showing
+      // wholesale-only blocks.
+      return "text";
     case "dropdown":
     case "radio":
+    case "poll": // one pick from the option list (tranche 2)
+      return "choice";
+    case "date":
+    case "time":
+      // ISO strings ("2026-12-25", "14:30") compare exactly with the
+      // choice family's is / is not; the audit's after/before operators
+      // are not in our vocabulary, so date/time ride "choice".
       return "choice";
     case "checkboxes":
+    case "multi_select": // Multiple Choice: the answer is a list (tranche 2)
       return "multi";
+    case "image_choice":
+      // Single-pick image cards answer like a radio; multi-pick like
+      // checkboxes. The recorded values are the option labels.
+      return block.allow_multiple ? "multi" : "choice";
     case "confirmation":
+    case "agreement":
+      // Agreement's block answer is "yes" only when every item is
+      // checked (see agreementAllChecked in lib/types.ts).
       return "toggle";
     default:
       return null;
   }
+}
+
+/**
+ * The values a choice/multi condition may compare against for a source:
+ * the block's option list, or an Image Choice block's option labels.
+ */
+export function sourceOptionValues(block: Block): string[] {
+  if (block.type === "image_choice")
+    return (block.image_options ?? []).map((o) => o.label).filter(Boolean);
+  return (block.options ?? []).filter(Boolean);
 }
 
 /** The operator spec for an operator on a source kind, or null if it does not fit. */
@@ -320,7 +353,9 @@ export function isBlockVisible(
 /**
  * The answers that count: entries for hidden blocks removed (their
  * values must not validate, price, or persist). Keys that are not block
- * ids on this form pass through untouched.
+ * ids on this form pass through untouched, with one exception: a key
+ * of the form "<blockId>__<part>" belongs to that block (Agreement
+ * item consents, see agreementItemAnswerKey) and is pruned with it.
  */
 export function effectiveAnswers(blocks: Block[], answers: AnswerMap): AnswerMap {
   const visible = visibleBlockIds(blocks, answers);
@@ -330,31 +365,66 @@ export function effectiveAnswers(blocks: Block[], answers: AnswerMap): AnswerMap
   if (hiddenIds.size === 0) return answers;
   const out: AnswerMap = {};
   for (const [key, value] of Object.entries(answers)) {
-    if (!hiddenIds.has(key)) out[key] = value;
+    if (hiddenIds.has(key)) continue;
+    const sep = key.indexOf("__");
+    if (sep > 0 && hiddenIds.has(key.slice(0, sep))) continue;
+    out[key] = value;
   }
   return out;
 }
 
 /**
- * Price field presets (P1-9): a price block may carry a seller-set
- * default_value. The renderers display it prefilled; this fills it into
- * the answers a submit actually sends when the buyer never touched the
- * field, so what the buyer saw is what the order records. Only visible
- * blocks are filled (call after effectiveAnswers-style pruning, or pass
- * the raw answers and let visibility be recomputed here). The value is a
- * reference amount only: nothing in pricing ever reads it.
+ * Seller-set defaults (P1-9, extended tranche 2): some fields carry a
+ * value the buyer sees (or, for Hidden fields, never sees) before
+ * touching anything:
+ *
+ * - price: the seller preset (default_value), shown prefilled.
+ * - date / time: the seller default (default_value), shown prefilled.
+ * - slider: the configured start value, where the thumb rests.
+ * - hidden: the fixed value (hidden_value). The renderers first fill
+ *   the URL-parameter value when the buyer's link carries it; this
+ *   fill is the fallback for when no value arrived at all, which is
+ *   exactly the parity doc's "URL parameter, else default" rule.
+ *
+ * This fills a default into the answers a submit actually sends when
+ * the buyer never touched the field, so what the buyer saw is what the
+ * order records. Only visible blocks are filled (call after
+ * effectiveAnswers-style pruning, or pass the raw answers and let
+ * visibility be recomputed here). None of these values enter pricing:
+ * lib/pricing.ts does not read answers at all.
  */
 export function withFieldDefaults(blocks: Block[], answers: AnswerMap): AnswerMap {
   const visible = visibleBlockIds(blocks, answers);
   let out = answers;
-  for (const block of blocks) {
-    if (block.type !== "price" || !visible.has(block.id)) continue;
-    const preset = block.default_value?.trim();
-    if (!preset) continue;
-    const current = answers[block.id];
+  const fill = (block: Block, value: string) => {
+    const current = out[block.id];
     if (current == null || current === "") {
       if (out === answers) out = { ...answers };
-      out[block.id] = preset;
+      out[block.id] = value;
+    }
+  };
+  for (const block of blocks) {
+    if (!visible.has(block.id)) continue;
+    switch (block.type) {
+      case "price":
+      case "date":
+      case "time": {
+        const preset = block.default_value?.trim();
+        if (preset) fill(block, preset);
+        break;
+      }
+      case "slider":
+        // The resting thumb position, snapped and clamped by the same
+        // spec the renderers display (lib/slider.ts).
+        fill(block, sliderAnswerString(sliderAnswerValue(block, undefined)));
+        break;
+      case "hidden": {
+        const fixed = block.hidden_value?.trim();
+        if (fixed) fill(block, fixed);
+        break;
+      }
+      default:
+        break;
     }
   }
   return out;
@@ -425,8 +495,8 @@ export function conditionIssues(
           });
         } else if (
           (kind === "choice" || kind === "multi") &&
-          (source.options ?? []).length > 0 &&
-          !(source.options ?? []).some((o) => eqText(o, value))
+          sourceOptionValues(source).length > 0 &&
+          !sourceOptionValues(source).some((o) => eqText(o, value))
         ) {
           issues.push({
             blockId: block.id,

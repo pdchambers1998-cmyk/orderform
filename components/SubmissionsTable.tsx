@@ -4,7 +4,9 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { downloadCsv, submissionsToCsv } from "@/lib/csv";
+import { pollResultsForForm } from "@/lib/polls";
 import {
+  agreementItemAnswerKey,
   couponDisplayLabel,
   formatMoney,
   SUBMISSION_STATUSES,
@@ -33,6 +35,10 @@ export default function SubmissionsTable({
     .filter((s) => s.status !== "cancelled")
     .reduce((sum, s) => sum + s.total_cents, 0);
   const fieldBlocks = form.blocks.filter((b) => b.label);
+  // Poll aggregates (tranche 2): per-option counts over non-cancelled
+  // orders. An OrderForm design choice: the EZFormz audit could not
+  // verify an aggregate display (the audited account had no orders).
+  const pollResults = pollResultsForForm(form.blocks, submissions);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -154,6 +160,37 @@ export default function SubmissionsTable({
           Export CSV
         </button>
       </div>
+
+      {pollResults.length > 0 && (
+        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+          {pollResults.map((r) => (
+            <section key={r.block.id} className="rounded-xl bg-white p-4 shadow-sm">
+              <h2 className="font-semibold">{r.block.label || "Poll"}</h2>
+              <p className="text-xs text-neutral-500">
+                {r.total} response{r.total === 1 ? "" : "s"} (cancelled orders excluded)
+              </p>
+              <ul className="mt-3 space-y-2">
+                {r.counts.map((c) => {
+                  const pct = r.total > 0 ? Math.round((c.count / r.total) * 100) : 0;
+                  return (
+                    <li key={c.option}>
+                      <div className="flex justify-between text-sm">
+                        <span>{c.option}</span>
+                        <span className="font-medium">
+                          {c.count} · {pct}%
+                        </span>
+                      </div>
+                      <div className="mt-1 h-2 overflow-hidden rounded-full bg-neutral-100">
+                        <div className="h-full bg-emerald-600" style={{ width: `${pct}%` }} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
 
       {submissions.length === 0 ? (
         <p className="mt-8 rounded-xl bg-white p-6 text-neutral-600 shadow-sm">
@@ -347,6 +384,22 @@ export default function SubmissionsTable({
                       {fieldBlocks.map((b) => {
                         const v = sub.answers[b.id];
                         if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) return null;
+                        if (b.type === "agreement") {
+                          // Per-item detail lives on the order detail
+                          // page; here the count of agreed items.
+                          const items = b.agreement_items ?? [];
+                          const agreed = items.filter(
+                            (it) => sub.answers[agreementItemAnswerKey(b.id, it.id)] === "yes",
+                          ).length;
+                          return (
+                            <div key={b.id} className="flex gap-2">
+                              <dt className="font-medium text-neutral-500">{b.label}:</dt>
+                              <dd>
+                                Agreed to {agreed} of {items.length} item{items.length === 1 ? "" : "s"}
+                              </dd>
+                            </div>
+                          );
+                        }
                         return (
                           <div key={b.id} className="flex gap-2">
                             <dt className="font-medium text-neutral-500">{b.label}:</dt>

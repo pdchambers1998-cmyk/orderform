@@ -25,10 +25,41 @@ export type FieldBlockType =
   // in the private proofs bucket (see lib/file-upload.ts).
   | "price"
   | "rating"
-  | "file_upload";
+  | "file_upload"
+  // P1-9 tranche 2 (audit §3 BASIC): date/time native inputs; slider =
+  // range with min/max/step/start/show-value; multi_select = EZFormz
+  // "Multiple Choice" (answer is a list); image_choice = image-card
+  // options, single or multiple; hidden = seller-set value (fixed and/or
+  // URL parameter), never rendered to the buyer; calculation = computed
+  // from other numeric fields (lib/calculations.ts, never pricing);
+  // poll = one-pick question with per-option counts for the seller.
+  | "date"
+  | "time"
+  | "slider"
+  | "multi_select"
+  | "image_choice"
+  | "hidden"
+  | "calculation"
+  | "poll";
 
-/** Non-singleton content blocks: consent checkboxes and read-only panels. */
-export type ContentBlockType = "confirmation" | "text_panel" | "countdown";
+/**
+ * Non-singleton content blocks: consent checkboxes and read-only panels.
+ * Tranche 2 adds the LAYOUT inventory (heading, hyperlink, divider,
+ * image, section, page_break) and agreement (heading + separately
+ * recorded consent items; the single-checkbox confirmation block is
+ * unchanged for existing forms).
+ */
+export type ContentBlockType =
+  | "confirmation"
+  | "text_panel"
+  | "countdown"
+  | "heading"
+  | "hyperlink"
+  | "divider"
+  | "image"
+  | "section"
+  | "agreement"
+  | "page_break";
 
 export type BlockType = SingletonBlockType | FieldBlockType | ContentBlockType;
 
@@ -335,6 +366,72 @@ export interface BlockStyle {
   opacity?: number; // percent, 0-100
 }
 
+/**
+ * Calculation field config (P1-9 tranche 2). The parity doc's EZFormz
+ * model is a formula over `{Field Label}` refs with a Number / Currency
+ * / Percent display (help-doc row, PARTIAL: the formula syntax was not
+ * opened in the audit). OrderForm ships the constrained model instead:
+ * one operation over seller-selected numeric sources (number, slider,
+ * price, rating, or other calculations, acyclic), with the same three
+ * display modes. The result is displayed live, recorded with the
+ * answers, and NEVER enters lib/pricing.ts totals. Evaluation and
+ * validation live in lib/calculations.ts.
+ */
+export interface CalculationConfig {
+  operation: "sum" | "average" | "product" | "difference";
+  /** Source block ids, in order (difference reads exactly two: first minus second). */
+  source_ids: string[];
+  display: "number" | "currency" | "percent";
+}
+
+/** One Image Choice option: a picture plus the label recorded as the answer. */
+export interface ImageChoiceOption {
+  label: string;
+  image_url: string;
+}
+
+/** One Agreement item: its own consent checkbox, recorded separately. */
+export interface AgreementItem {
+  id: string;
+  text: string;
+}
+
+/**
+ * Agreement answers ride in the order's answers record twice over: the
+ * block's own answer is "yes" only when EVERY item is checked (so the
+ * block behaves as a toggle condition source, like confirmation), and
+ * each item's consent is recorded separately under this key.
+ */
+export function agreementItemAnswerKey(blockId: string, itemId: string): string {
+  return `${blockId}__${itemId}`;
+}
+
+/** True when every agreement item is checked in these answers. */
+export function agreementAllChecked(
+  block: Block,
+  answers: Record<string, string | string[]>,
+): boolean {
+  const items = block.agreement_items ?? [];
+  if (items.length === 0) return false;
+  return items.every((it) => answers[agreementItemAnswerKey(block.id, it.id)] === "yes");
+}
+
+/**
+ * The answers map after toggling one agreement item: the item's own key
+ * flips, and the block answer follows (all items checked = "yes").
+ */
+export function agreementToggleAnswers(
+  block: Block,
+  answers: Record<string, string | string[]>,
+  itemId: string,
+  checked: boolean,
+): Record<string, string | string[]> {
+  const next = { ...answers };
+  next[agreementItemAnswerKey(block.id, itemId)] = checked ? "yes" : "";
+  next[block.id] = agreementAllChecked(block, next) ? "yes" : "";
+  return next;
+}
+
 export interface Block {
   id: string;
   type: BlockType;
@@ -348,6 +445,38 @@ export interface Block {
   options?: string[];
   placeholder?: string;
   help_text?: string;
+  // slider field (P1-9 tranche 2): the documented EZFormz settings.
+  // Absent values fall back in lib/slider.ts (min 0, max 100, step 1,
+  // start = min, value shown).
+  slider_min?: number;
+  slider_max?: number;
+  slider_step?: number;
+  slider_start?: number;
+  slider_show_value?: boolean;
+  // image_choice field (tranche 2): options carry their own image; the
+  // recorded answer is the option LABEL (single string, or a list when
+  // allow_multiple is on), so orders stay readable without the images.
+  image_options?: ImageChoiceOption[];
+  allow_multiple?: boolean;
+  // hidden field (tranche 2): never rendered to the buyer. The recorded
+  // value is the URL parameter named by url_param when the buyer's link
+  // carries it, else hidden_value (the parity doc's model: URL parameter
+  // + default value; the value is data, not a secret).
+  hidden_value?: string;
+  url_param?: string;
+  // calculation field (tranche 2): see CalculationConfig above.
+  calculation?: CalculationConfig | null;
+  // agreement block (tranche 2): heading + items, each item its own
+  // required consent (see agreementItemAnswerKey).
+  agreement_items?: AgreementItem[];
+  // hyperlink block (tranche 2): link_text falls back to link_url;
+  // link_style "button" renders an accent button instead of a text link.
+  // Always opens in a new tab.
+  link_url?: string;
+  link_text?: string;
+  link_style?: "link" | "button";
+  // image block (tranche 2): image_url (shared with form_header) + alt.
+  alt_text?: string;
   // price field (P1-9): seller-set preset the buyer sees prefilled and can
   // change. A display string like "25.00"; the buyer's final value rides
   // in answers like any field and NEVER enters pricing (lib/pricing.ts
@@ -398,9 +527,28 @@ export const FIELD_BLOCK_TYPES: FieldBlockType[] = [
   "price",
   "rating",
   "file_upload",
+  "date",
+  "time",
+  "slider",
+  "multi_select",
+  "image_choice",
+  "hidden",
+  "calculation",
+  "poll",
 ];
 
-export const CONTENT_BLOCK_TYPES: ContentBlockType[] = ["confirmation", "text_panel", "countdown"];
+export const CONTENT_BLOCK_TYPES: ContentBlockType[] = [
+  "confirmation",
+  "text_panel",
+  "countdown",
+  "heading",
+  "agreement",
+  "hyperlink",
+  "divider",
+  "image",
+  "section",
+  "page_break",
+];
 
 export const DEFAULT_USERNAME_LABEL = "Username (Telegram / Discord / WhatsApp)";
 
@@ -499,6 +647,67 @@ export function saleIsLive(sale: FormSale | null | undefined, now = new Date()):
   return true;
 }
 
+/**
+ * Product Display settings (P1-10, audit §4 Display tab). Lives in
+ * FormSettings JSON like the sale: one display config per form, saved
+ * wholesale through the builder, no table needed. Every field is
+ * optional; resolveProductDisplay() supplies the defaults, and the two
+ * nullable fields use null for "legacy behavior" so forms saved before
+ * P1-10 render exactly as they did until the seller sets them.
+ */
+export type ProductDisplayStyle = "individual" | "dropdown"; // Individual / Dropdown buy multiple
+export type ProductImageSize = "small" | "medium" | "large" | "square" | "original"; // 120 / 200 / 320 / Square 1:1 / Original
+export type QuantityInputStyle = "number" | "dropdown"; // Number Input / Dropdown preset
+
+export interface ProductDisplaySettings {
+  display_style?: ProductDisplayStyle;
+  image_size?: ProductImageSize | null; // null/absent = each surface's legacy size
+  /** Buyer Low Stock Display: "Shows 'X left' when stock is at or below this number. Use 0 to hide it." Null/absent = legacy (always show the count). */
+  low_stock_threshold?: number | null;
+  quantity_style?: QuantityInputStyle;
+}
+
+export interface ResolvedProductDisplay {
+  display_style: ProductDisplayStyle;
+  image_size: ProductImageSize | null;
+  low_stock_threshold: number | null;
+  quantity_style: QuantityInputStyle;
+}
+
+export function resolveProductDisplay(
+  settings: FormSettings | null | undefined,
+): ResolvedProductDisplay {
+  const d = settings?.product_display;
+  const imageSizes: ProductImageSize[] = ["small", "medium", "large", "square", "original"];
+  return {
+    display_style: d?.display_style === "dropdown" ? "dropdown" : "individual",
+    image_size:
+      d?.image_size != null && imageSizes.includes(d.image_size) ? d.image_size : null,
+    low_stock_threshold:
+      typeof d?.low_stock_threshold === "number" ? d.low_stock_threshold : null,
+    quantity_style: d?.quantity_style === "dropdown" ? "dropdown" : "number",
+  };
+}
+
+/**
+ * The stock count a buyer should see as "X left", or null to show
+ * nothing (P1-10). With the form's Buyer Low Stock Display threshold
+ * unset, legacy behavior: the tracked count itself (each surface keeps
+ * its own presentation). With it set: the count only when stock is
+ * tracked, positive, and at or below the threshold; a threshold of 0
+ * hides the display entirely. Sold-out (0) is a separate state the
+ * surfaces already render on their own.
+ */
+export function lowStockCount(
+  stock: number | null | undefined,
+  threshold: number | null | undefined,
+): number | null {
+  if (stock == null) return null;
+  if (threshold == null) return stock;
+  if (threshold <= 0) return null;
+  return stock > 0 && stock <= threshold ? stock : null;
+}
+
 export interface FormSettings {
   moq: number; // minimum total item quantity, 0 = none (ignored in storefront mode)
   currency: string;
@@ -510,6 +719,7 @@ export interface FormSettings {
   sale?: FormSale; // form-wide sale (P0-5); absent = no sale configured
   allow_multiple_coupons?: boolean; // buyers may stack up to 5 codes (P0-6); absent/false = a new code replaces the current one
   request_payment_later?: boolean; // "Let buyers place orders now and request payment later." (P0-7); absent/false = payment confirmation is due at checkout per each method's rules
+  product_display?: ProductDisplaySettings; // Display tab (P1-10); absent = legacy defaults
 }
 
 export const DEFAULT_SETTINGS: FormSettings = {
@@ -548,22 +758,168 @@ export interface EzForm {
 }
 
 // ---------------------------------------------------------------- products
+/**
+ * One per-variant bulk tier (P1-10, audit §4 BULK panel): "Buy N" at a
+ * discount off the variant's unit price. kind "percent" = percent off
+ * the unit; "fixed_each" = cents off each unit; "fixed_total" = cents
+ * off the line total (the engine spreads it across the line's units,
+ * floored per unit, so unit_price_cents x quantity stays the line total:
+ * the discount can land up to quantity-1 cents short of the configured
+ * amount). value is a percent (1-100) or cents, per kind.
+ */
+export interface VariantBulkTier {
+  min_qty: number;
+  kind: "percent" | "fixed_each" | "fixed_total";
+  value: number;
+}
+
+export const VARIANT_BULK_KIND_OPTIONS: { value: VariantBulkTier["kind"]; label: string }[] = [
+  { value: "percent", label: "% off" },
+  { value: "fixed_each", label: "$ off each" },
+  { value: "fixed_total", label: "$ off line total" },
+];
+
+/** The EZFormz BULK panel's default tier: "Buy 5 = 10% off" (audit §4). */
+export const DEFAULT_VARIANT_BULK_TIER: VariantBulkTier = {
+  min_qty: 5,
+  kind: "percent",
+  value: 10,
+};
+
 export interface ProductVariant {
   id: string;
   name: string;
   price_cents: number;
   stock_quantity?: number | null; // null/absent = untracked (always available)
+  // P1-10 (audit §4 variant row): the infinity toggle, the seller's
+  // low-stock alert threshold, the per-order cap, the Published toggle,
+  // the Note chip's buyer-visible note, the SALE panel, and the BULK
+  // panel's per-variant tiers. All ride the variants JSONB.
+  /** Infinity toggle: stock is not tracked for this variant. Wins over stock_quantity when true. */
+  unlimited?: boolean;
+  /** LOW ALERT: seller-facing flag when tracked stock is at or below this. */
+  low_stock_alert?: number | null;
+  /** MAX/ORDER: maximum units of this variant per order; null/absent = no cap. */
+  max_per_order?: number | null;
+  /** Published toggle; absent = published (pre-P1-10 variants). */
+  published?: boolean;
+  /** Note chip: a short note shown to buyers with this variant. */
+  note?: string;
+  /** SALE panel: sale price while the sale is live (see variantSaleLive). */
+  sale_price_cents?: number | null;
+  /**
+   * SALE panel: when the variant sale ends, an ISO instant. The builder
+   * collects a date + time as America/Chicago wall clock ("Times in
+   * America/Chicago", audit §4) and converts; an expired sale falls back
+   * to the regular price everywhere. Null/absent = the sale runs until
+   * removed.
+   */
+  sale_ends_at?: string | null;
+  /** BULK panel: this variant's own bulk tiers (see lib/pricing.ts precedence). */
+  bulk_tiers?: VariantBulkTier[];
+}
+
+/** True when the variant is offered at checkout (absent flag = published). */
+export function variantPublished(v: ProductVariant): boolean {
+  return v.published !== false;
+}
+
+/**
+ * The variant's tracked stock, or null when untracked. The infinity
+ * toggle wins: an unlimited variant has no stock pool even if a stale
+ * stock_quantity lingers in the JSON.
+ */
+export function variantStock(v: ProductVariant): number | null {
+  if (v.unlimited) return null;
+  return v.stock_quantity ?? null;
 }
 
 /** True when a variant tracks stock and has none left. */
 export function variantOutOfStock(v: ProductVariant): boolean {
-  return v.stock_quantity != null && v.stock_quantity <= 0;
+  const stock = variantStock(v);
+  return stock != null && stock <= 0;
 }
 
-/** Buyer-facing stock suffix for a variant option: " (5 left)" or " (Out of Stock)"; "" when untracked. */
-export function variantStockSuffix(v: ProductVariant): string {
-  if (v.stock_quantity == null) return "";
-  return v.stock_quantity > 0 ? ` (${v.stock_quantity} left)` : " (Out of Stock)";
+/**
+ * Buyer-facing stock suffix for a variant option: " (5 left)" or
+ * " (Out of Stock)"; "" when untracked. When the form's Buyer Low Stock
+ * Display threshold is set (P1-10), the "N left" part shows only at or
+ * below it (and never when the threshold is 0); unset = legacy (always
+ * show the count). Out of stock always shows.
+ */
+export function variantStockSuffix(
+  v: ProductVariant,
+  lowStockThreshold?: number | null,
+): string {
+  const stock = variantStock(v);
+  if (stock == null) return "";
+  if (stock <= 0) return " (Out of Stock)";
+  if (lowStockThreshold != null && (lowStockThreshold <= 0 || stock > lowStockThreshold))
+    return "";
+  return ` (${stock} left)`;
+}
+
+/** True when the variant's SALE panel price is in effect at `now`. */
+export function variantSaleLive(v: ProductVariant, now = new Date()): boolean {
+  return (
+    v.sale_price_cents != null &&
+    v.sale_price_cents < v.price_cents &&
+    (v.sale_ends_at == null || new Date(v.sale_ends_at) > now)
+  );
+}
+
+/** The variant's unit price before bulk tiers: its sale price while live, else its price. */
+export function variantBasePrice(v: ProductVariant, now = new Date()): number {
+  return variantSaleLive(v, now) ? (v.sale_price_cents as number) : v.price_cents;
+}
+
+/** The best (highest min_qty that the quantity reaches) variant bulk tier, or null. */
+export function variantBulkTierFor(
+  v: ProductVariant,
+  quantity: number,
+): VariantBulkTier | null {
+  const tiers = [...(v.bulk_tiers ?? [])]
+    .filter((t) => t.min_qty > 0 && t.value > 0)
+    .sort((a, b) => b.min_qty - a.min_qty);
+  for (const tier of tiers) {
+    if (quantity >= tier.min_qty) return tier;
+  }
+  return null;
+}
+
+/**
+ * A unit price after the variant's own bulk tier (P1-10). Percent and
+ * $ off each reprice the unit directly; $ off line total is spread
+ * across the line's units (floored per unit) so the PricedLine
+ * invariant unit x quantity = line total keeps holding exactly.
+ */
+export function variantBulkUnitPrice(
+  v: ProductVariant,
+  unitCents: number,
+  quantity: number,
+): number {
+  if (quantity <= 0 || unitCents <= 0) return unitCents;
+  const tier = variantBulkTierFor(v, quantity);
+  if (!tier) return unitCents;
+  switch (tier.kind) {
+    case "percent":
+      return unitCents - Math.floor((unitCents * Math.min(100, tier.value)) / 100);
+    case "fixed_each":
+      return Math.max(0, unitCents - Math.round(tier.value));
+    case "fixed_total":
+      return Math.max(0, unitCents - Math.floor(Math.round(tier.value) / quantity));
+    default:
+      return unitCents;
+  }
+}
+
+/**
+ * Seller-facing low-stock flag (P1-10): the variant tracks stock, a LOW
+ * ALERT is set, and the remaining count is at or below it.
+ */
+export function variantLowStock(v: ProductVariant): boolean {
+  const stock = variantStock(v);
+  return stock != null && v.low_stock_alert != null && stock <= v.low_stock_alert;
 }
 
 export interface PricingTier {
@@ -577,7 +933,7 @@ export interface Product {
   name: string;
   description: string | null;
   image_url: string | null; // cover image (kept in sync with image_urls[0])
-  image_urls: string[]; // all gallery images; first entry is the cover
+  image_urls: string[]; // all gallery images; first entry is the cover (max 8, audit §4 "Photos 0/8")
   label: string | null;
   category: string | null; // storefront shelf/category name, null = uncategorized
   price_cents: number;
@@ -589,6 +945,46 @@ export interface Product {
   stock_quantity: number | null; // null = unlimited
   sort_order: number;
   is_active: boolean;
+  // P1-10 (audit §4 product editor): Volume/Size text shown to buyers,
+  // up to 8 outbound Links, and tag badges (defaults in
+  // DEFAULT_PRODUCT_TAGS plus seller customs). Columns added by
+  // supabase/migration-2026-12-17-products.sql (NOT run at build time);
+  // absent on rows read before it runs.
+  volume_size?: string | null; // e.g. "30 capsules, 10 ml"
+  links?: string[]; // up to 8 URLs
+  tags?: string[]; // badge labels shown above the product
+}
+
+/** The Tags tab's default tags (audit §4): 🔥 Best Seller, 🆕 New, ⭐ Popular, ⚡ Limited. */
+export const DEFAULT_PRODUCT_TAGS: { label: string; emoji: string }[] = [
+  { label: "Best Seller", emoji: "🔥" },
+  { label: "New", emoji: "🆕" },
+  { label: "Popular", emoji: "⭐" },
+  { label: "Limited", emoji: "⚡" },
+];
+
+/** The product's tags as clean labels (trimmed, non-empty, deduped). */
+export function productTags(p: Product): string[] {
+  const seen: string[] = [];
+  for (const t of p.tags ?? []) {
+    const label = typeof t === "string" ? t.trim() : "";
+    if (label && !seen.includes(label)) seen.push(label);
+  }
+  return seen;
+}
+
+/**
+ * The product's outbound links as clean URLs (trimmed, non-empty,
+ * http(s) only, max 8). The scheme filter matches save validation, so
+ * a link stored through any path (builder, API) can never render as a
+ * non-web href on a buyer surface.
+ */
+export function productLinks(p: Product): string[] {
+  return (p.links ?? [])
+    .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+    .map((u) => u.trim())
+    .filter((u) => /^https?:\/\//i.test(u))
+    .slice(0, 8);
 }
 
 /** Every image for a product: the gallery list, falling back to the cover. */
@@ -610,24 +1006,47 @@ export function effectiveBasePrice(p: Product, now = new Date()): number {
 }
 
 /**
+ * The published variant a line names, or null when the line is the base
+ * product. An unpublished variant resolves to null here too: it is not
+ * offered, so nothing may price against it (the pricing engine drops
+ * such lines; the submit route refuses them outright).
+ */
+export function publishedVariantFor(
+  p: Product,
+  variantId: string | null,
+): ProductVariant | null {
+  if (!variantId) return null;
+  const variant = p.variants.find((v) => v.id === variantId) ?? null;
+  return variant && variantPublished(variant) ? variant : null;
+}
+
+/**
  * The undiscounted unit price: variant price, or the product's list price.
- * No product sale price, no bulk tiers. The pricing engine uses this as the
- * base when the form-wide sale replaces (or out-bids) the catalog promos.
+ * No product sale price, no variant sale price, no bulk tiers of either
+ * kind. The pricing engine uses this as the base when the form-wide sale
+ * replaces (or out-bids) the catalog promos.
  */
 export function listUnitPriceFor(p: Product, variantId: string | null): number {
-  const variant = p.variants.find((v) => v.id === variantId) ?? null;
+  const variant = publishedVariantFor(p, variantId);
   return variant ? variant.price_cents : p.price_cents;
 }
 
-/** Unit price for a line: variant or sale/base price, then best bulk tier. */
+/**
+ * Unit price for a line, the catalog half of the pricing precedence
+ * (see lib/pricing.ts for the full order):
+ *  1. the variant's sale price while its SALE panel is live, else the
+ *     variant price; for base lines, the product's sale/base price;
+ *  2. the product's bulk tiers reprice the unit (best tier, min);
+ *  3. the variant's own bulk tier discounts that unit (P1-10).
+ */
 export function unitPriceFor(
   p: Product,
   variantId: string | null,
   quantity: number,
   now = new Date(),
 ): number {
-  const variant = p.variants.find((v) => v.id === variantId) ?? null;
-  let price = variant ? variant.price_cents : effectiveBasePrice(p, now);
+  const variant = publishedVariantFor(p, variantId);
+  let price = variant ? variantBasePrice(variant, now) : effectiveBasePrice(p, now);
   const tiers = [...(p.pricing_tiers ?? [])].sort((a, b) => b.min_qty - a.min_qty);
   for (const tier of tiers) {
     if (quantity >= tier.min_qty) {
@@ -635,6 +1054,7 @@ export function unitPriceFor(
       break;
     }
   }
+  if (variant) price = variantBulkUnitPrice(variant, price, quantity);
   return price;
 }
 

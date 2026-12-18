@@ -16,6 +16,8 @@ import {
   validatePaymentVerification,
 } from "@/lib/payment-verification";
 import { effectiveAnswers, visibleBlockIds, withFieldDefaults } from "@/lib/conditions";
+import { formatCalculationResult, withCalculationAnswers } from "@/lib/calculations";
+import { sliderAnswerValue } from "@/lib/slider";
 import { blockStyleCss } from "@/lib/block-style";
 import { countdownTargetMs } from "@/lib/countdown";
 import {
@@ -24,16 +26,26 @@ import {
 } from "@/lib/file-upload";
 import { isManifestTheme, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
+  AgreementSection,
   CountdownBlock,
+  DividerSection,
   FieldError,
+  HeadingSection,
+  HyperlinkSection,
+  ImageChoiceInput,
+  ImageSection,
   PRICE_REFERENCE_NOTE,
   PaymentMethodsPanel,
   ProofUpload,
   RatingInput,
+  SectionHeader,
+  SliderInput,
   US_STATES,
 } from "@/components/form-ui";
 import {
   DEFAULT_USERNAME_LABEL,
+  agreementAllChecked,
+  agreementToggleAnswers,
   formatMoney,
   methodConfirmation,
   paymentMethodPublished,
@@ -76,6 +88,10 @@ const ADDRESS_FIELDS: {
 const FIELD_BLOCK_TYPE_LIST = [
   "short_text", "long_text", "dropdown", "checkboxes", "radio", "number", "email", "phone",
   "price", "rating", "file_upload",
+  // Tranche 2: hidden and calculation are deliberately absent (a hidden
+  // field always has its seller-set value; a calculation is computed,
+  // never required). Agreement validates in its own switch case.
+  "date", "time", "slider", "multi_select", "image_choice", "poll",
 ];
 
 export interface PlacedDetails {
@@ -202,14 +218,49 @@ export default function CheckoutForm({
   const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
   const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
 
+  // Calculation fields (tranche 2): visibility and the live display
+  // run over answers enriched with computed values, as in the
+  // group-buy renderer.
+  const enrichedAnswers = useMemo(
+    () => withCalculationAnswers(form.blocks, answers),
+    [form.blocks, answers],
+  );
+
   // Conditional visibility (P0-8): the shared engine decides which
   // blocks show for the current answers, exactly as in the group-buy
   // renderer and the submit route. Hidden blocks render nothing, skip
   // validation, and their answers are pruned from the submit payload.
   const visibleIds = useMemo(
-    () => visibleBlockIds(form.blocks, answers),
-    [form.blocks, answers],
+    () => visibleBlockIds(form.blocks, enrichedAnswers),
+    [form.blocks, enrichedAnswers],
   );
+
+  // Hidden fields (tranche 2): never rendered; the value comes from
+  // the buyer's URL parameter when present, else the seller's fixed
+  // value (filled once on mount; the server repeats the fixed-value
+  // fallback via withFieldDefaults).
+  useEffect(() => {
+    const hiddenBlocks = form.blocks.filter((b) => b.type === "hidden");
+    if (hiddenBlocks.length === 0) return;
+    let params: URLSearchParams | null = null;
+    try {
+      params = new URLSearchParams(window.location.search);
+    } catch {
+      params = null;
+    }
+    setAnswers((prev) => {
+      let next = prev;
+      for (const b of hiddenBlocks) {
+        const fromUrl = b.url_param && params ? params.get(b.url_param) : null;
+        const v = fromUrl != null && fromUrl !== "" ? fromUrl : (b.hidden_value ?? "");
+        if (v && prev[b.id] !== v) {
+          if (next === prev) next = { ...prev };
+          next[b.id] = v;
+        }
+      }
+      return next;
+    });
+  }, [form.blocks]);
 
   const fingerprint = useMemo(
     () => computeFingerprint(items, shippingId),
@@ -481,14 +532,21 @@ export default function CheckoutForm({
           if (answers[block.id] !== "yes")
             push(block.id, block.label || "Confirmation", `Please confirm: ${block.label || "this statement"}`);
           break;
+        case "agreement":
+          if (!agreementAllChecked(block, answers))
+            push(block.id, block.label || "Agreement", `Please review and agree: ${block.label || "the agreement"}`);
+          break;
         default:
           if (block.required && FIELD_BLOCK_TYPE_LIST.includes(block.type)) {
             // A price field's seller preset counts as its value (the
-            // buyer sees it prefilled; withFieldDefaults records it).
+            // buyer sees it prefilled; withFieldDefaults records it). A
+            // slider always has a value: the thumb rests at its start.
             const v =
               block.type === "price"
                 ? answers[block.id] || block.default_value || ""
-                : answers[block.id];
+                : block.type === "slider"
+                  ? String(sliderAnswerValue(block, answers[block.id] as string | undefined))
+                  : answers[block.id];
             if (v == null || v === "" || (Array.isArray(v) && v.length === 0))
               push(block.id, block.label || "Field", `${block.label || "This field"} is required.`);
           }
@@ -537,7 +595,12 @@ export default function CheckoutForm({
           buyer_contact: buyerContact.trim(),
           buyer_notes: buyerNotes.trim() || null,
           address: form.blocks.some((b) => b.type === "address") ? address : null,
-          answers: withFieldDefaults(form.blocks, effectiveAnswers(form.blocks, answers)),
+          // Same pipeline as the group-buy renderer: prune hidden
+          // blocks, recompute calculations, fill seller defaults.
+          answers: withFieldDefaults(
+            form.blocks,
+            withCalculationAnswers(form.blocks, effectiveAnswers(form.blocks, answers)),
+          ),
           items,
           shipping_option_id: shippingId,
           coupon_codes:
@@ -696,7 +759,7 @@ export default function CheckoutForm({
             ))}
           </select>
         )}
-        {block.type === "radio" && (
+        {(block.type === "radio" || block.type === "poll") && (
           <div className="mt-1 space-y-1.5">
             {(block.options ?? []).map((o) => (
               <label key={o} className="flex items-center gap-2 text-sm">
@@ -712,7 +775,7 @@ export default function CheckoutForm({
             ))}
           </div>
         )}
-        {block.type === "checkboxes" && (
+        {(block.type === "checkboxes" || block.type === "multi_select") && (
           <div className="mt-1 space-y-1.5">
             {(block.options ?? []).map((o) => {
               const selected = ((value as string[]) ?? []).includes(o);
@@ -731,6 +794,49 @@ export default function CheckoutForm({
                 </label>
               );
             })}
+          </div>
+        )}
+        {block.type === "date" && (
+          <input
+            type="date"
+            value={((value as string) ?? "") || block.default_value || ""}
+            onChange={(e) => set(e.target.value)}
+            className={inputCls}
+            aria-label={block.label || "Date"}
+          />
+        )}
+        {block.type === "time" && (
+          <input
+            type="time"
+            value={((value as string) ?? "") || block.default_value || ""}
+            onChange={(e) => set(e.target.value)}
+            className={inputCls}
+            aria-label={block.label || "Time"}
+          />
+        )}
+        {block.type === "slider" && (
+          <SliderInput
+            block={block}
+            value={typeof value === "string" ? value : undefined}
+            onChange={set}
+            accent={accent}
+          />
+        )}
+        {block.type === "image_choice" && (
+          <ImageChoiceInput block={block} value={value} onChange={set} accent={accent} />
+        )}
+        {block.type === "calculation" && (
+          <div
+            className={`${inputCls} bg-neutral-50 font-semibold tabular-nums`}
+            aria-readonly="true"
+            aria-label={block.label || "Calculated result"}
+          >
+            {formatCalculationResult(
+              block,
+              typeof enrichedAnswers[block.id] === "string" && enrichedAnswers[block.id] !== ""
+                ? Number.parseFloat(enrichedAnswers[block.id] as string)
+                : null,
+            )}
           </div>
         )}
         <FieldError message={fieldErrors[block.id]} />
@@ -1041,6 +1147,41 @@ export default function CheckoutForm({
               targetMs={countdownTargetMs(block.target_date, block.target_time, block.target_tz)}
             />
           </section>
+        );
+      case "hidden":
+        // Never rendered to the buyer; its value rides in answers only.
+        return null;
+      case "page_break":
+        // Add Page applies to the group-buy renderer only; the
+        // storefront keeps its own single-page checkout flow.
+        return null;
+      case "heading":
+        return <HeadingSection key={block.id} block={block} />;
+      case "hyperlink":
+        return <HyperlinkSection key={block.id} block={block} accent={accent} />;
+      case "divider":
+        return <DividerSection key={block.id} block={block} />;
+      case "image":
+        return <ImageSection key={block.id} block={block} />;
+      case "section":
+        return (
+          <SectionHeader key={block.id} block={block} cardCls={cardCls} cardStyle={cardStyle} />
+        );
+      case "agreement":
+        return (
+          <AgreementSection
+            key={block.id}
+            block={block}
+            answers={answers}
+            onToggle={(itemId, checked) => {
+              clearError(block.id);
+              setAnswers((a) => agreementToggleAnswers(block, a, itemId, checked));
+            }}
+            accent={accent}
+            cardCls={cardCls}
+            cardStyle={cardStyle}
+            error={fieldErrors[block.id]}
+          />
         );
       default:
         return (

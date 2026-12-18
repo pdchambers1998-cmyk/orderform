@@ -3,11 +3,15 @@ import { notFound } from "next/navigation";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
 import OrderDetailControls from "@/components/OrderDetailControls";
 import {
+  agreementItemAnswerKey,
   couponDisplayLabel,
   formatMoney,
   formatOrderNumber,
+  variantLowStock,
+  variantStock,
   SUBMISSION_STATUS_LABELS,
   type EzForm,
+  type Product,
   type Submission,
 } from "@/lib/types";
 import { FIELD_UPLOAD_BUCKET } from "@/lib/file-upload";
@@ -35,6 +39,17 @@ export default async function OrderDetailPage({
     .single();
   if (!sub) notFound();
   const order = sub as Submission;
+
+  // Variant LOW ALERT flags (P1-10): load the form's products so an item
+  // whose variant sits at or below its alert threshold can be flagged
+  // for the seller here. Display only; stock itself moved at submit.
+  const { data: productRows } = await supabase
+    .from("products")
+    .select("*")
+    .eq("form_id", id);
+  const productsById = new Map(
+    ((productRows ?? []) as Product[]).map((p) => [p.id, p]),
+  );
 
   // Payment proofs live in a private bucket: mint a short-lived signed URL.
   let proofUrl: string | null = null;
@@ -95,15 +110,30 @@ export default async function OrderDetailPage({
         <section className="rounded-xl bg-white p-5 shadow-sm">
           <h2 className="font-semibold">Items</h2>
           <ul className="mt-3 space-y-1 text-sm">
-            {(order.items ?? []).map((item) => (
-              <li key={item.id} className="flex justify-between gap-4">
-                <span>
-                  {item.quantity} × {item.product_name}
-                  {item.variant_name ? ` (${item.variant_name})` : ""} at {formatMoney(item.unit_price_cents)}
-                </span>
-                <span>{formatMoney(item.line_total_cents)}</span>
-              </li>
-            ))}
+            {(order.items ?? []).map((item) => {
+              const itemProduct = item.product_id ? productsById.get(item.product_id) : undefined;
+              const itemVariant = item.variant_id
+                ? itemProduct?.variants.find((v) => v.id === item.variant_id)
+                : undefined;
+              const lowAlert = itemVariant && variantLowStock(itemVariant) ? itemVariant : null;
+              return (
+                <li key={item.id}>
+                  <div className="flex justify-between gap-4">
+                    <span>
+                      {item.quantity} × {item.product_name}
+                      {item.variant_name ? ` (${item.variant_name})` : ""} at {formatMoney(item.unit_price_cents)}
+                    </span>
+                    <span>{formatMoney(item.line_total_cents)}</span>
+                  </div>
+                  {lowAlert && (
+                    <p className="mt-0.5 text-xs font-medium text-amber-700">
+                      ⚠ Low stock: {variantStock(lowAlert) ?? 0} left of {itemVariant!.name}{" "}
+                      (alert at {lowAlert.low_stock_alert})
+                    </p>
+                  )}
+                </li>
+              );
+            })}
           </ul>
           <dl className="mt-4 space-y-1 border-t border-neutral-100 pt-3 text-sm">
             <div className="flex justify-between">
@@ -178,6 +208,30 @@ export default async function OrderDetailPage({
                 {fieldBlocks.map((b) => {
                   const v = order.answers[b.id];
                   if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) return null;
+                  if (b.type === "agreement") {
+                    // Each item's consent was recorded separately;
+                    // show the statements with their agreed state.
+                    const items = b.agreement_items ?? [];
+                    return (
+                      <div key={b.id}>
+                        <dt className="font-medium text-neutral-500">{b.label}:</dt>
+                        <dd>
+                          <ul className="mt-1 space-y-1">
+                            {items.map((it) => {
+                              const agreed =
+                                order.answers[agreementItemAnswerKey(b.id, it.id)] === "yes";
+                              return (
+                                <li key={it.id} className="flex gap-2">
+                                  <span aria-hidden="true">{agreed ? "✓" : "✗"}</span>
+                                  <span className={agreed ? "" : "text-neutral-400"}>{it.text}</span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </dd>
+                      </div>
+                    );
+                  }
                   const signed = b.type === "file_upload" ? fileUploadUrls.get(b.id) : undefined;
                   return (
                     <div key={b.id} className="flex gap-2">

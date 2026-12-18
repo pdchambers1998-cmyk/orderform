@@ -11,9 +11,11 @@ import {
   type CouponAdjustResult,
 } from "@/lib/coupons";
 import { applyOrderCoupons, loadCouponHistory } from "@/lib/coupons-server";
-import { effectiveAnswers, visibleBlockIds } from "@/lib/conditions";
+import { effectiveAnswers, visibleBlockIds, withFieldDefaults } from "@/lib/conditions";
+import { withCalculationAnswers } from "@/lib/calculations";
+import { agreementAllChecked, agreementItemAnswerKey } from "@/lib/types";
 import { formatStockError, toStockItems, type StockAdjustResult } from "@/lib/stock";
-import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
+import { formatMoney, generateOrderNumber, methodConfirmation, paymentMethodPublished, variantPublished, type Coupon, type EzForm, type PaymentMethod, type Product, type Promotion, type ShippingOption, type Submission } from "@/lib/types";
 import { normalizePaymentVerification, validatePaymentVerification } from "@/lib/payment-verification";
 import { isValidFieldUploadPath } from "@/lib/file-upload";
 
@@ -127,13 +129,38 @@ export async function POST(req: Request) {
       }
       continue;
     }
+    // Agreement blocks (tranche 2): EVERY item is its own required
+    // consent, recorded under its own answer key; the block answer is
+    // "yes" only when all items are checked. Both halves are verified
+    // here so a hand-built payload cannot fake one without the other.
+    if (block.type === "agreement") {
+      const items = block.agreement_items ?? [];
+      const allItems = items.every(
+        (it) => answers[agreementItemAnswerKey(block.id, it.id)] === "yes",
+      );
+      if (!allItems || !agreementAllChecked(block, answers) || answers[block.id] !== "yes") {
+        return NextResponse.json(
+          { error: `Please review and agree: ${block.label?.trim() || "the agreement"}` },
+          { status: 400 },
+        );
+      }
+      continue;
+    }
     if (!block.required) continue;
     if (block.type === "customer_info" || block.type === "products") continue;
     // Payment blocks are validated by the dedicated logic below (the proof
     // URL and method choice travel outside `answers`), so the generic
     // answers check must not reject them first.
     if (block.type === "payment_proof" || block.type === "payment_instructions") continue;
-    const v = answers[block.id];
+    // Hidden fields always carry their seller-set value (filled below
+    // if a client somehow omitted it), and calculations are computed,
+    // never answered: neither can be "missing" here.
+    if (block.type === "hidden" || block.type === "calculation") continue;
+    let v = answers[block.id];
+    // A slider's resting start value is its value when untouched.
+    if ((v == null || v === "") && block.type === "slider" && block.slider_start != null) {
+      v = String(block.slider_start);
+    }
     if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) {
       return NextResponse.json(
         { error: `"${block.label ?? block.type}" is required.` },
@@ -352,6 +379,43 @@ export async function POST(req: Request) {
     );
   }
 
+  // Variant availability + MAX/ORDER (P1-10). An item naming a variant
+  // that exists but is unpublished is refused outright (priceOrder has
+  // already dropped the line, which would otherwise silently shrink the
+  // order), and the per-variant MAX/ORDER cap is enforced on the
+  // aggregated quantity across duplicate items. A variant id naming
+  // nothing keeps the historical base-price fallback and is skipped.
+  {
+    const variantTotals = new Map<string, number>();
+    for (const item of items) {
+      if (!item.variant_id) continue;
+      const product = products.find((p) => p.id === item.product_id);
+      const variant = product?.variants.find((v) => v.id === item.variant_id);
+      if (!product || !variant) continue;
+      if (!variantPublished(variant)) {
+        return NextResponse.json(
+          { error: `That option for ${product.name} is no longer available.` },
+          { status: 400 },
+        );
+      }
+      const key = `${item.product_id}:${item.variant_id}`;
+      variantTotals.set(key, (variantTotals.get(key) ?? 0) + item.quantity);
+    }
+    for (const [key, qty] of variantTotals) {
+      const [pid, vid] = key.split(":");
+      const product = products.find((p) => p.id === pid)!;
+      const variant = product.variants.find((v) => v.id === vid)!;
+      if (variant.max_per_order != null && variant.max_per_order > 0 && qty > variant.max_per_order) {
+        return NextResponse.json(
+          {
+            error: `You can order at most ${variant.max_per_order} × ${product.name} (${variant.name}) per order.`,
+          },
+          { status: 400 },
+        );
+      }
+    }
+  }
+
   // Per-variant stock pre-check. Variant stock lives in the product row's
   // variants JSON (already loaded above), so this needs no service role.
   // This is a friendly early error only: stock_quantity is now the
@@ -404,7 +468,18 @@ export async function POST(req: Request) {
     buyer_notes: body.buyer_notes?.slice(0, 2000) ?? null,
     address: body.address ?? null,
     // Hidden blocks' answers do not count (P0-8): they are not stored.
-    answers: effectiveAnswers(typedForm.blocks, answers),
+    // Tranche 2: calculation values are recomputed HERE from the pruned
+    // answers (the stored figure is the server's own math, never the
+    // client's claim), and seller defaults (price/date/time presets,
+    // slider starts, hidden fixed values) are filled the same way the
+    // renderers fill them.
+    answers: withFieldDefaults(
+      typedForm.blocks,
+      withCalculationAnswers(
+        typedForm.blocks,
+        effectiveAnswers(typedForm.blocks, answers),
+      ),
+    ),
     shipping_option_id: shippingOption?.id ?? null,
     shipping_name: shippingOption?.name ?? null,
     payment_proof_url: body.payment_proof_url ?? null,

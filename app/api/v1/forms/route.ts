@@ -107,6 +107,11 @@ export async function POST(req: Request) {
         stock_quantity: (r.stock_quantity as number) ?? null,
         sort_order: i,
         is_active: r.is_active !== false,
+        // P1-10 product completeness (columns from
+        // migration-2026-12-17-products.sql).
+        volume_size: (r.volume_size as string) ?? null,
+        links: Array.isArray(r.links) ? r.links : [],
+        tags: Array.isArray(r.tags) ? r.tags : [],
       };
     });
     const { data } = await auth.admin.from("products").insert(rows).select("*");

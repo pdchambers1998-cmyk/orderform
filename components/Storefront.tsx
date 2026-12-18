@@ -5,21 +5,36 @@ import Image from "next/image";
 import Link from "next/link";
 import CheckoutForm, { type PlacedDetails } from "@/components/CheckoutForm";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
-import { PaymentMethodSummary, ProductGallery } from "@/components/form-ui";
+import {
+  PaymentMethodSummary,
+  ProductGallery,
+  ProductLinksList,
+  ProductTagBadges,
+  ProductVolumeLine,
+  QuantityControl,
+} from "@/components/form-ui";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
   effectiveBasePrice,
   formatMoney,
   formatOrderNumber,
+  lowStockCount,
   productImages,
+  resolveProductDisplay,
   storeLayout,
   unitPriceFor,
+  variantBasePrice,
   variantOutOfStock,
+  variantPublished,
+  variantSaleLive,
+  variantStock,
   variantStockSuffix,
   type EzForm,
   type Product,
+  type ProductVariant,
   type Promotion,
+  type ResolvedProductDisplay,
   type ShippingOption,
 } from "@/lib/types";
 
@@ -58,6 +73,8 @@ export default function Storefront({
   const accent = theme.primary_color;
   const manifest = isManifestTheme(theme);
   const layout = storeLayout(form);
+  // Product Display settings (P1-10), shared with the group-buy renderer.
+  const display = resolveProductDisplay(form.settings);
   const [lines, setLines] = useState<Record<string, CartLine>>({});
   const [hydrated, setHydrated] = useState(false);
   const [query, setQuery] = useState("");
@@ -88,7 +105,22 @@ export default function Storefront({
         for (const item of stored) {
           const product = products.find((p) => p.id === item.product_id);
           if (!product || !(item.quantity > 0)) continue;
-          const max = product.stock_quantity ?? 999;
+          // P1-10: a stored line for an unpublished variant is dropped,
+          // and quantities clamp to variant stock and MAX/ORDER too.
+          const variant = item.variant_id
+            ? product.variants.find((v) => v.id === item.variant_id)
+            : null;
+          if (item.variant_id && (!variant || !variantPublished(variant))) continue;
+          let max = product.stock_quantity ?? 999;
+          if (variant) {
+            max = Math.min(
+              max,
+              variantStock(variant) ?? 999,
+              variant.max_per_order != null && variant.max_per_order > 0
+                ? variant.max_per_order
+                : 999,
+            );
+          }
           next[lineKey(item)] = { ...item, quantity: Math.min(item.quantity, max) };
         }
         setLines(next);
@@ -339,17 +371,16 @@ export default function Storefront({
               accent={accent}
               cardStyle={cardStyle}
               manifest={manifest}
+              display={display}
               subtotal={priced.lines
                 .filter((l) => l.product_id === product.id)
                 .reduce((s, l) => s + l.line_total_cents, 0)}
               onOpen={() => setSelected(product)}
-              onQuickAdd={() =>
-                setLine(
-                  product,
-                  product.variants.length > 0 ? product.variants[0].id : null,
-                  qtyFor(product.id, product.variants.length > 0 ? product.variants[0].id : null) + 1,
-                )
-              }
+              onQuickAdd={() => {
+                // Quick-add uses the first PUBLISHED variant (P1-10).
+                const first = product.variants.find(variantPublished);
+                setLine(product, first?.id ?? null, qtyFor(product.id, first?.id ?? null) + 1);
+              }}
             />
           ))}
         </div>
@@ -363,17 +394,16 @@ export default function Storefront({
               accent={accent}
               cardStyle={cardStyle}
               manifest={manifest}
+              display={display}
               subtotal={priced.lines
                 .filter((l) => l.product_id === product.id)
                 .reduce((s, l) => s + l.line_total_cents, 0)}
               onOpen={() => setSelected(product)}
-              onQuickAdd={() =>
-                setLine(
-                  product,
-                  product.variants.length > 0 ? product.variants[0].id : null,
-                  qtyFor(product.id, product.variants.length > 0 ? product.variants[0].id : null) + 1,
-                )
-              }
+              onQuickAdd={() => {
+                // Quick-add uses the first PUBLISHED variant (P1-10).
+                const first = product.variants.find(variantPublished);
+                setLine(product, first?.id ?? null, qtyFor(product.id, first?.id ?? null) + 1);
+              }}
             />
           ))}
         </div>
@@ -414,6 +444,7 @@ export default function Storefront({
           accent={accent}
           cardStyle={cardStyle}
           manifest={manifest}
+          display={display}
           qtyFor={qtyFor}
           onClose={() => setSelected(null)}
           onAdd={(variantId, qty) => {
@@ -451,9 +482,19 @@ export default function Storefront({
               <ul className="space-y-4">
                 {priced.lines.map((line) => {
                   const product = products.find((p) => p.id === line.product_id)!;
-                  const variantId =
-                    product.variants.find((v) => v.name === line.variant_name)?.id ?? null;
-                  const maxQty = product.stock_quantity ?? 999;
+                  const lineVariant = line.variant_name
+                    ? product.variants.find((v) => v.name === line.variant_name)
+                    : undefined;
+                  const variantId = lineVariant?.id ?? null;
+                  // P1-10: the drawer cap folds in variant stock and the
+                  // variant's MAX/ORDER, not just the product's stock.
+                  const maxQty = Math.min(
+                    product.stock_quantity ?? 999,
+                    lineVariant ? (variantStock(lineVariant) ?? 999) : 999,
+                    lineVariant?.max_per_order != null && lineVariant.max_per_order > 0
+                      ? lineVariant.max_per_order
+                      : 999,
+                  );
                   return (
                     <li key={`${line.product_id}:${line.variant_name ?? ""}`} className="flex gap-3">
                       {productImages(product)[0] ? (
@@ -481,24 +522,14 @@ export default function Storefront({
                           {formatMoney(line.unit_price_cents)} each
                         </p>
                         <div className="mt-1.5 flex items-center gap-2.5">
-                          <button
-                            type="button"
-                            aria-label="Decrease quantity"
-                            onClick={() => setLine(product, variantId, line.quantity - 1)}
-                            className="h-7 w-7 rounded-full border border-neutral-300 text-sm font-bold hover:bg-neutral-100"
-                          >
-                            −
-                          </button>
-                          <span className="w-5 text-center text-sm font-semibold">{line.quantity}</span>
-                          <button
-                            type="button"
-                            aria-label="Increase quantity"
-                            disabled={line.quantity >= maxQty}
-                            onClick={() => setLine(product, variantId, line.quantity + 1)}
-                            className="h-7 w-7 rounded-full border border-neutral-300 text-sm font-bold hover:bg-neutral-100 disabled:opacity-40"
-                          >
-                            +
-                          </button>
+                          <QuantityControl
+                            qty={line.quantity}
+                            max={maxQty}
+                            style={display.quantity_style}
+                            small
+                            onQty={(q) => setLine(product, variantId, q)}
+                            ariaLabel={`Quantity for ${line.product_name}`}
+                          />
                           <button
                             type="button"
                             onClick={() => setLine(product, variantId, 0)}
@@ -572,6 +603,7 @@ function StoreCard({
   accent,
   cardStyle,
   manifest,
+  display,
   subtotal,
   onOpen,
   onQuickAdd,
@@ -581,6 +613,7 @@ function StoreCard({
   accent: string;
   cardStyle: React.CSSProperties;
   manifest: boolean;
+  display: ResolvedProductDisplay;
   subtotal: number;
   onOpen: () => void;
   onQuickAdd: () => void;
@@ -591,12 +624,29 @@ function StoreCard({
     base === product.sale_price_cents &&
     product.sale_price_cents < product.price_cents;
   const soldOut = product.stock_quantity === 0;
-  const fromPrice =
-    product.variants.length > 0
-      ? Math.min(...product.variants.map((v) => v.price_cents))
-      : base;
+  // Unpublished variants are not offered (P1-10): the "from" price and
+  // the variant count run over the published set, sale-aware.
+  const publishedVariants = product.variants.filter(variantPublished);
+  const hasVariants = publishedVariants.length > 0;
+  const fromPrice = hasVariants
+    ? Math.min(...publishedVariants.map((v) => variantBasePrice(v, now)))
+    : base;
   const images = productImages(product);
   const inCart = subtotal > 0;
+  const lowCount = lowStockCount(product.stock_quantity, display.low_stock_threshold);
+  // Image Size (P1-10): unset keeps the grid card's legacy 4:3 gallery.
+  const galleryCls =
+    display.image_size === "small"
+      ? { box: "h-[120px] w-full overflow-hidden", img: "h-[120px] w-full cursor-pointer object-cover" }
+      : display.image_size === "medium"
+        ? { box: "h-[200px] w-full overflow-hidden", img: "h-[200px] w-full cursor-pointer object-cover" }
+        : display.image_size === "large"
+          ? { box: "h-[320px] w-full overflow-hidden", img: "h-[320px] w-full cursor-pointer object-cover" }
+          : display.image_size === "square"
+            ? { box: "aspect-square w-full overflow-hidden", img: "aspect-square w-full cursor-pointer object-cover" }
+            : display.image_size === "original"
+              ? { box: "w-full overflow-hidden", img: "h-auto w-full cursor-pointer" }
+              : { box: "aspect-[4/3] w-full overflow-hidden", img: "aspect-[4/3] w-full cursor-pointer object-cover" };
   const selectedStyle: React.CSSProperties = inCart
     ? {
         ...cardStyle,
@@ -617,8 +667,8 @@ function StoreCard({
           <ProductGallery
             images={images}
             alt={product.name}
-            className="aspect-[4/3] w-full overflow-hidden"
-            imgClassName="aspect-[4/3] w-full cursor-pointer object-cover"
+            className={galleryCls.box}
+            imgClassName={galleryCls.img}
           />
         ) : (
           <button type="button" onClick={onOpen} className="block w-full text-left">
@@ -642,49 +692,66 @@ function StoreCard({
                 {product.label}
               </span>
             )}
+            <ProductTagBadges product={product} accent={accent} />
           </h3>
           {product.category?.trim() && (
             <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-neutral-400">
               {product.category.trim()}
             </p>
           )}
+          <ProductVolumeLine product={product} />
           {product.description && (
             <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
           )}
         </button>
+        <ProductLinksList product={product} />
         <div className={manifest ? "mf-tear mt-auto pt-3" : "mt-auto pt-2.5"}>
           <p className="font-semibold" style={{ color: accent }}>
-            {product.variants.length > 0 && (
+            {hasVariants && (
               <span className="mr-1 text-xs font-normal text-neutral-400">from</span>
             )}
             {formatMoney(fromPrice)}
-            {(product.compare_at_cents ?? 0) > base && product.variants.length === 0 && (
+            {(product.compare_at_cents ?? 0) > base && !hasVariants && (
               <span className="ml-2 font-normal text-neutral-400 line-through">
                 {formatMoney(product.compare_at_cents!)}
               </span>
             )}
-            {onSale && product.variants.length === 0 && (
+            {onSale && !hasVariants && (
               <span className="ml-2 font-normal text-neutral-400 line-through">
                 {formatMoney(product.price_cents)}
               </span>
             )}
           </p>
           {manifest ? (
-            soldOut ? null : product.stock_quantity != null && product.stock_quantity <= 25 ? (
+            soldOut ? null : display.low_stock_threshold == null ? (
+              product.stock_quantity != null && product.stock_quantity <= 25 ? (
+                <div className="mt-1.5">
+                  <LoadBar
+                    value={product.stock_quantity}
+                    max={25}
+                    label={`Left ${product.stock_quantity}`}
+                  />
+                </div>
+              ) : product.stock_quantity != null ? (
+                <p className="mt-0.5 text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
+              ) : null
+            ) : lowCount != null ? (
               <div className="mt-1.5">
                 <LoadBar
-                  value={product.stock_quantity}
-                  max={25}
-                  label={`Left ${product.stock_quantity}`}
+                  value={lowCount}
+                  max={Math.max(display.low_stock_threshold, 1)}
+                  label={`Left ${lowCount}`}
                 />
               </div>
-            ) : product.stock_quantity != null ? (
-              <p className="mt-0.5 text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
             ) : null
           ) : soldOut ? (
             <p className="mt-0.5 text-xs font-semibold text-red-600">Sold out</p>
-          ) : product.stock_quantity != null ? (
-            <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
+          ) : display.low_stock_threshold == null ? (
+            product.stock_quantity != null ? (
+              <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
+            ) : null
+          ) : lowCount != null ? (
+            <p className="mt-0.5 text-xs text-neutral-500">Only {lowCount} left</p>
           ) : null}
           {inCart && (
             <p className="mt-1.5 text-xs font-bold" style={{ color: accent }}>
@@ -698,7 +765,7 @@ function StoreCard({
             className={`mt-2.5 w-full py-2 text-sm font-semibold text-white disabled:opacity-40 ${manifest ? "mf-btn" : "rounded-lg"}`}
             style={{ backgroundColor: accent }}
           >
-            {product.variants.length > 0 ? "Add (first option)" : "Add to cart"}
+            {hasVariants ? "Add (first option)" : "Add to cart"}
           </button>
         </div>
       </div>
@@ -718,6 +785,7 @@ function StoreListCard({
   accent,
   cardStyle,
   manifest,
+  display,
   subtotal,
   onOpen,
   onQuickAdd,
@@ -727,6 +795,7 @@ function StoreListCard({
   accent: string;
   cardStyle: React.CSSProperties;
   manifest: boolean;
+  display: ResolvedProductDisplay;
   subtotal: number;
   onOpen: () => void;
   onQuickAdd: () => void;
@@ -737,12 +806,17 @@ function StoreListCard({
     base === product.sale_price_cents &&
     product.sale_price_cents < product.price_cents;
   const soldOut = product.stock_quantity === 0;
-  const fromPrice =
-    product.variants.length > 0
-      ? Math.min(...product.variants.map((v) => v.price_cents))
-      : base;
+  // Unpublished variants are not offered (P1-10), same rule as the grid
+  // card. (Image Size is not applied here: the stacked card's image is
+  // a fixed rail, not a gallery.)
+  const publishedVariants = product.variants.filter(variantPublished);
+  const hasVariants = publishedVariants.length > 0;
+  const fromPrice = hasVariants
+    ? Math.min(...publishedVariants.map((v) => variantBasePrice(v, now)))
+    : base;
   const images = productImages(product);
   const inCart = subtotal > 0;
+  const lowCount = lowStockCount(product.stock_quantity, display.low_stock_threshold);
   const selectedStyle: React.CSSProperties = inCart
     ? {
         ...cardStyle,
@@ -789,51 +863,68 @@ function StoreListCard({
                 {product.label}
               </span>
             )}
+            <ProductTagBadges product={product} accent={accent} />
           </h3>
           {product.category?.trim() && (
             <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-neutral-400">
               {product.category.trim()}
             </p>
           )}
+          <ProductVolumeLine product={product} />
           {product.description && (
             <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
           )}
         </button>
+        <ProductLinksList product={product} />
         <div className={manifest ? "mf-tear mt-auto pt-3" : "mt-auto pt-2.5"}>
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
               <p className="font-semibold" style={{ color: accent }}>
-                {product.variants.length > 0 && (
+                {hasVariants && (
                   <span className="mr-1 text-xs font-normal text-neutral-400">from</span>
                 )}
                 {formatMoney(fromPrice)}
-                {(product.compare_at_cents ?? 0) > base && product.variants.length === 0 && (
+                {(product.compare_at_cents ?? 0) > base && !hasVariants && (
                   <span className="ml-2 font-normal text-neutral-400 line-through">
                     {formatMoney(product.compare_at_cents!)}
                   </span>
                 )}
-                {onSale && product.variants.length === 0 && (
+                {onSale && !hasVariants && (
                   <span className="ml-2 font-normal text-neutral-400 line-through">
                     {formatMoney(product.price_cents)}
                   </span>
                 )}
               </p>
               {manifest ? (
-                soldOut ? null : product.stock_quantity != null && product.stock_quantity <= 25 ? (
+                soldOut ? null : display.low_stock_threshold == null ? (
+                  product.stock_quantity != null && product.stock_quantity <= 25 ? (
+                    <div className="mt-1.5 w-40 max-w-full">
+                      <LoadBar
+                        value={product.stock_quantity}
+                        max={25}
+                        label={`Left ${product.stock_quantity}`}
+                      />
+                    </div>
+                  ) : product.stock_quantity != null ? (
+                    <p className="mt-0.5 text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
+                  ) : null
+                ) : lowCount != null ? (
                   <div className="mt-1.5 w-40 max-w-full">
                     <LoadBar
-                      value={product.stock_quantity}
-                      max={25}
-                      label={`Left ${product.stock_quantity}`}
+                      value={lowCount}
+                      max={Math.max(display.low_stock_threshold, 1)}
+                      label={`Left ${lowCount}`}
                     />
                   </div>
-                ) : product.stock_quantity != null ? (
-                  <p className="mt-0.5 text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
                 ) : null
               ) : soldOut ? (
                 <p className="mt-0.5 text-xs font-semibold text-red-600">Sold out</p>
-              ) : product.stock_quantity != null ? (
-                <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
+              ) : display.low_stock_threshold == null ? (
+                product.stock_quantity != null ? (
+                  <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
+                ) : null
+              ) : lowCount != null ? (
+                <p className="mt-0.5 text-xs text-neutral-500">Only {lowCount} left</p>
               ) : null}
               {inCart && (
                 <p className="mt-1.5 text-xs font-bold" style={{ color: accent }}>
@@ -848,7 +939,7 @@ function StoreListCard({
               className={`px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 ${manifest ? "mf-btn" : "rounded-lg"}`}
               style={{ backgroundColor: accent }}
             >
-              {product.variants.length > 0 ? "Add (first option)" : "Add to cart"}
+              {hasVariants ? "Add (first option)" : "Add to cart"}
             </button>
           </div>
         </div>
@@ -863,6 +954,7 @@ function ProductDetail({
   accent,
   cardStyle,
   manifest,
+  display,
   qtyFor,
   onClose,
   onAdd,
@@ -872,22 +964,35 @@ function ProductDetail({
   accent: string;
   cardStyle: React.CSSProperties;
   manifest: boolean;
+  display: ResolvedProductDisplay;
   qtyFor: (pid: string, v: string | null) => number;
   onClose: () => void;
   onAdd: (variantId: string | null, qty: number) => void;
 }) {
-  const hasVariants = product.variants.length > 0;
+  // Unpublished variants are not offered (P1-10): the picker, the
+  // initial selection, and pricing all run over the published set.
+  const publishedVariants = product.variants.filter(variantPublished);
+  const hasVariants = publishedVariants.length > 0;
   const [variantId, setVariantId] = useState<string | null>(
     hasVariants
-      ? (product.variants.find((v) => !variantOutOfStock(v)) ?? product.variants[0]).id
+      ? (publishedVariants.find((v) => !variantOutOfStock(v)) ?? publishedVariants[0]).id
       : null,
   );
   const [qty, setQty] = useState(1);
-  const variant = product.variants.find((v) => v.id === variantId) ?? null;
+  const variant = publishedVariants.find((v) => v.id === variantId) ?? null;
   const unit = unitPriceFor(product, variantId, qtyFor(product.id, variantId) + qty, now);
   const soldOut = product.stock_quantity === 0;
   const variantSoldOut = variant != null && variantOutOfStock(variant);
-  const maxQty = Math.min(product.stock_quantity ?? 999, variant?.stock_quantity ?? 999);
+  /** Quantity cap for a variant: product stock, variant stock, MAX/ORDER. */
+  function capFor(v: ProductVariant | null): number {
+    return Math.min(
+      product.stock_quantity ?? 999,
+      v ? (variantStock(v) ?? 999) : 999,
+      v?.max_per_order != null && v.max_per_order > 0 ? v.max_per_order : 999,
+    );
+  }
+  const maxQty = capFor(variant);
+  const lowCount = lowStockCount(product.stock_quantity, display.low_stock_threshold);
   const detailBase = effectiveBasePrice(product, now);
   const detailOnSale =
     product.sale_price_cents != null &&
@@ -929,6 +1034,7 @@ function ProductDetail({
                   {product.label}
                 </span>
               )}
+              <ProductTagBadges product={product} accent={accent} />
             </h2>
             <button
               type="button"
@@ -943,44 +1049,81 @@ function ProductDetail({
               {product.category.trim()}
             </p>
           )}
+          <ProductVolumeLine product={product} />
           {product.description && (
             <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-neutral-700">
               {product.description}
             </p>
           )}
+          <ProductLinksList product={product} className="mt-2 flex flex-wrap gap-x-3 gap-y-1" />
           {hasVariants && (
             <div className="mt-4">
               <p className="text-sm font-medium">Option</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {product.variants.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    disabled={variantOutOfStock(v)}
-                    onClick={() => {
-                      setVariantId(v.id);
-                      setQty((q) =>
-                        Math.max(
-                          1,
-                          Math.min(
-                            q,
-                            Math.min(product.stock_quantity ?? 999, v.stock_quantity ?? 999),
-                          ),
-                        ),
-                      );
-                    }}
-                    className={`rounded-full px-3 py-1.5 text-sm font-medium disabled:opacity-40 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border"}`}
-                    style={
-                      v.id === variantId
-                        ? { backgroundColor: accent, borderColor: accent, color: "#fff" }
-                        : undefined
-                    }
-                  >
-                    {v.name} · {formatMoney(v.price_cents)}
-                    {variantStockSuffix(v)}
-                  </button>
-                ))}
-              </div>
+              {display.display_style === "dropdown" ? (
+                <select
+                  value={variantId ?? ""}
+                  aria-label="Choose an option"
+                  onChange={(e) => {
+                    const next = publishedVariants.find((v) => v.id === e.target.value) ?? null;
+                    setVariantId(next?.id ?? null);
+                    setQty((q) => Math.max(1, Math.min(q, capFor(next))));
+                  }}
+                  className="mt-2 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
+                >
+                  {publishedVariants.map((v) => (
+                    <option key={v.id} value={v.id} disabled={variantOutOfStock(v)}>
+                      {v.name} · {formatMoney(variantBasePrice(v, now))}
+                      {variantStockSuffix(v, display.low_stock_threshold)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {publishedVariants.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      disabled={variantOutOfStock(v)}
+                      onClick={() => {
+                        setVariantId(v.id);
+                        setQty((q) => Math.max(1, Math.min(q, capFor(v))));
+                      }}
+                      className={`rounded-full px-3 py-1.5 text-sm font-medium disabled:opacity-40 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border"}`}
+                      style={
+                        v.id === variantId
+                          ? { backgroundColor: accent, borderColor: accent, color: "#fff" }
+                          : undefined
+                      }
+                    >
+                      {v.name} · {formatMoney(variantBasePrice(v, now))}
+                      {variantSaleLive(v, now) && (
+                        <span className="ml-1 line-through opacity-60">
+                          {formatMoney(v.price_cents)}
+                        </span>
+                      )}
+                      {variantStockSuffix(v, display.low_stock_threshold)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {variant?.note?.trim() && (
+                <p className="mt-2 text-xs text-neutral-500">{variant.note.trim()}</p>
+              )}
+              {variant && (variant.bulk_tiers ?? []).some((t) => t.min_qty > 0 && t.value > 0) && (
+                <p className="mt-1 text-xs text-neutral-500">
+                  Bulk:{" "}
+                  {(variant.bulk_tiers ?? [])
+                    .filter((t) => t.min_qty > 0 && t.value > 0)
+                    .map((t) =>
+                      t.kind === "percent"
+                        ? `Buy ${t.min_qty} = ${t.value}% off`
+                        : t.kind === "fixed_each"
+                          ? `Buy ${t.min_qty} = ${formatMoney(t.value)} off each`
+                          : `Buy ${t.min_qty} = ${formatMoney(t.value)} off the line`,
+                    )
+                    .join(" · ")}
+                </p>
+              )}
             </div>
           )}
           {product.pricing_tiers.length > 0 && (
@@ -989,43 +1132,45 @@ function ProductDetail({
             </p>
           )}
           {manifest ? (
-            soldOut ? null : product.stock_quantity != null && product.stock_quantity <= 25 ? (
+            soldOut ? null : display.low_stock_threshold == null ? (
+              product.stock_quantity != null && product.stock_quantity <= 25 ? (
+                <div className="mt-3 max-w-xs">
+                  <LoadBar
+                    value={product.stock_quantity}
+                    max={25}
+                    label={`Left ${product.stock_quantity}`}
+                  />
+                </div>
+              ) : product.stock_quantity != null ? (
+                <p className="mt-3 text-sm text-neutral-500">{product.stock_quantity} on the dock</p>
+              ) : null
+            ) : lowCount != null ? (
               <div className="mt-3 max-w-xs">
                 <LoadBar
-                  value={product.stock_quantity}
-                  max={25}
-                  label={`Left ${product.stock_quantity}`}
+                  value={lowCount}
+                  max={Math.max(display.low_stock_threshold, 1)}
+                  label={`Left ${lowCount}`}
                 />
               </div>
-            ) : product.stock_quantity != null ? (
-              <p className="mt-3 text-sm text-neutral-500">{product.stock_quantity} on the dock</p>
             ) : null
           ) : soldOut ? (
             <p className="mt-3 text-sm font-semibold text-red-600">Sold out</p>
-          ) : product.stock_quantity != null ? (
-            <p className="mt-3 text-sm text-neutral-500">Only {product.stock_quantity} available</p>
+          ) : display.low_stock_threshold == null ? (
+            product.stock_quantity != null ? (
+              <p className="mt-3 text-sm text-neutral-500">Only {product.stock_quantity} available</p>
+            ) : null
+          ) : lowCount != null ? (
+            <p className="mt-3 text-sm text-neutral-500">Only {lowCount} left</p>
           ) : null}
           <div className="mt-5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                aria-label="Decrease quantity"
-                onClick={() => setQty(Math.max(1, qty - 1))}
-                className="h-9 w-9 rounded-full border border-neutral-300 text-lg font-bold hover:bg-neutral-100"
-              >
-                −
-              </button>
-              <span className="w-6 text-center font-semibold">{qty}</span>
-              <button
-                type="button"
-                aria-label="Increase quantity"
-                disabled={qty >= maxQty}
-                onClick={() => setQty(qty + 1)}
-                className="h-9 w-9 rounded-full border border-neutral-300 text-lg font-bold hover:bg-neutral-100 disabled:opacity-40"
-              >
-                +
-              </button>
-            </div>
+            <QuantityControl
+              qty={qty}
+              max={maxQty}
+              style={display.quantity_style}
+              manifest={manifest}
+              onQty={(q) => setQty(Math.max(1, q))}
+              ariaLabel="Quantity"
+            />
             <p className="text-lg font-bold" style={{ color: accent }}>
               {formatMoney(unit * qty)}
             </p>

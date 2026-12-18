@@ -16,6 +16,9 @@ import {
   validatePaymentVerification,
 } from "@/lib/payment-verification";
 import { effectiveAnswers, visibleBlockIds, withFieldDefaults } from "@/lib/conditions";
+import { formatCalculationResult, withCalculationAnswers } from "@/lib/calculations";
+import { activePageIndexes, pageIndexOfBlock, splitPages } from "@/lib/pages";
+import { sliderAnswerValue } from "@/lib/slider";
 import { blockStyleCss } from "@/lib/block-style";
 import { countdownTargetMs } from "@/lib/countdown";
 import {
@@ -25,33 +28,55 @@ import {
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
+  AgreementSection,
   CountdownBlock,
+  DividerSection,
   FieldError,
+  HeadingSection,
+  HyperlinkSection,
+  ImageChoiceInput,
+  ImageSection,
   PRICE_REFERENCE_NOTE,
   PaymentMethodsPanel,
   PaymentMethodSummary,
   ProductGallery,
+  ProductLinksList,
+  ProductTagBadges,
+  ProductVolumeLine,
   ProofUpload,
+  QuantityControl,
   RatingInput,
   ScrollButtons,
+  SectionHeader,
+  SliderInput,
   US_STATES,
 } from "@/components/form-ui";
 import {
   DEFAULT_USERNAME_LABEL,
+  agreementAllChecked,
+  agreementToggleAnswers,
   effectiveBasePrice,
   formatMoney,
   formatOrderNumber,
+  lowStockCount,
   methodConfirmation,
   paymentMethodPublished,
   productImages,
+  resolveProductDisplay,
   unitPriceFor,
+  variantBasePrice,
   variantOutOfStock,
+  variantPublished,
+  variantSaleLive,
+  variantStock,
   variantStockSuffix,
   type Block,
   type EzForm,
   type PaymentMethod,
   type Product,
+  type ProductVariant,
   type Promotion,
+  type ResolvedProductDisplay,
   type ShippingOption,
 } from "@/lib/types";
 
@@ -76,6 +101,10 @@ const ADDRESS_FIELDS: {
 const FIELD_BLOCK_TYPE_LIST = [
   "short_text", "long_text", "dropdown", "checkboxes", "radio", "number", "email", "phone",
   "price", "rating", "file_upload",
+  // Tranche 2: hidden and calculation are deliberately absent (a hidden
+  // field always has its seller-set value; a calculation is computed,
+  // never required). Agreement validates in its own switch case.
+  "date", "time", "slider", "multi_select", "image_choice", "poll",
 ];
 
 interface FieldErr {
@@ -98,6 +127,8 @@ interface DraftShape {
   address: Record<string, string>;
   couponInput: string;
   appliedCodes?: string[];
+  /** Add Page position when the draft was saved (tranche 2). */
+  page?: number;
 }
 
 interface AppliedCoupon {
@@ -263,6 +294,9 @@ export default function PublicOrderForm({
   // No method selected (or none defined): the proof block's own flag rules.
   // "Request payment later" (P0-7) waives both requirements.
   const payLater = Boolean(form.settings?.request_payment_later);
+  // Product Display settings (P1-10): style, image size, low-stock
+  // threshold, quantity style, resolved once for every product card.
+  const productDisplay = resolveProductDisplay(form.settings);
   const selectedConfirmation = selectedMethod ? methodConfirmation(selectedMethod) : null;
   const customerBlock = form.blocks.find((b) => b.type === "customer_info");
   const usernameLabel = customerBlock?.username_label || DEFAULT_USERNAME_LABEL;
@@ -308,22 +342,113 @@ export default function PublicOrderForm({
     : null;
   const moq = form.settings?.moq ?? 0;
 
+  // Calculation fields (tranche 2): the answers other logic sees are
+  // enriched with every visible calculation's computed value, so a
+  // calculation can feed conditions and other calculations live. The
+  // raw `answers` state stays what the buyer typed.
+  const enrichedAnswers = useMemo(
+    () => withCalculationAnswers(form.blocks, answers),
+    [form.blocks, answers],
+  );
+
   // Conditional visibility (P0-8): the shared engine decides which
   // blocks show for the current answers. Hidden blocks render nothing,
   // skip validation, and their answers are pruned from the submit
   // payload (effectiveAnswers); the server re-runs the same engine.
   const visibleIds = useMemo(
-    () => visibleBlockIds(form.blocks, answers),
-    [form.blocks, answers],
+    () => visibleBlockIds(form.blocks, enrichedAnswers),
+    [form.blocks, enrichedAnswers],
   );
+
+  // Hidden fields (tranche 2): never rendered; their value comes from
+  // the buyer's URL when it carries the configured parameter, else the
+  // seller's fixed value. Filled once on mount (the URL does not change
+  // during checkout); the fixed-value fallback also runs server-side
+  // via withFieldDefaults, so the recorded value matches either way.
+  const hiddenBlockIds = useMemo(
+    () => new Set(form.blocks.filter((b) => b.type === "hidden").map((b) => b.id)),
+    [form.blocks],
+  );
+  useEffect(() => {
+    const hiddenBlocks = form.blocks.filter((b) => b.type === "hidden");
+    if (hiddenBlocks.length === 0) return;
+    let params: URLSearchParams | null = null;
+    try {
+      params = new URLSearchParams(window.location.search);
+    } catch {
+      params = null;
+    }
+    setAnswers((prev) => {
+      let next = prev;
+      for (const b of hiddenBlocks) {
+        const fromUrl = b.url_param && params ? params.get(b.url_param) : null;
+        const v = fromUrl != null && fromUrl !== "" ? fromUrl : (b.hidden_value ?? "");
+        if (v && prev[b.id] !== v) {
+          if (next === prev) next = { ...prev };
+          next[b.id] = v;
+        }
+      }
+      return next;
+    });
+  }, [form.blocks]);
+
+  // Add Page pagination (tranche 2): page_break blocks split the form
+  // into pages (lib/pages.ts). Only ACTIVE pages (at least one visible
+  // block) are navigable: a page whose blocks are all hidden by
+  // conditions is skipped. With no breaks there is exactly one page
+  // and the form renders exactly as before.
+  const pages = useMemo(() => splitPages(form.blocks), [form.blocks]);
+  const paginated = pages.length > 1;
+  const [pageIdx, setPageIdx] = useState(0);
+  const activePages = useMemo(
+    () => activePageIndexes(pages, visibleIds),
+    [pages, visibleIds],
+  );
+  const page = activePages.includes(pageIdx) ? pageIdx : (activePages[0] ?? 0);
+  const pagePos = Math.max(0, activePages.indexOf(page));
+  const isLastPage = activePages.length === 0 || pagePos >= activePages.length - 1;
+  const formTopRef = useRef<HTMLFormElement>(null);
+
+  function scrollToFormTop() {
+    window.setTimeout(() => {
+      formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  }
+  function goNextPage() {
+    const errs = validate(pages[page]);
+    if (errs.length > 0) {
+      showErrors(errs);
+      return;
+    }
+    setFieldErrors({});
+    setSummary(null);
+    const next = activePages[pagePos + 1];
+    if (next != null) {
+      setPageIdx(next);
+      scrollToFormTop();
+    }
+  }
+  function goPrevPage() {
+    const prev = activePages[pagePos - 1];
+    if (prev != null) {
+      setPageIdx(prev);
+      scrollToFormTop();
+    }
+  }
 
   const draftShape: DraftShape = useMemo(
     () => ({
-      lines, shippingId, selectedMethodId, verification, answers,
+      lines, shippingId, selectedMethodId, verification,
+      // Hidden-field values are deterministic (URL / seller-set), so
+      // they never ride in a draft; the mount fill restores them.
+      answers: Object.fromEntries(
+        Object.entries(answers).filter(([k]) => !hiddenBlockIds.has(k)),
+      ),
       firstName, lastName, username, buyerContact, buyerNotes, address, couponInput,
       appliedCodes: appliedCoupons.map((c) => c.code),
+      page: pageIdx,
     }),
-    [lines, shippingId, selectedMethodId, verification, answers, firstName, lastName, username, buyerContact, buyerNotes, address, couponInput, appliedCoupons],
+    [lines, shippingId, selectedMethodId, verification, answers, hiddenBlockIds, firstName, lastName, username, buyerContact, buyerNotes, address, couponInput, appliedCoupons, pageIdx],
   );
   const draftShapeRef = useRef(draftShape);
   draftShapeRef.current = draftShape;
@@ -394,6 +519,7 @@ export default function PublicOrderForm({
     setBuyerNotes(d.buyerNotes ?? "");
     setAddress(d.address ?? {});
     setCouponInput(d.couponInput ?? "");
+    setPageIdx(typeof d.page === "number" ? d.page : 0);
     setPendingDraft(null);
     setDraftPhase("active");
     // Re-validate any coupon codes saved in the draft against the
@@ -638,11 +764,19 @@ export default function PublicOrderForm({
   }
 
   // ---------------------------------------------------------------- validation
-  function validate(): FieldErr[] {
+  /**
+   * Validate the whole form, or one Add Page page when scopeBlocks is
+   * given (Next cannot advance past an invalid required field on the
+   * current page; submit validates everything and routes the buyer
+   * back to the first page holding an error).
+   */
+  function validate(scopeBlocks?: Block[]): FieldErr[] {
+    const scope = scopeBlocks ? new Set(scopeBlocks.map((b) => b.id)) : null;
     const errs: FieldErr[] = [];
     const push = (key: string, label: string, message: string) =>
       errs.push({ key, label, message });
     for (const block of form.blocks) {
+      if (scope && !scope.has(block.id)) continue;
       if (!visibleIds.has(block.id)) continue; // hidden blocks never trap the buyer
       switch (block.type) {
         case "products":
@@ -702,14 +836,21 @@ export default function PublicOrderForm({
           if (answers[block.id] !== "yes")
             push(block.id, block.label || "Confirmation", `Please confirm: ${block.label || "this statement"}`);
           break;
+        case "agreement":
+          if (!agreementAllChecked(block, answers))
+            push(block.id, block.label || "Agreement", `Please review and agree: ${block.label || "the agreement"}`);
+          break;
         default:
           if (block.required && FIELD_BLOCK_TYPE_LIST.includes(block.type)) {
             // A price field's seller preset counts as its value (the
-            // buyer sees it prefilled; withFieldDefaults records it).
+            // buyer sees it prefilled; withFieldDefaults records it). A
+            // slider always has a value: the thumb rests at its start.
             const v =
               block.type === "price"
                 ? answers[block.id] || block.default_value || ""
-                : answers[block.id];
+                : block.type === "slider"
+                  ? String(sliderAnswerValue(block, answers[block.id] as string | undefined))
+                  : answers[block.id];
             if (v == null || v === "" || (Array.isArray(v) && v.length === 0))
               push(block.id, block.label || "Field", `${block.label || "This field"} is required.`);
           }
@@ -719,6 +860,45 @@ export default function PublicOrderForm({
     return errs;
   }
 
+  /** The block id an error key belongs to (for Add Page error routing). */
+  function blockIdForErrorKey(key: string): string | null {
+    if (form.blocks.some((b) => b.id === key)) return key;
+    if (key === "products")
+      return form.blocks.find((b) => b.type === "products")?.id ?? null;
+    if (["first_name", "last_name", "username", "contact"].includes(key))
+      return form.blocks.find((b) => b.type === "customer_info")?.id ?? null;
+    if (key === "shipping" || key.startsWith("address."))
+      return form.blocks.find((b) => b.type === "address")?.id ?? null;
+    if (key === "payment_proof")
+      return form.blocks.find((b) => b.type === "payment_proof")?.id ?? null;
+    if (key.startsWith("payment_"))
+      return form.blocks.find((b) => b.type === "payment_instructions")?.id ?? null;
+    return null;
+  }
+
+  function showErrors(errs: FieldErr[]) {
+    const map: Record<string, string> = {};
+    for (const err of errs) map[err.key] = err.message;
+    setFieldErrors(map);
+    setSummary(
+      errs.length === 1
+        ? `Please complete: ${errs[0].label}.`
+        : `Please complete: ${errs[0].label} and ${errs.length - 1} more required fields.`,
+    );
+    // Add Page: if the first error lives on another page, go there.
+    if (paginated) {
+      const owner = blockIdForErrorKey(errs[0].key);
+      const target = owner ? pageIndexOfBlock(pages, owner) : -1;
+      if (target >= 0 && target !== page) setPageIdx(target);
+    }
+    const firstKey = errs[0].key;
+    window.setTimeout(() => {
+      document
+        .querySelector(`[data-err="${firstKey}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     // Preview is hard-blocked here as well as at the disabled button:
@@ -726,20 +906,7 @@ export default function PublicOrderForm({
     if (preview) return;
     const errs = validate();
     if (errs.length > 0) {
-      const map: Record<string, string> = {};
-      for (const err of errs) map[err.key] = err.message;
-      setFieldErrors(map);
-      setSummary(
-        errs.length === 1
-          ? `Please complete: ${errs[0].label}.`
-          : `Please complete: ${errs[0].label} and ${errs.length - 1} more required fields.`,
-      );
-      const firstKey = errs[0].key;
-      window.setTimeout(() => {
-        document
-          .querySelector(`[data-err="${firstKey}"]`)
-          ?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }, 60);
+      showErrors(errs);
       return;
     }
     setFieldErrors({});
@@ -758,7 +925,14 @@ export default function PublicOrderForm({
           buyer_contact: buyerContact.trim(),
           buyer_notes: buyerNotes.trim() || null,
           address: form.blocks.some((b) => b.type === "address") ? address : null,
-          answers: withFieldDefaults(form.blocks, effectiveAnswers(form.blocks, answers)),
+          // Pipeline: prune hidden blocks' answers, recompute the
+          // calculation values from what remains, then fill seller
+          // defaults (price/date/time/slider/hidden). The server runs
+          // the same pipeline authoritatively.
+          answers: withFieldDefaults(
+            form.blocks,
+            withCalculationAnswers(form.blocks, effectiveAnswers(form.blocks, answers)),
+          ),
           items,
           shipping_option_id: shippingId,
           coupon_codes:
@@ -969,7 +1143,7 @@ export default function PublicOrderForm({
             ))}
           </select>
         )}
-        {block.type === "radio" && (
+        {(block.type === "radio" || block.type === "poll") && (
           <div className="mt-1 space-y-1.5">
             {(block.options ?? []).map((o) => (
               <label key={o} className="flex items-center gap-2 text-sm">
@@ -985,7 +1159,7 @@ export default function PublicOrderForm({
             ))}
           </div>
         )}
-        {block.type === "checkboxes" && (
+        {(block.type === "checkboxes" || block.type === "multi_select") && (
           <div className="mt-1 space-y-1.5">
             {(block.options ?? []).map((o) => {
               const selected = ((value as string[]) ?? []).includes(o);
@@ -1004,6 +1178,49 @@ export default function PublicOrderForm({
                 </label>
               );
             })}
+          </div>
+        )}
+        {block.type === "date" && (
+          <input
+            type="date"
+            value={((value as string) ?? "") || block.default_value || ""}
+            onChange={(e) => set(e.target.value)}
+            className={inputCls}
+            aria-label={block.label || "Date"}
+          />
+        )}
+        {block.type === "time" && (
+          <input
+            type="time"
+            value={((value as string) ?? "") || block.default_value || ""}
+            onChange={(e) => set(e.target.value)}
+            className={inputCls}
+            aria-label={block.label || "Time"}
+          />
+        )}
+        {block.type === "slider" && (
+          <SliderInput
+            block={block}
+            value={typeof value === "string" ? value : undefined}
+            onChange={set}
+            accent={accent}
+          />
+        )}
+        {block.type === "image_choice" && (
+          <ImageChoiceInput block={block} value={value} onChange={set} accent={accent} />
+        )}
+        {block.type === "calculation" && (
+          <div
+            className={`${inputCls} bg-neutral-50 font-semibold tabular-nums`}
+            aria-readonly="true"
+            aria-label={block.label || "Calculated result"}
+          >
+            {formatCalculationResult(
+              block,
+              typeof enrichedAnswers[block.id] === "string" && enrichedAnswers[block.id] !== ""
+                ? Number.parseFloat(enrichedAnswers[block.id] as string)
+                : null,
+            )}
           </div>
         )}
         <FieldError message={fieldErrors[block.id]} />
@@ -1069,6 +1286,7 @@ export default function PublicOrderForm({
                     qtyFor={qtyFor}
                     setLine={setLine}
                     subtotal={subtotalFor(product.id)}
+                    display={productDisplay}
                   />
                 ))}
                 {products.length === 0 && (
@@ -1414,6 +1632,40 @@ export default function PublicOrderForm({
             />
           </section>
         );
+      case "hidden":
+        // Never rendered to the buyer; its value rides in answers only.
+        return null;
+      case "page_break":
+        // A boundary marker: splitPages() already consumed it.
+        return null;
+      case "heading":
+        return <HeadingSection key={block.id} block={block} />;
+      case "hyperlink":
+        return <HyperlinkSection key={block.id} block={block} accent={accent} />;
+      case "divider":
+        return <DividerSection key={block.id} block={block} />;
+      case "image":
+        return <ImageSection key={block.id} block={block} />;
+      case "section":
+        return (
+          <SectionHeader key={block.id} block={block} cardCls={cardCls} cardStyle={cardStyle} />
+        );
+      case "agreement":
+        return (
+          <AgreementSection
+            key={block.id}
+            block={block}
+            answers={answers}
+            onToggle={(itemId, checked) => {
+              clearError(block.id);
+              setAnswers((a) => agreementToggleAnswers(block, a, itemId, checked));
+            }}
+            accent={accent}
+            cardCls={cardCls}
+            cardStyle={cardStyle}
+            error={fieldErrors[block.id]}
+          />
+        );
       default:
         return (
           <section key={block.id} className={cardCls} style={cardStyle}>
@@ -1428,7 +1680,7 @@ export default function PublicOrderForm({
   const coverImage = headerBlock?.image_url || theme.header_image_url;
 
   const orderForm = (
-    <form onSubmit={onSubmit} className="space-y-5">
+    <form onSubmit={onSubmit} className="space-y-5" ref={formTopRef}>
       <input
         type="text"
         name="website"
@@ -1464,8 +1716,46 @@ export default function PublicOrderForm({
         </div>
       )}
 
-      {form.blocks.map((block) => (visibleIds.has(block.id) ? renderBlock(block) : null))}
+      {/* Add Page: only the current page's blocks render. Without page
+          breaks there is one page holding every block, as before. */}
+      {pages[page].map((block) => (visibleIds.has(block.id) ? renderBlock(block) : null))}
 
+      {paginated && !isLastPage && (
+        <div className="rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
+          <div className="flex items-center justify-between text-sm font-medium">
+            <span>
+              Page {pagePos + 1} of {activePages.length}
+            </span>
+            <span className="text-neutral-400">More on the next page</span>
+          </div>
+          {summary && (
+            <p className="mt-3 rounded-lg bg-red-600/90 px-3 py-2 text-sm font-medium text-white" role="alert">
+              {summary}
+            </p>
+          )}
+          <div className="mt-3 flex gap-2">
+            {pagePos > 0 && (
+              <button
+                type="button"
+                onClick={goPrevPage}
+                className="shrink-0 rounded-xl border border-neutral-600 px-4 py-3 font-semibold text-white hover:bg-neutral-800"
+              >
+                ← Previous
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={goNextPage}
+              className={`w-full flex-1 py-3 font-semibold text-white ${manifest ? "mf-btn" : "rounded-xl"}`}
+              style={{ backgroundColor: accent }}
+            >
+              Next →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(!paginated || isLastPage) && (
       <div className="rounded-2xl bg-neutral-900 p-4 text-white shadow-lg">
         <dl className="space-y-1 text-sm">
           <div className="flex justify-between">
@@ -1534,6 +1824,15 @@ export default function PublicOrderForm({
               ← Back
             </button>
           )}
+          {paginated && pagePos > 0 && (
+            <button
+              type="button"
+              onClick={goPrevPage}
+              className="shrink-0 rounded-xl border border-neutral-600 px-4 py-3 font-semibold text-white hover:bg-neutral-800"
+            >
+              ← Previous
+            </button>
+          )}
           <button
             type="submit"
             disabled={busy || preview}
@@ -1543,10 +1842,16 @@ export default function PublicOrderForm({
             {preview ? "Preview only" : busy ? "Placing order..." : "Place order"}
           </button>
         </div>
+        {paginated && (
+          <p className="mt-2 text-center text-xs text-neutral-400">
+            Page {pagePos + 1} of {activePages.length}
+          </p>
+        )}
         <p className="mt-2 text-center text-xs text-neutral-400">
           No payment is taken here. The seller will contact you to arrange it.
         </p>
       </div>
+      )}
 
       <footer className="flex items-center justify-between pb-4 text-xs opacity-70">
         <span>
@@ -1685,6 +1990,7 @@ function ProductCard({
   qtyFor,
   setLine,
   subtotal,
+  display,
 }: {
   product: Product;
   now: Date;
@@ -1694,16 +2000,23 @@ function ProductCard({
   qtyFor: (pid: string, v: string | null) => number;
   setLine: (p: Product, v: string | null, qty: number) => void;
   subtotal: number;
+  display: ResolvedProductDisplay;
 }) {
-  const hasVariants = product.variants.length > 0;
+  // Unpublished variants are not offered (P1-10): every variant list
+  // below runs over the published set only.
+  const variants = product.variants.filter(variantPublished);
+  const hasVariants = variants.length > 0;
   const images = productImages(product);
   const base = effectiveBasePrice(product, now);
   const onSale = product.sale_price_cents != null && base === product.sale_price_cents && product.sale_price_cents < product.price_cents;
   const maxQty = product.stock_quantity ?? 999;
   const selected = subtotal > 0;
   const baseQty = qtyFor(product.id, null);
-  const chosenVariants = product.variants.filter((v) => qtyFor(product.id, v.id) > 0);
-  const fromPrice = hasVariants ? Math.min(...product.variants.map((v) => v.price_cents)) : base;
+  const chosenVariants = variants.filter((v) => qtyFor(product.id, v.id) > 0);
+  const fromPrice = hasVariants
+    ? Math.min(...variants.map((v) => variantBasePrice(v, now)))
+    : base;
+  const lowCount = lowStockCount(product.stock_quantity, display.low_stock_threshold);
 
   const countdown = useMemo(() => {
     if (!onSale || !product.sale_ends_at) return null;
@@ -1725,37 +2038,74 @@ function ProductCard({
       }
     : cardStyle;
 
-  function Stepper({
-    qty,
-    onQty,
-    max = maxQty,
-  }: {
-    qty: number;
-    onQty: (q: number) => void;
-    max?: number;
-  }) {
-    return (
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          aria-label="Decrease quantity"
-          onClick={() => onQty(Math.max(0, qty - 1))}
-          className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
-        >
-          −
-        </button>
-        <span className="w-6 text-center font-semibold">{qty}</span>
-        <button
-          type="button"
-          aria-label="Increase quantity"
-          disabled={qty >= max}
-          onClick={() => onQty(qty + 1)}
-          className={`h-9 w-9 rounded-full text-lg font-bold hover:bg-neutral-100 disabled:opacity-40 ${manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"}`}
-        >
-          +
-        </button>
-      </div>
+  /** A variant line's quantity cap: its stock, the product's stock, and MAX/ORDER, whichever is tightest. */
+  function variantMax(v: ProductVariant): number {
+    return Math.min(
+      variantStock(v) ?? maxQty,
+      maxQty,
+      v.max_per_order != null && v.max_per_order > 0 ? v.max_per_order : 999,
     );
+  }
+
+  // Dropdown display style (P1-10): one option picker per product. The
+  // selection starts at the variant already in the order, else the
+  // first published in-stock variant; switching moves the quantity to
+  // the newly picked variant so the product keeps a single line.
+  const [dropdownVariantId, setDropdownVariantId] = useState<string | null>(() => {
+    const chosen = variants.find((v) => qtyFor(product.id, v.id) > 0);
+    const firstOpen = variants.find((v) => !variantOutOfStock(v));
+    return chosen?.id ?? firstOpen?.id ?? variants[0]?.id ?? null;
+  });
+  const dropdownVariant = variants.find((v) => v.id === dropdownVariantId) ?? null;
+  function chooseDropdownVariant(vid: string) {
+    const next = variants.find((v) => v.id === vid) ?? null;
+    if (!next || next.id === dropdownVariantId) return;
+    const prevQty = dropdownVariant ? qtyFor(product.id, dropdownVariant.id) : 0;
+    if (dropdownVariant && prevQty > 0) setLine(product, dropdownVariant.id, 0);
+    setDropdownVariantId(next.id);
+    if (prevQty > 0) setLine(product, next.id, Math.min(prevQty, variantMax(next)));
+  }
+
+  // Image Size (P1-10): unset keeps the card's legacy gallery height.
+  const galleryImgCls =
+    display.image_size === "small"
+      ? "h-[120px] w-full cursor-pointer object-cover"
+      : display.image_size === "medium"
+        ? "h-[200px] w-full cursor-pointer object-cover"
+        : display.image_size === "large"
+          ? "h-[320px] w-full cursor-pointer object-cover"
+          : display.image_size === "square"
+            ? "aspect-square w-full cursor-pointer object-cover"
+            : display.image_size === "original"
+              ? "h-auto w-full cursor-pointer"
+              : `h-52 w-full cursor-pointer object-cover sm:h-60`;
+  const placeholderCls =
+    display.image_size === "small"
+      ? "h-[120px]"
+      : display.image_size === "medium"
+        ? "h-[200px]"
+        : display.image_size === "large"
+          ? "h-[320px]"
+          : display.image_size === "square"
+            ? "aspect-square"
+            : display.image_size === "original"
+              ? "h-40"
+              : "h-40";
+
+  /** The variant's bulk-tier hint line ("Bulk: Buy 5 = 10% off"), or null. */
+  function bulkHint(v: ProductVariant): string | null {
+    const tiers = (v.bulk_tiers ?? []).filter((t) => t.min_qty > 0 && t.value > 0);
+    if (tiers.length === 0) return null;
+    const text = tiers
+      .map((t) =>
+        t.kind === "percent"
+          ? `Buy ${t.min_qty} = ${t.value}% off`
+          : t.kind === "fixed_each"
+            ? `Buy ${t.min_qty} = ${formatMoney(t.value)} off each`
+            : `Buy ${t.min_qty} = ${formatMoney(t.value)} off the line`,
+      )
+      .join(" · ");
+    return `Bulk: ${text}`;
   }
 
   return (
@@ -1769,11 +2119,11 @@ function ProductCard({
           images={images}
           alt={product.name}
           className={`w-full overflow-hidden ${manifest ? "border-b-2 border-[#12263A] bg-[#DCEFFF]" : ""}`}
-          imgClassName="h-52 w-full cursor-pointer object-cover sm:h-60"
+          imgClassName={galleryImgCls}
         />
       ) : (
         <div
-          className={`flex h-40 w-full items-center justify-center text-5xl ${manifest ? "border-b-2 border-[#12263A] bg-[#DCEFFF]" : "bg-neutral-100"}`}
+          className={`flex ${placeholderCls} w-full items-center justify-center text-5xl ${manifest ? "border-b-2 border-[#12263A] bg-[#DCEFFF]" : "bg-neutral-100"}`}
         >
           📦
         </div>
@@ -1790,15 +2140,18 @@ function ProductCard({
                 {product.label}
               </span>
             )}
+            <ProductTagBadges product={product} accent={accent} />
             {selected && (
               <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 align-middle text-[11px] font-semibold text-white">
                 ✓ In your order
               </span>
             )}
           </h3>
+          <ProductVolumeLine product={product} />
           {product.description && (
             <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
           )}
+          <ProductLinksList product={product} />
           <p className="mt-1 font-semibold" style={{ color: accent }}>
             {hasVariants && <span className="mr-1 text-xs font-normal text-neutral-400">from</span>}
             {formatMoney(fromPrice)}
@@ -1821,28 +2174,84 @@ function ProductCard({
           )}
           {product.stock_quantity != null &&
             (manifest ? (
-              product.stock_quantity > 0 && product.stock_quantity <= 25 ? (
-                <div className="mt-2 max-w-[220px]">
-                  <LoadBar
-                    value={product.stock_quantity}
-                    max={25}
-                    label={`Left ${product.stock_quantity}`}
-                  />
-                </div>
-              ) : product.stock_quantity === 0 ? (
+              product.stock_quantity === 0 ? (
                 <p className="text-xs font-bold" style={{ color: MANIFEST.ink }}>
                   None left on the dock.
                 </p>
-              ) : (
-                <p className="text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
-              )
-            ) : (
+              ) : display.low_stock_threshold == null ? (
+                product.stock_quantity <= 25 ? (
+                  <div className="mt-2 max-w-[220px]">
+                    <LoadBar
+                      value={product.stock_quantity}
+                      max={25}
+                      label={`Left ${product.stock_quantity}`}
+                    />
+                  </div>
+                ) : (
+                  <p className="text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
+                )
+              ) : lowCount != null ? (
+                <div className="mt-2 max-w-[220px]">
+                  <LoadBar
+                    value={lowCount}
+                    max={Math.max(display.low_stock_threshold, 1)}
+                    label={`Left ${lowCount}`}
+                  />
+                </div>
+              ) : null
+            ) : display.low_stock_threshold == null ? (
               <p className="text-xs text-neutral-500">Only {product.stock_quantity} available</p>
-            ))}
+            ) : product.stock_quantity === 0 ? (
+              <p className="text-xs font-semibold text-red-600">Sold out</p>
+            ) : lowCount != null ? (
+              <p className="text-xs text-neutral-500">Only {lowCount} left</p>
+            ) : null)}
         </div>
       </div>
 
-      {hasVariants ? (
+      {hasVariants && display.display_style === "dropdown" ? (
+        <div className="space-y-2 px-4 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-2">
+            <select
+              value={dropdownVariant?.id ?? ""}
+              aria-label="Choose an option"
+              onChange={(e) => chooseDropdownVariant(e.target.value)}
+              className="min-w-44 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
+            >
+              {variants.map((v) => (
+                <option key={v.id} value={v.id} disabled={variantOutOfStock(v)}>
+                  {v.name} · {formatMoney(variantBasePrice(v, now))}
+                  {variantStockSuffix(v, display.low_stock_threshold)}
+                </option>
+              ))}
+            </select>
+            {dropdownVariant && (
+              <span className="flex items-center gap-3">
+                <QuantityControl
+                  qty={qtyFor(product.id, dropdownVariant.id)}
+                  max={variantMax(dropdownVariant)}
+                  style={display.quantity_style}
+                  manifest={manifest}
+                  onQty={(q) => setLine(product, dropdownVariant.id, q)}
+                  ariaLabel={`Quantity for ${dropdownVariant.name}`}
+                />
+                <span className="w-16 text-right text-sm font-semibold">
+                  {formatMoney(
+                    unitPriceFor(product, dropdownVariant.id, qtyFor(product.id, dropdownVariant.id), now) *
+                      qtyFor(product.id, dropdownVariant.id),
+                  )}
+                </span>
+              </span>
+            )}
+          </div>
+          {dropdownVariant?.note?.trim() && (
+            <p className="text-xs text-neutral-500">{dropdownVariant.note.trim()}</p>
+          )}
+          {dropdownVariant && bulkHint(dropdownVariant) && (
+            <p className="text-xs text-neutral-500">{bulkHint(dropdownVariant)}</p>
+          )}
+        </div>
+      ) : hasVariants ? (
         <div className="space-y-2 px-4 pb-2">
           {chosenVariants.map((v) => {
             const qty = qtyFor(product.id, v.id);
@@ -1855,12 +2264,26 @@ function ProductCard({
                 <span className="text-sm">
                   <span className="font-medium">{v.name}</span>{" "}
                   <span className="text-neutral-500">· {formatMoney(unit)} each</span>
+                  {variantSaleLive(v, now) && v.price_cents > unit && (
+                    <span className="ml-1 text-neutral-400 line-through">
+                      {formatMoney(v.price_cents)}
+                    </span>
+                  )}
+                  {v.note?.trim() && (
+                    <span className="block text-xs text-neutral-500">{v.note.trim()}</span>
+                  )}
+                  {bulkHint(v) && (
+                    <span className="block text-xs text-neutral-500">{bulkHint(v)}</span>
+                  )}
                 </span>
                 <span className="flex items-center gap-3">
-                  <Stepper
+                  <QuantityControl
                     qty={qty}
+                    max={variantMax(v)}
+                    style={display.quantity_style}
+                    manifest={manifest}
                     onQty={(q) => setLine(product, v.id, q)}
-                    max={Math.min(v.stock_quantity ?? maxQty, maxQty)}
+                    ariaLabel={`Quantity for ${v.name}`}
                   />
                   <span className="w-16 text-right text-sm font-semibold">
                     {formatMoney(unit * qty)}
@@ -1877,7 +2300,7 @@ function ProductCard({
               </div>
             );
           })}
-          {chosenVariants.length < product.variants.length && (
+          {chosenVariants.length < variants.length && (
             <select
               value=""
               aria-label="Add another option"
@@ -1890,14 +2313,14 @@ function ProductCard({
               <option value="" disabled>
                 {chosenVariants.length === 0 ? "Choose an option" : "Add Another Option"}
               </option>
-              {product.variants.map((v) => (
+              {variants.map((v) => (
                 <option
                   key={v.id}
                   value={v.id}
                   disabled={qtyFor(product.id, v.id) > 0 || variantOutOfStock(v)}
                 >
-                  {v.name} · {formatMoney(v.price_cents)}
-                  {variantStockSuffix(v)}
+                  {v.name} · {formatMoney(variantBasePrice(v, now))}
+                  {variantStockSuffix(v, display.low_stock_threshold)}
                   {qtyFor(product.id, v.id) > 0 ? " (added)" : ""}
                 </option>
               ))}
@@ -1909,7 +2332,14 @@ function ProductCard({
           className={`flex items-center justify-between px-4 pb-4 ${manifest ? "mf-tear mx-4 px-0 pt-3" : "pt-1"}`}
         >
           <span className="text-sm text-neutral-500">Quantity</span>
-          <Stepper qty={baseQty} onQty={(q) => setLine(product, null, q)} />
+          <QuantityControl
+            qty={baseQty}
+            max={maxQty}
+            style={display.quantity_style}
+            manifest={manifest}
+            onQty={(q) => setLine(product, null, q)}
+            ariaLabel={`Quantity for ${product.name}`}
+          />
         </div>
       )}
 

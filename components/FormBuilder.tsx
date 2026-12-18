@@ -369,6 +369,11 @@ export default function FormBuilder({
             stock_quantity: p.stock_quantity,
             sort_order: i,
             is_active: p.is_active,
+            // P1-10 product completeness (columns from
+            // migration-2026-12-17-products.sql, NOT run at build time).
+            volume_size: p.volume_size?.trim() || null,
+            links: (p.links ?? []).map((u) => u.trim()).filter(Boolean).slice(0, 8),
+            tags: (p.tags ?? []).map((t) => t.trim()).filter(Boolean),
           };
         },
         initialProducts ?? [],
@@ -822,7 +827,14 @@ export default function FormBuilder({
         />
       </div>
       <div id="builder-products" className="scroll-mt-28">
-        <ProductsEditor userId={userId} products={products} setProducts={setProductsTracked} onError={setError} />
+        <ProductsEditor
+          userId={userId}
+          products={products}
+          setProducts={setProductsTracked}
+          onError={setError}
+          display={settings.product_display}
+          setDisplay={(product_display) => setSettings({ ...settings, product_display })}
+        />
       </div>
       <div id="builder-shipping" className="scroll-mt-28">
         <ShippingEditor options={shipping} setOptions={setShippingTracked} />

@@ -4,12 +4,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   PAYMENT_LOGO_MARKS,
+  agreementItemAnswerKey,
   formatMoney,
   paymentLogoFor,
+  productLinks,
+  productTags,
+  type Block,
   type PaymentMethod,
+  type Product,
+  type QuantityInputStyle,
 } from "@/lib/types";
 import { paymentStanding } from "@/lib/payment-verification";
 import { COUNTDOWN_UNSET_TEXT, countdownParts } from "@/lib/countdown";
+import { blockStyleCss } from "@/lib/block-style";
+import { clampSliderValue, sliderAnswerValue, sliderSpec } from "@/lib/slider";
 
 /**
  * Shared building blocks for the public order forms (group-buy renderer and
@@ -589,6 +597,163 @@ export function ProductGallery({
   );
 }
 
+// ------------------------------------------------- product display (P1-10)
+/**
+ * The Dropdown preset quantity choices (audit §4, Quantity Input Style):
+ * every unit up to 10, then the round presets, capped at the line's max;
+ * the current quantity is always present so a stored cart never shows a
+ * value the select cannot represent.
+ */
+export function quantityPresets(max: number, current: number): number[] {
+  const cap = Math.max(0, Math.floor(max));
+  const values = new Set<number>();
+  for (let n = 0; n <= Math.min(10, cap); n++) values.add(n);
+  for (const n of [15, 20, 25, 30, 40, 50, 75, 100]) {
+    if (n <= cap) values.add(n);
+  }
+  if (current > 0 && current <= cap) values.add(current);
+  return [...values].sort((a, b) => a - b);
+}
+
+/**
+ * The one quantity control for buyer surfaces (P1-10): the form's
+ * Quantity Input Style picks the Number Input stepper or the Dropdown
+ * preset select. `max` already folds in stock and MAX/ORDER caps; both
+ * styles clamp to it.
+ */
+export function QuantityControl({
+  qty,
+  max,
+  style,
+  onQty,
+  manifest = false,
+  small = false,
+  ariaLabel = "Quantity",
+}: {
+  qty: number;
+  max: number;
+  style: QuantityInputStyle;
+  onQty: (q: number) => void;
+  manifest?: boolean;
+  small?: boolean;
+  ariaLabel?: string;
+}) {
+  if (style === "dropdown") {
+    return (
+      <select
+        aria-label={ariaLabel}
+        value={qty}
+        onChange={(e) => onQty(Math.min(max, Math.max(0, Number(e.target.value))))}
+        className={`rounded-lg border border-neutral-300 bg-white px-2 text-sm font-medium text-neutral-900 ${
+          small ? "py-1" : "py-2"
+        }`}
+      >
+        {quantityPresets(max, qty).map((n) => (
+          <option key={n} value={n}>
+            {n}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  const btn = small ? "h-7 w-7 text-sm" : "h-9 w-9 text-lg";
+  return (
+    <div className="flex items-center gap-3">
+      <button
+        type="button"
+        aria-label="Decrease quantity"
+        onClick={() => onQty(Math.max(0, qty - 1))}
+        className={`${btn} rounded-full font-bold hover:bg-neutral-100 ${
+          manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"
+        }`}
+      >
+        −
+      </button>
+      <span className={`${small ? "w-5 text-sm" : "w-6"} text-center font-semibold`}>
+        {qty}
+      </span>
+      <button
+        type="button"
+        aria-label="Increase quantity"
+        disabled={qty >= max}
+        onClick={() => onQty(Math.min(max, qty + 1))}
+        className={`${btn} rounded-full font-bold hover:bg-neutral-100 disabled:opacity-40 ${
+          manifest ? "mf-chip bg-[#FFF6E8]" : "border border-neutral-300"
+        }`}
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
+/** Tag badges for a product (P1-10), rendered beside the product label. */
+export function ProductTagBadges({
+  product,
+  accent,
+}: {
+  product: Product;
+  accent: string;
+}) {
+  const tags = productTags(product);
+  if (tags.length === 0) return null;
+  return (
+    <>
+      {tags.map((t) => (
+        <span
+          key={t}
+          className="ml-2 rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+          style={{ backgroundColor: accent }}
+        >
+          {t}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** The product's Volume/Size line (P1-10), or nothing when unset. */
+export function ProductVolumeLine({ product }: { product: Product }) {
+  const volume = product.volume_size?.trim();
+  if (!volume) return null;
+  return <p className="mt-0.5 text-xs font-medium text-neutral-500">{volume}</p>;
+}
+
+/** The product's outbound Links (P1-10), each opening in a new tab. */
+export function ProductLinksList({
+  product,
+  className = "mt-1.5 flex flex-wrap gap-x-3 gap-y-1",
+}: {
+  product: Product;
+  className?: string;
+}) {
+  const links = productLinks(product);
+  if (links.length === 0) return null;
+  return (
+    <p className={className}>
+      {links.map((url) => {
+        let host = url;
+        try {
+          host = new URL(url).hostname.replace(/^www\./, "");
+        } catch {
+          // A non-URL string still renders as its own link text.
+        }
+        return (
+          <a
+            key={url}
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs font-medium text-emerald-700 underline"
+          >
+            🔗 {host}
+          </a>
+        );
+      })}
+    </p>
+  );
+}
+
 // ------------------------------------------------------------ proof upload
 export const PROOF_TYPES_LINE = "JPG, PNG, GIF, WebP, HEIC, or HEIF (max 25MB)";
 export const PROOF_ACCEPT = "image/*,application/pdf,.heic,.heif";
@@ -785,6 +950,271 @@ export function RatingInput({
 /** The Price field's fixed helper line (audit §3, verbatim). */
 export const PRICE_REFERENCE_NOTE =
   "Reference amount only - does not add to the order total or Profit & Loss";
+
+// ------------------------------------------------- tranche-2 field inputs
+/**
+ * Slider field (P1-9 tranche 2): a range input on the shared spec
+ * (lib/slider.ts). The displayed value is the buyer's pick or the
+ * configured start; moving the thumb records the snapped, clamped
+ * number string. The current value shows when the seller left the
+ * show-value toggle on (the default).
+ */
+export function SliderInput({
+  block,
+  value,
+  onChange,
+  accent,
+}: {
+  block: Block;
+  value: string | undefined;
+  onChange: (v: string) => void;
+  accent?: string;
+}) {
+  const spec = sliderSpec(block);
+  const current = sliderAnswerValue(block, value);
+  return (
+    <div className="mt-1">
+      <div className="flex items-center gap-3">
+        <input
+          type="range"
+          min={spec.min}
+          max={spec.max}
+          step={spec.step}
+          value={current}
+          onChange={(e) => onChange(String(clampSliderValue(spec, Number(e.target.value))))}
+          className="w-full"
+          style={accent ? { accentColor: accent } : undefined}
+          aria-label={block.label || "Slider"}
+        />
+        {spec.showValue && (
+          <span className="min-w-12 text-right text-sm font-semibold tabular-nums">
+            {current}
+          </span>
+        )}
+      </div>
+      <div className="mt-0.5 flex justify-between text-[11px] text-neutral-400">
+        <span>{spec.min}</span>
+        <span>{spec.max}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Image Choice field (P1-9 tranche 2): options as image cards. The
+ * recorded answer is the option LABEL (a string, or a list when the
+ * block allows multiple picks), so orders stay readable on their own.
+ */
+export function ImageChoiceInput({
+  block,
+  value,
+  onChange,
+  accent,
+}: {
+  block: Block;
+  value: string | string[] | undefined;
+  onChange: (v: string | string[]) => void;
+  accent?: string;
+}) {
+  const multi = Boolean(block.allow_multiple);
+  const selected = Array.isArray(value) ? value : value ? [value] : [];
+  function pick(label: string) {
+    if (!multi) {
+      onChange(label);
+      return;
+    }
+    onChange(
+      selected.includes(label)
+        ? selected.filter((x) => x !== label)
+        : [...selected, label],
+    );
+  }
+  return (
+    <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-3" role={multi ? "group" : "radiogroup"} aria-label={block.label || "Image choice"}>
+      {(block.image_options ?? []).map((opt) => {
+        const isPicked = selected.includes(opt.label);
+        return (
+          <button
+            key={opt.label}
+            type="button"
+            role={multi ? undefined : "radio"}
+            aria-checked={multi ? undefined : isPicked}
+            aria-pressed={multi ? isPicked : undefined}
+            onClick={() => pick(opt.label)}
+            className="overflow-hidden rounded-xl border-2 bg-white text-left transition-shadow"
+            style={{
+              borderColor: isPicked ? (accent ?? "#0e7a4f") : "rgba(0,0,0,0.12)",
+              boxShadow: isPicked ? `0 0 0 1px ${accent ?? "#0e7a4f"}` : undefined,
+            }}
+          >
+            {opt.image_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={opt.image_url} alt="" className="h-24 w-full object-cover" />
+            ) : (
+              <span className="flex h-24 w-full items-center justify-center bg-neutral-100 text-2xl">🖼️</span>
+            )}
+            <span className="flex items-center justify-between gap-2 px-2.5 py-2 text-sm font-medium">
+              {opt.label}
+              {isPicked && <span aria-hidden="true">✓</span>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Agreement block (P1-9 tranche 2): a heading plus separately styled
+ * items, each with its own required consent checkbox. The renderer owns
+ * the answers state; this component reports item toggles and renders
+ * each item's checked state from the per-item answer keys.
+ */
+export function AgreementSection({
+  block,
+  answers,
+  onToggle,
+  accent,
+  cardCls,
+  cardStyle,
+  error,
+}: {
+  block: Block;
+  answers: Record<string, string | string[]>;
+  onToggle: (itemId: string, checked: boolean) => void;
+  accent?: string;
+  cardCls: string;
+  cardStyle: React.CSSProperties;
+  error?: string;
+}) {
+  const items = block.agreement_items ?? [];
+  return (
+    <section
+      className={cardCls}
+      style={{ ...cardStyle, ...blockStyleCss(block.style) }}
+      data-err={block.id}
+    >
+      {(block.heading || block.label) && (
+        <h2 className="font-semibold">{block.heading || block.label}</h2>
+      )}
+      <div className="mt-3 space-y-2">
+        {items.map((item) => {
+          const checked = answers[agreementItemAnswerKey(block.id, item.id)] === "yes";
+          return (
+            <label
+              key={item.id}
+              className="flex cursor-pointer items-start gap-3 rounded-lg border border-neutral-200 px-3 py-2.5 text-sm"
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) => onToggle(item.id, e.target.checked)}
+                className="mt-0.5 h-5 w-5 shrink-0"
+                style={accent ? { accentColor: accent } : undefined}
+              />
+              <span className="whitespace-pre-wrap leading-6">{item.text}</span>
+            </label>
+          );
+        })}
+      </div>
+      <FieldError message={error} />
+    </section>
+  );
+}
+
+// ------------------------------------------------ tranche-2 display blocks
+/** Heading block: display text on the shared STYLE panel. Bare, no card. */
+export function HeadingSection({ block }: { block: Block }) {
+  if (!block.heading && !block.text) return null;
+  return (
+    <div style={blockStyleCss(block.style)}>
+      {block.heading && <h2 className="text-xl font-bold tracking-tight">{block.heading}</h2>}
+      {block.text && <p className="mt-1 whitespace-pre-wrap text-sm leading-6 opacity-80">{block.text}</p>}
+    </div>
+  );
+}
+
+/** Hyperlink block: a text link or an accent button; always a new tab. */
+export function HyperlinkSection({ block, accent }: { block: Block; accent?: string }) {
+  const url = block.link_url?.trim();
+  if (!url) return null;
+  const text = block.link_text?.trim() || url;
+  if (block.link_style === "button") {
+    return (
+      <div style={blockStyleCss(block.style)}>
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-block rounded-xl px-5 py-2.5 font-semibold text-white"
+          style={{ backgroundColor: accent ?? "#0e7a4f" }}
+        >
+          {text}
+        </a>
+      </div>
+    );
+  }
+  return (
+    <div style={blockStyleCss(block.style)}>
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium underline"
+        style={accent ? { color: accent } : undefined}
+      >
+        {text}
+      </a>
+    </div>
+  );
+}
+
+/** Divider block: a plain rule. */
+export function DividerSection({ block }: { block: Block }) {
+  return (
+    <div style={blockStyleCss(block.style)}>
+      <hr className="border-neutral-300" />
+    </div>
+  );
+}
+
+/** Image block: the seller's image (upload or URL) with its alt text. */
+export function ImageSection({ block }: { block: Block }) {
+  if (!block.image_url) return null;
+  return (
+    <div style={blockStyleCss(block.style)}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={block.image_url} alt={block.alt_text ?? ""} className="w-full rounded-2xl object-cover" />
+    </div>
+  );
+}
+
+/**
+ * Section block: a titled grouping header in the block flow (title +
+ * optional description + STYLE). The audit never opened this block's
+ * settings, so this is deliberately all it is: OrderForm blocks are a
+ * flat list, so a section marks where a group starts rather than
+ * containing the blocks after it.
+ */
+export function SectionHeader({
+  block,
+  cardCls,
+  cardStyle,
+}: {
+  block: Block;
+  cardCls: string;
+  cardStyle: React.CSSProperties;
+}) {
+  if (!block.heading && !block.text) return null;
+  return (
+    <section className={cardCls} style={{ ...cardStyle, ...blockStyleCss(block.style) }}>
+      {block.heading && <h2 className="font-semibold">{block.heading}</h2>}
+      {block.text && (
+        <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
+      )}
+    </section>
+  );
+}
 
 // -------------------------------------------------------------- scroll buttons
 /**

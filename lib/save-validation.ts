@@ -6,6 +6,7 @@ import {
   isValidCountdownTime,
 } from "@/lib/countdown";
 import { conditionIssues } from "@/lib/conditions";
+import { calculationIssues } from "@/lib/calculations";
 
 /**
  * Save validation for the form builder (P0-2, BACKEND-PARITY.md).
@@ -37,7 +38,16 @@ export interface SaveValidationProduct {
   price_cents: number;
   compare_at_cents?: number | null;
   sale_price_cents?: number | null;
-  variants?: { name: string; price_cents: number }[];
+  image_urls?: string[];
+  links?: string[];
+  variants?: {
+    name: string;
+    price_cents: number;
+    sale_price_cents?: number | null;
+    low_stock_alert?: number | null;
+    max_per_order?: number | null;
+    bulk_tiers?: { min_qty: number; kind: string; value: number }[];
+  }[];
   pricing_tiers?: { price_cents: number }[];
 }
 
@@ -139,6 +149,93 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
   }
   group("styles", "Review the block styles.", "builder-blocks", styleMessages);
 
+  // ------------------------------------------ tranche-2 fields (P1-9)
+  // Structural checks for the new field/layout types: configurations
+  // that would render as nothing, record nothing, or dead-end the
+  // buyer. Calculation problems (deleted/non-numeric sources, wrong
+  // source counts, loops) come from the calculation engine itself.
+  const fieldMessages: string[] = [];
+  const isHttpUrl = (raw: string): boolean => {
+    try {
+      const u = new URL(raw);
+      return u.protocol === "http:" || u.protocol === "https:";
+    } catch {
+      return false;
+    }
+  };
+  for (const block of input.blocks) {
+    const who = block.label?.trim() || block.heading?.trim() || "A block";
+    switch (block.type) {
+      case "slider": {
+        const min = block.slider_min;
+        const max = block.slider_max;
+        const step = block.slider_step;
+        const start = block.slider_start;
+        if (typeof min === "number" && typeof max === "number" && max <= min)
+          fieldMessages.push(`${who} is a slider whose maximum is not above its minimum. Raise the maximum.`);
+        if (typeof step === "number" && step <= 0)
+          fieldMessages.push(`${who} is a slider with a step of ${step}. Steps must be above 0.`);
+        if (
+          typeof start === "number" &&
+          typeof min === "number" &&
+          typeof max === "number" &&
+          max > min &&
+          (start < min || start > max)
+        )
+          fieldMessages.push(`${who} is a slider whose start value sits outside its min-max range. It will be clamped into range.`);
+        break;
+      }
+      case "multi_select":
+        if ((block.options ?? []).filter(Boolean).length === 0)
+          fieldMessages.push(`${who} is a Multiple Choice field with no choices. Add at least one choice.`);
+        break;
+      case "poll":
+        if ((block.options ?? []).filter(Boolean).length < 2)
+          fieldMessages.push(`${who} is a poll with fewer than two options. Add at least two options for buyers to pick from.`);
+        break;
+      case "image_choice": {
+        const opts = block.image_options ?? [];
+        if (opts.length === 0)
+          fieldMessages.push(`${who} is an Image Choice field with no options. Add at least one image option.`);
+        else if (opts.some((o) => !o.label?.trim()))
+          fieldMessages.push(`${who} has an image option with no label. The label is what the order records, so every option needs one.`);
+        break;
+      }
+      case "hidden":
+        if (!block.hidden_value?.trim() && !block.url_param?.trim())
+          fieldMessages.push(`${who} is a Hidden Field with no value and no URL parameter. It would record nothing; set one or the other.`);
+        break;
+      case "hyperlink": {
+        const url = block.link_url?.trim() ?? "";
+        if (!url)
+          fieldMessages.push("A hyperlink block has no URL. Paste the link it should open.");
+        else if (!isHttpUrl(url))
+          fieldMessages.push(`A hyperlink block's URL ("${url}") is not a valid http(s) link.`);
+        break;
+      }
+      case "image":
+        if (!block.image_url?.trim())
+          fieldMessages.push("An image block has no image yet. Upload one or paste an image URL.");
+        break;
+      case "agreement": {
+        const items = block.agreement_items ?? [];
+        if (items.length === 0)
+          fieldMessages.push(`${who} is an Agreement block with no items. Add at least one statement for buyers to agree to.`);
+        else if (items.some((it) => !it.text?.trim()))
+          fieldMessages.push(`${who} has an agreement item with no text. Write the statement or remove the item.`);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  fieldMessages.push(
+    ...calculationIssues(input.blocks, (b) => b.label?.trim() || b.heading?.trim() || b.type).map(
+      (i) => i.message,
+    ),
+  );
+  group("fields", "Review the field settings.", "builder-blocks", fieldMessages);
+
   // ---------------------------------------------------------- payment methods
   const paymentMessages: string[] = [];
   for (const block of input.blocks) {
@@ -206,11 +303,36 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
     if (isNegative(p.compare_at_cents))
       productMessages.push(`${who} has a negative compare-at price. Prices can't be negative.`);
     for (const v of p.variants ?? []) {
-      if (!isNegative(v.price_cents)) continue;
       const vName = v.name?.trim();
-      productMessages.push(
-        `${who} variant ${vName ? `"${vName}"` : "(unnamed)"} has a negative price. Prices can't be negative.`,
-      );
+      const vWho = `${who} variant ${vName ? `"${vName}"` : "(unnamed)"}`;
+      if (isNegative(v.price_cents))
+        productMessages.push(`${vWho} has a negative price. Prices can't be negative.`);
+      // Variant completeness (P1-10): the SALE / BULK panels and the
+      // row's alert / cap fields get the same no-negative treatment,
+      // plus the percent ceiling on bulk tiers.
+      if (isNegative(v.sale_price_cents))
+        productMessages.push(`${vWho} has a negative sale price. Prices can't be negative.`);
+      if (isNegative(v.low_stock_alert))
+        productMessages.push(`${vWho} has a negative low-stock alert. Counts can't be negative.`);
+      if (isNegative(v.max_per_order))
+        productMessages.push(`${vWho} has a negative max per order. Counts can't be negative.`);
+      for (const t of v.bulk_tiers ?? []) {
+        if (isNegative(t.value))
+          productMessages.push(`${vWho} has a bulk tier with a negative discount.`);
+        if (t.kind === "percent" && t.value > 100)
+          productMessages.push(`${vWho} has a bulk tier over 100% off.`);
+        if (!(t.min_qty >= 1))
+          productMessages.push(`${vWho} has a bulk tier that starts below 1 item.`);
+      }
+    }
+    // Product completeness (P1-10): Photos and Links cap at 8 (audit §4).
+    if ((p.image_urls ?? []).length > 8)
+      productMessages.push(`${who} has more than 8 photos. Remove some photos.`);
+    if ((p.links ?? []).length > 8)
+      productMessages.push(`${who} has more than 8 links. Remove some links.`);
+    for (const link of p.links ?? []) {
+      if (!/^https?:\/\//i.test(link.trim()))
+        productMessages.push(`${who} has a link that isn't a valid URL. Paste a full http(s) link.`);
     }
     for (const t of p.pricing_tiers ?? []) {
       if (!isNegative(t.price_cents)) continue;

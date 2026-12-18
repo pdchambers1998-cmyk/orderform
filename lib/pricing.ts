@@ -8,6 +8,7 @@ import {
   paymentMethodPublished,
   saleIsLive,
   unitPriceFor,
+  variantPublished,
   type Coupon,
   type FormSale,
   type PaymentMethod,
@@ -213,7 +214,22 @@ function bestSaleTier(
  * server at submission time (server result is authoritative).
  *
  * Order of operations:
- *  1. Line prices from variants / sale price / bulk tiers.
+ *  1. Line prices (the catalog layer, all inside unitPriceFor):
+ *     a. the variant's SALE price while its sale window is live, else
+ *        the variant price; base lines use the product's sale/base
+ *        price. An expired variant sale is just the regular price.
+ *     b. the product's bulk tiers reprice the unit (best tier, min).
+ *     c. the variant's own bulk tiers discount that unit (P1-10):
+ *        percent / $ off each reprice the unit; $ off line total is
+ *        spread across the line's units, floored per unit. Variant
+ *        bulk therefore always applies on top of (never instead of)
+ *        the product tier price, and both are catalog promos for the
+ *        form-wide sale's interaction rule: "replace" and a winning
+ *        "better" sale path reprice lines at list (listUnitPriceFor:
+ *        no variant sale, no tiers of either kind), exactly as product
+ *        sale prices and product tiers already behaved.
+ *     A line naming an unpublished variant is dropped entirely: the
+ *     variant is not offered, so it cannot be bought at any price.
  *  2. Promotions: product_percent, buy_x_get_y, bundle (in that order).
  *  3. Form-wide sale tiers, combined with steps 1-2 per the sale's
  *     interaction rule:
@@ -256,7 +272,15 @@ export function priceOrder(args: {
   for (const item of args.items) {
     const product = productMap.get(item.product_id);
     if (!product || item.quantity <= 0) continue;
-    const variant = product.variants.find((v) => v.id === item.variant_id) ?? null;
+    // A line naming a variant that exists but is unpublished buys
+    // nothing: the variant is not offered (P1-10). A variant id that
+    // names nothing at all keeps the historical fallback of pricing
+    // the line as the base product.
+    const namedVariant = item.variant_id
+      ? (product.variants.find((v) => v.id === item.variant_id) ?? null)
+      : null;
+    if (namedVariant && !variantPublished(namedVariant)) continue;
+    const variant = namedVariant;
     const unit = unitPriceFor(product, item.variant_id, item.quantity, now);
     lines.push({
       product_id: product.id,

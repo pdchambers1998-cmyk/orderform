@@ -166,6 +166,11 @@ create policy "forms: public read published" on public.forms
 -- tier wins). Sale pricing: sale_price_cents overrides the base price while
 -- now < sale_ends_at (or sale_ends_at is null). compare_at_cents is the
 -- struck-through "was" price shown next to a sale price.
+-- P1-10 (migration-2026-12-17-products.sql): variants also carry unlimited,
+-- low_stock_alert, max_per_order, published, note, sale_price_cents,
+-- sale_ends_at, and per-variant bulk_tiers (all inside the variants JSONB,
+-- no columns). Products gain volume_size (buyer-facing "30 capsules, 10 ml"
+-- text), links (up to 8 URLs), and tags (badge labels).
 create table if not exists public.products (
   id uuid primary key default gen_random_uuid(),
   form_id uuid not null references public.forms (id) on delete cascade,
@@ -182,6 +187,9 @@ create table if not exists public.products (
   variants jsonb not null default '[]'::jsonb,
   pricing_tiers jsonb not null default '[]'::jsonb,
   stock_quantity integer check (stock_quantity is null or stock_quantity >= 0),
+  volume_size text,                 -- P1-10: buyer-facing volume/size text
+  links jsonb not null default '[]'::jsonb, -- P1-10: up to 8 outbound URLs
+  tags jsonb not null default '[]'::jsonb,  -- P1-10: badge labels
   sort_order integer not null default 0,
   is_active boolean not null default true,
   created_at timestamptz not null default now()

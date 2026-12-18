@@ -118,6 +118,35 @@ export function countdownTargetMs(
   return guess;
 }
 
+/**
+ * The variant SALE panel's convention (P1-10, audit §4): sale end
+ * date + time are entered as America/Chicago wall clock ("Times in
+ * America/Chicago") and stored as an instant. These two helpers are
+ * the panel's conversions, built on the same Intl machinery as the
+ * countdown target math above.
+ */
+export function chicagoInstantMs(
+  date: string | undefined | null,
+  time: string | undefined | null,
+): number | null {
+  return countdownTargetMs(date, time, "CT");
+}
+
+/** An instant read back as Chicago wall-clock "YYYY-MM-DD" + "HH:MM" for the SALE panel inputs. */
+export function chicagoDateTime(
+  iso: string | null | undefined,
+): { date: string; time: string } | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return null;
+  const p = wallParts(ms, "America/Chicago");
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    date: `${p.year}-${pad(p.month)}-${pad(p.day)}`,
+    time: `${pad(p.hour % 24)}:${pad(p.minute)}`,
+  };
+}
+
 export interface CountdownParts {
   days: number;
   hours: number;
