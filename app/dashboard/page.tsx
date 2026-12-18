@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getAdminSupabase, getServerSupabase } from "@/lib/supabase/server";
 import { getAccountPurchases } from "@/lib/purchases-server";
+import BoothList from "@/components/BoothList";
 import type { BoothForm } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -86,60 +87,7 @@ export default async function DashboardPage() {
         </Link>
       </div>
 
-      {forms.length === 0 ? (
-        <p className="mt-8 rounded-xl bg-white p-6 text-neutral-600 shadow-sm">
-          No forms yet. Create your first group-buy form and share its link anywhere: Telegram,
-          a group chat, a post.
-        </p>
-      ) : (
-        <ul className="mt-6 space-y-3">
-          {forms.map((form) => (
-            <li
-              key={form.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-4 shadow-sm"
-            >
-              <div>
-                <p className="font-semibold">
-                  {form.title}{" "}
-                  {form.role === "collaborator" && (
-                    <span className="ml-1 rounded bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">
-                      Shared with you
-                    </span>
-                  )}
-                </p>
-                <p className="text-sm text-neutral-500">
-                  /f/{form.slug} · {counts.get(form.id) ?? 0} orders ·{" "}
-                  <span className={form.status === "published" ? "text-emerald-700" : "text-amber-700"}>
-                    {form.status === "published" ? "Published" : "Draft"}
-                  </span>
-                </p>
-              </div>
-              <div className="flex gap-2 text-sm">
-                {form.status === "published" && (
-                  <Link
-                    href={`/f/${form.slug}`}
-                    className="rounded-lg border border-neutral-300 px-3 py-1.5 font-medium hover:bg-neutral-100"
-                  >
-                    View
-                  </Link>
-                )}
-                <Link
-                  href={`/dashboard/forms/${form.id}/submissions`}
-                  className="rounded-lg border border-neutral-300 px-3 py-1.5 font-medium hover:bg-neutral-100"
-                >
-                  Orders
-                </Link>
-                <Link
-                  href={`/dashboard/forms/${form.id}`}
-                  className="rounded-lg bg-neutral-900 px-3 py-1.5 font-medium text-white hover:bg-neutral-700"
-                >
-                  Edit
-                </Link>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+      <BoothList initialForms={forms} counts={Object.fromEntries(counts)} />
     </div>
   );
 }

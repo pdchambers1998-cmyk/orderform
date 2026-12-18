@@ -3,15 +3,15 @@ import { notFound } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
 import SetupNotice from "@/components/SetupNotice";
-import { formMode, type BoothForm, type Product } from "@/lib/types";
+import type { BoothForm, Product } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 /**
- * A seller's store index: every published storefront-mode form owned by one
- * seller, at /store/<owner-id> (the owner's Supabase user id; the builder
- * shows this link on each published storefront). Group-buy forms are order
- * sheets, not stores, so they are not listed here.
+ * A seller's booth index: every published booth owned by one seller, at
+ * /store/<owner-id> (the owner's Supabase user id; the builder shows this
+ * link on each published booth). One booth model: list-layout and
+ * store-layout booths are all listed here.
  */
 export default async function StoreIndexPage({
   params,
@@ -37,9 +37,7 @@ export default async function StoreIndexPage({
     .eq("owner_id", ownerId)
     .eq("status", "published")
     .order("created_at", { ascending: true });
-  const stores = ((forms ?? []) as BoothForm[]).filter(
-    (f) => formMode(f) === "storefront",
-  );
+  const stores = (forms ?? []) as BoothForm[];
   if (stores.length === 0) notFound();
 
   const { data: productRows } = await supabase
@@ -59,9 +57,9 @@ export default async function StoreIndexPage({
     <main className="min-h-screen bg-[#f6f7f5] text-neutral-900">
       <div className="mx-auto w-full max-w-5xl px-4 py-10">
         <header className="mb-8">
-          <h1 className="text-3xl font-bold tracking-tight">Stores</h1>
+          <h1 className="text-3xl font-bold tracking-tight">Booths</h1>
           <p className="mt-2 text-neutral-600">
-            Every storefront from this seller. Pick one to browse and order.
+            Every booth from this seller. Pick one to browse and order.
           </p>
         </header>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

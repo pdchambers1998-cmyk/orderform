@@ -53,6 +53,24 @@ export async function PATCH(req: Request, ctx: Ctx) {
   if (Array.isArray(body.blocks)) patch.blocks = body.blocks;
   if (body.theme && typeof body.theme === "object") patch.theme = body.theme;
   if (body.settings && typeof body.settings === "object") patch.settings = body.settings;
+  // product_layout may also arrive as a top-level field: merge it into
+  // the settings being written (or the stored settings when the caller
+  // did not send a settings object).
+  if (body.product_layout === "list" || body.product_layout === "store") {
+    if (patch.settings && typeof patch.settings === "object") {
+      patch.settings = { ...(patch.settings as object), product_layout: body.product_layout };
+    } else {
+      const { data: current } = await auth.admin
+        .from("forms")
+        .select("settings")
+        .eq("id", id)
+        .single();
+      patch.settings = {
+        ...((current?.settings as object) ?? {}),
+        product_layout: body.product_layout,
+      };
+    }
+  }
   const { data, error } = await auth.admin
     .from("forms")
     .update(patch)

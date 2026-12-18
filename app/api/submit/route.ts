@@ -375,8 +375,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Your order is empty." }, { status: 400 });
   }
 
-  // MOQ from form settings. Storefront mode has no minimum: stores stay open.
-  const moq = typedForm.settings?.mode === "storefront" ? 0 : (typedForm.settings?.moq ?? 0);
+  // MOQ from form settings: one booth model, so the minimum applies in
+  // both product layouts (list and store) whenever it is set.
+  const moq = typedForm.settings?.moq ?? 0;
   if (moq > 0 && priced.total_quantity < moq) {
     return NextResponse.json(
       { error: `This form needs a minimum order of ${moq} items. You have ${priced.total_quantity}.` },

@@ -3,7 +3,7 @@ import Storefront from "@/components/Storefront";
 import type { CheckoutPrefill } from "@/lib/saved-info";
 import { backgroundCss, FONT_STACKS, isDarkBackground, isManifestTheme, MANIFEST } from "@/lib/themes";
 import { ManifestTitle } from "@/components/Manifest";
-import { formMode, type BoothForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
+import { productLayout, type BoothForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
 
 /**
  * The public page composition, shared by the live page (/f/[slug]) and the
@@ -38,7 +38,7 @@ export function PublicShell({
 }) {
   const dark = isDarkBackground(theme);
   const hasHeaderBlock = form.blocks.some((b) => b.type === "form_header");
-  const storefront = formMode(form) === "storefront";
+  const storefront = productLayout(form) === "store";
   const imageBg = theme.background.kind === "image";
   const manifest = isManifestTheme(theme);
 

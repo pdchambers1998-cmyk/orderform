@@ -555,8 +555,17 @@ export function BlocksEditor({
   savedPayments?: PaymentMethod[];
   onSavePaymentToAccount?: (m: PaymentMethod) => void;
 }) {
+  // De-cluttered builder (drag-and-drop pass): the canvas shows one
+  // collapsed row per block; the selected block's editor opens in the
+  // inspector panel (right on desktop, below on mobile). Only one
+  // block's editor is ever open. Blocks are added by dragging from the
+  // palette onto the canvas (a drop indicator shows where the block
+  // will land) or by clicking a palette chip, and reordered by dragging
+  // a row (the up/down buttons remain as a fallback).
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
   const dragIdx = useRef<number | null>(null);
-  const [addType, setAddType] = useState<BlockType>("short_text");
+  const paletteType = useRef<BlockType | null>(null);
 
   function update(id: string, patch: Partial<Block>) {
     setBlocks(blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)));
@@ -577,35 +586,35 @@ export function BlocksEditor({
     const { data } = supabase.storage.from("product-images").getPublicUrl(path);
     apply(data.publicUrl);
   }
-  function addBlock() {
-    const base: Block = { id: uid(), type: addType };
-    if ((FIELD_BLOCK_TYPES as string[]).includes(addType)) {
+  function newBlockForType(type: BlockType): Block {
+    const base: Block = { id: uid(), type };
+    if ((FIELD_BLOCK_TYPES as string[]).includes(type)) {
       base.label = "";
       base.required = false;
       base.options = [];
     }
-    if (addType === "form_header") {
+    if (type === "form_header") {
       base.heading = "";
       base.subheading = "";
     }
-    if (addType === "payment_instructions") {
+    if (type === "payment_instructions") {
       base.text = "";
       base.methods = [];
     }
-    if (addType === "payment_proof") {
+    if (type === "payment_proof") {
       base.required = false;
       base.instructions = "";
     }
-    if (addType === "confirmation") {
+    if (type === "confirmation") {
       base.label = "";
       base.text = "";
       base.required = true; // consent blocks always block submit until checked
     }
-    if (addType === "text_panel") {
+    if (type === "text_panel") {
       base.heading = "";
       base.text = "";
     }
-    if (addType === "countdown") {
+    if (type === "countdown") {
       base.heading = "";
       base.text = "";
       base.target_date = "";
@@ -614,48 +623,48 @@ export function BlocksEditor({
     }
     // Tranche-2 types: sensible starting configs the seller edits in
     // place (save validation flags the ones left incomplete).
-    if (addType === "slider") {
+    if (type === "slider") {
       base.slider_min = 0;
       base.slider_max = 100;
       base.slider_step = 1;
       base.slider_start = 0;
       base.slider_show_value = true;
     }
-    if (addType === "image_choice") {
+    if (type === "image_choice") {
       base.image_options = [];
       base.allow_multiple = false;
     }
-    if (addType === "hidden") {
+    if (type === "hidden") {
       base.hidden_value = "";
       base.url_param = "";
     }
-    if (addType === "calculation") {
+    if (type === "calculation") {
       base.calculation = { operation: "sum", source_ids: [], display: "number" };
     }
-    if (addType === "heading") {
+    if (type === "heading") {
       base.heading = "";
       base.text = "";
     }
-    if (addType === "hyperlink") {
+    if (type === "hyperlink") {
       base.link_text = "";
       base.link_url = "";
       base.link_style = "link";
     }
-    if (addType === "image") {
+    if (type === "image") {
       base.image_url = "";
       base.alt_text = "";
     }
-    if (addType === "section") {
+    if (type === "section") {
       base.heading = "";
       base.text = "";
     }
-    if (addType === "agreement") {
+    if (type === "agreement") {
       base.label = "";
       base.heading = "";
       base.agreement_items = [{ id: uid(), text: "" }];
       base.required = true; // every item is a required consent
     }
-    setBlocks([...blocks, base]);
+    return base;
   }
   function move(from: number, to: number) {
     if (to < 0 || to >= blocks.length) return;
@@ -664,51 +673,127 @@ export function BlocksEditor({
     copy.splice(to, 0, item);
     setBlocks(copy);
   }
+  function insertBlock(type: BlockType, at: number) {
+    if (
+      (SINGLETON_BLOCKS as string[]).includes(type) &&
+      blocks.some((b) => b.type === type)
+    )
+      return;
+    const base = newBlockForType(type);
+    const copy = [...blocks];
+    copy.splice(Math.max(0, Math.min(at, copy.length)), 0, base);
+    setBlocks(copy);
+    setSelectedId(base.id);
+  }
+  function addBlock(type: BlockType) {
+    // Click-to-add fallback: after the selected block, else at the end.
+    const sel = selectedId ? blocks.findIndex((b) => b.id === selectedId) : -1;
+    insertBlock(type, sel >= 0 ? sel + 1 : blocks.length);
+  }
+  function duplicateBlock(idx: number) {
+    const src = blocks[idx];
+    const copyBlock: Block = { ...src, id: uid() };
+    if (copyBlock.agreement_items)
+      copyBlock.agreement_items = copyBlock.agreement_items.map((it) => ({ ...it, id: uid() }));
+    const next = [...blocks];
+    next.splice(idx + 1, 0, copyBlock);
+    setBlocks(next);
+    setSelectedId(copyBlock.id);
+  }
+  function removeBlock(id: string) {
+    setBlocks(blocks.filter((b) => b.id !== id));
+    if (selectedId === id) setSelectedId(null);
+  }
+  function onRowDragOver(e: React.DragEvent, idx: number) {
+    e.preventDefault();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setDropAt(e.clientY > rect.top + rect.height / 2 ? idx + 1 : idx);
+  }
+  function finishDrop() {
+    const at = dropAt;
+    if (at != null) {
+      if (paletteType.current) {
+        insertBlock(paletteType.current, at);
+      } else if (dragIdx.current != null) {
+        const from = dragIdx.current;
+        const target = at > from ? at - 1 : at;
+        if (target !== from) move(from, target);
+      }
+    }
+    paletteType.current = null;
+    dragIdx.current = null;
+    setDropAt(null);
+  }
+  function blockSummary(block: Block): string {
+    const text = (s?: string | null) => (s ?? "").replace(/\s+/g, " ").trim();
+    switch (block.type) {
+      case "form_header":
+        return text(block.heading) || "Uses the form title";
+      case "products":
+        return "Your product list (edited in Products below)";
+      case "moq_progress":
+        return "Load bar toward the MOQ set in Settings";
+      case "customer_info":
+        return "Name, contact, and username fields";
+      case "address":
+        return "Shipping address fields";
+      case "payment_instructions": {
+        const n = block.methods?.length ?? 0;
+        return n > 0
+          ? `${n} payment method${n === 1 ? "" : "s"}`
+          : text(block.text) || "No payment methods yet";
+      }
+      case "payment_proof":
+        return text(block.instructions) || "Buyer uploads payment proof";
+      case "coupon":
+        return "Buyers can enter a discount code";
+      case "confirmation":
+        return text(block.label) || text(block.text) || "Consent checkbox";
+      case "text_panel":
+        return text(block.heading) || text(block.text) || "Read-only panel";
+      case "countdown":
+        return (
+          text(block.heading) ||
+          (block.target_date ? `Counts down to ${block.target_date}` : "No target set yet")
+        );
+      case "heading":
+        return text(block.heading) || "Heading";
+      case "hyperlink":
+        return text(block.link_text) || text(block.link_url) || "Link";
+      case "divider":
+        return "Horizontal line";
+      case "image":
+        return text(block.alt_text) || text(block.image_url) || "Image";
+      case "section":
+        return text(block.heading) || "Section header";
+      case "agreement":
+        return text(block.label) || text(block.heading) || "Agreement items";
+      case "page_break":
+        return "Everything below starts a new page";
+      case "hidden":
+        return text(block.hidden_value) || "Hidden value";
+      case "calculation":
+        return text(block.label) || "Calculated from other fields";
+      default:
+        return text(block.label) || "Untitled question";
+    }
+  }
 
   const presentSingletons = new Set(
     blocks.filter((b) => (SINGLETON_BLOCKS as string[]).includes(b.type)).map((b) => b.type),
   );
+  const selected = blocks.find((b) => b.id === selectedId) ?? null;
 
-  return (
-    <section className={sectionCls}>
-      <h2 className="font-semibold">Form blocks</h2>
-      <p className="mt-1 text-sm text-neutral-500">
-        The form is built from blocks, top to bottom. Drag a block by its handle to reorder.
-      </p>
-      <div className="mt-4 space-y-3">
-        {blocks.map((block, idx) => (
-          <div
-            key={block.id}
-            draggable
-            onDragStart={() => (dragIdx.current = idx)}
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (dragIdx.current != null && dragIdx.current !== idx) {
-                move(dragIdx.current, idx);
-                dragIdx.current = idx;
-              }
-            }}
-            onDragEnd={() => (dragIdx.current = null)}
-            className="rounded-lg border border-neutral-200 bg-neutral-50 p-4"
-          >
-            <div className="flex items-center gap-2">
-              <span className="cursor-grab select-none text-neutral-400" title="Drag to reorder">
-                ⠿
-              </span>
-              <span className="rounded bg-neutral-900 px-2 py-0.5 text-xs font-semibold text-white">
-                {BLOCK_LABELS[block.type]}
-              </span>
-              <span className="flex-1" />
-              <button onClick={() => move(idx, idx - 1)} className="px-1 text-sm">↑</button>
-              <button onClick={() => move(idx, idx + 1)} className="px-1 text-sm">↓</button>
-              <button
-                onClick={() => setBlocks(blocks.filter((b) => b.id !== block.id))}
-                className="px-1 text-sm font-medium text-red-600"
-              >
-                Remove
-              </button>
-            </div>
+  const paletteGroups: { label: string; types: readonly BlockType[] }[] = [
+    { label: "Form sections", types: SINGLETON_BLOCKS },
+    { label: "Questions", types: FIELD_BLOCK_TYPES },
+    { label: "Content blocks", types: CONTENT_BLOCK_TYPES },
+  ];
 
+  /** The full per-block editor (fields, style panel, conditions) for the inspector. */
+  function blockEditor(block: Block) {
+    return (
+      <>
             {block.type === "form_header" && (
               <div className="mt-3 grid gap-3">
                 <label className={labelCls}>
@@ -1275,30 +1360,184 @@ export function BlocksEditor({
             )}
 
             <ConditionsEditor block={block} blocks={blocks} update={update} />
+      </>
+    );
+  }
+
+  return (
+    <section className={sectionCls}>
+      <h2 className="font-semibold">Form blocks</h2>
+      <p className="mt-1 text-sm text-neutral-500">
+        Drag a block from the palette onto the form, drag rows to reorder, and click a block
+        to edit it. Only the selected block&apos;s settings are open, in the panel on the right.
+      </p>
+
+      <div className="mt-4 space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+        {paletteGroups.map((group) => (
+          <div key={group.label} className="flex flex-wrap items-center gap-1.5">
+            <span className="w-28 shrink-0 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+              {group.label}
+            </span>
+            {group.types.map((t) => {
+              const taken = presentSingletons.has(t);
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  disabled={taken}
+                  draggable={!taken}
+                  onDragStart={(e) => {
+                    paletteType.current = t;
+                    e.dataTransfer.effectAllowed = "copy";
+                    e.dataTransfer.setData("text/plain", t);
+                  }}
+                  onDragEnd={() => {
+                    paletteType.current = null;
+                    setDropAt(null);
+                  }}
+                  onClick={() => addBlock(t)}
+                  title={taken ? "Already on the form" : "Drag onto the form, or click to add"}
+                  className="cursor-grab rounded-full border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium hover:border-emerald-500 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {BLOCK_LABELS[t]}
+                </button>
+              );
+            })}
           </div>
         ))}
       </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <select value={addType} onChange={(e) => setAddType(e.target.value as BlockType)} className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm">
-          <optgroup label="Form sections">
-            {SINGLETON_BLOCKS.map((t) => (
-              <option key={t} value={t} disabled={presentSingletons.has(t)}>
-                {BLOCK_LABELS[t]}{presentSingletons.has(t) ? " (already added)" : ""}
-              </option>
-            ))}
-          </optgroup>
-          <optgroup label="Questions">
-            {FIELD_BLOCK_TYPES.map((t) => (
-              <option key={t} value={t}>{BLOCK_LABELS[t]}</option>
-            ))}
-          </optgroup>
-          <optgroup label="Content blocks">
-            {CONTENT_BLOCK_TYPES.map((t) => (
-              <option key={t} value={t}>{BLOCK_LABELS[t]}</option>
-            ))}
-          </optgroup>
-        </select>
-        <button onClick={addBlock} className={addBtnCls}>Add block</button>
+
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+        <div
+          className="space-y-1.5"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            finishDrop();
+          }}
+        >
+          {blocks.map((block, idx) => (
+            <div key={block.id}>
+              {dropAt === idx && <div className="mb-1.5 h-1 rounded bg-emerald-500" />}
+              <div
+                draggable
+                onDragStart={(e) => {
+                  dragIdx.current = idx;
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", block.id);
+                }}
+                onDragEnd={() => {
+                  dragIdx.current = null;
+                  setDropAt(null);
+                }}
+                onDragOver={(e) => onRowDragOver(e, idx)}
+                onClick={() => setSelectedId(block.id)}
+                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 ${
+                  selectedId === block.id
+                    ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                    : "border-neutral-200 bg-neutral-50 hover:border-neutral-300"
+                }`}
+              >
+                <span className="cursor-grab select-none text-neutral-400" title="Drag to reorder">
+                  ⠿
+                </span>
+                <span className="shrink-0 rounded bg-neutral-900 px-2 py-0.5 text-xs font-semibold text-white">
+                  {BLOCK_LABELS[block.type]}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-sm text-neutral-600">
+                  {blockSummary(block)}
+                </span>
+                {block.required && (
+                  <span className="shrink-0 text-xs font-medium text-red-500">Required</span>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    move(idx, idx - 1);
+                  }}
+                  className="px-1 text-sm"
+                  title="Move up"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    move(idx, idx + 1);
+                  }}
+                  className="px-1 text-sm"
+                  title="Move down"
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    duplicateBlock(idx);
+                  }}
+                  className="px-1 text-sm font-medium text-neutral-600"
+                  title="Duplicate block"
+                >
+                  Duplicate
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeBlock(block.id);
+                  }}
+                  className="px-1 text-sm font-medium text-red-600"
+                  title="Remove block"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+          {dropAt === blocks.length && blocks.length > 0 && (
+            <div className="h-1 rounded bg-emerald-500" />
+          )}
+          <div
+            className="rounded-lg border border-dashed border-neutral-300 px-3 py-3 text-center text-xs text-neutral-400"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDropAt(blocks.length);
+            }}
+          >
+            {blocks.length === 0
+              ? "Drop a block here, or click one in the palette above"
+              : "Drop here to add at the end"}
+          </div>
+        </div>
+
+        <div className="lg:sticky lg:top-28">
+          {selected ? (
+            <div className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center gap-2">
+                <span className="rounded bg-neutral-900 px-2 py-0.5 text-xs font-semibold text-white">
+                  {BLOCK_LABELS[selected.type]}
+                </span>
+                <span className="flex-1" />
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  className="px-1 text-sm font-medium text-neutral-500 hover:text-neutral-800"
+                >
+                  Close
+                </button>
+              </div>
+              {blockEditor(selected)}
+            </div>
+          ) : (
+            <div className="rounded-lg border border-dashed border-neutral-300 p-4 text-sm text-neutral-500">
+              Select a block to edit its settings. Drag rows to reorder them; drag from the
+              palette (or click a palette block) to add one.
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );

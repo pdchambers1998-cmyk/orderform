@@ -25,6 +25,7 @@ import {
   DEFAULT_THEME,
   defaultBlocks,
   isSavedPaymentDuplicate,
+  productLayout,
   slugify,
   type Block,
   type Coupon,
@@ -45,6 +46,52 @@ interface CollaboratorRow {
   invited_email: string;
   user_id: string | null;
   role: string;
+}
+
+/**
+ * A collapsible builder section (de-clutter pass): collapsed, it is one
+ * slim bar with the section title; open, the editor renders as before.
+ * Children stay MOUNTED while collapsed (hidden, not unmounted) so an
+ * editor's internal UI state survives a collapse/expand round trip.
+ */
+function BuilderSection({
+  id,
+  title,
+  defaultOpen = false,
+  children,
+}: {
+  id: string;
+  title: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div id={id} className="scroll-mt-28">
+      {!open && (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="flex w-full items-center justify-between rounded-xl bg-white px-5 py-4 text-left shadow-sm hover:bg-neutral-50"
+        >
+          <span className="font-semibold">{title}</span>
+          <span className="text-sm text-neutral-400">▸ Show</span>
+        </button>
+      )}
+      <div className={open ? undefined : "hidden"}>
+        <div className="mb-1 flex items-center justify-end px-1">
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="text-xs font-medium text-neutral-500 hover:text-neutral-800"
+          >
+            Collapse {title} ▴
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
 }
 
 interface Props {
@@ -94,6 +141,7 @@ export default function FormBuilder({
   );
   const [collaborators, setCollaborators] = useState<CollaboratorRow[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
+  const [dangerConfirm, setDangerConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [savedNote, setSavedNote] = useState<string | null>(null);
@@ -531,13 +579,26 @@ export default function FormBuilder({
     window.open(`/preview/${initialForm.id}`, "_blank");
   }
 
-  async function onDelete() {
+  /**
+   * Danger-zone delete: the server route verifies ownership (a
+   * collaborator cannot delete), cleans up the booth's stored buyer
+   * files, and deletes the form row (child tables cascade). Success
+   * lands back on the dashboard, where the booth is gone.
+   */
+  async function onDeleteBooth() {
     if (!initialForm) return;
-    if (!window.confirm("Delete this form and all its products and orders?")) return;
-    const supabase = getBrowserSupabase();
-    await supabase?.from("forms").delete().eq("id", initialForm.id);
-    router.push("/dashboard");
-    router.refresh();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/forms/${initialForm.id}`, { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Delete failed.");
+      router.push("/dashboard");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed.");
+      setBusy(false);
+    }
   }
 
   async function onDuplicate() {
@@ -624,6 +685,7 @@ export default function FormBuilder({
   }
 
   const publicUrl = initialForm ? `/f/${slug}` : null;
+  const effectiveLayout = productLayout({ settings });
 
   return (
     <div className="space-y-8">
@@ -709,73 +771,79 @@ export default function FormBuilder({
           </label>
         </div>
         <div className="mt-4">
-          <p className={labelCls}>Form mode</p>
+          <p className={labelCls}>Product layout</p>
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
             <button
               type="button"
-              onClick={() => setSettings({ ...settings, mode: "group_buy" })}
+              onClick={() => setSettings({ ...settings, product_layout: "list", mode: "group_buy" })}
               className={`rounded-lg border p-3 text-left ${
-                settings.mode !== "storefront"
+                effectiveLayout === "list"
                   ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
                   : "border-neutral-300 hover:bg-neutral-50"
               }`}
             >
-              <span className="block text-sm font-semibold">Group buy</span>
+              <span className="block text-sm font-semibold">List (order sheet)</span>
               <span className="mt-0.5 block text-xs text-neutral-500">
-                One order sheet: buyers step quantities up and down and place one order. Supports the MOQ progress bar.
+                One stacked list: buyers step quantities up and down and place one order. The classic group-buy sheet.
               </span>
             </button>
             <button
               type="button"
-              onClick={() => setSettings({ ...settings, mode: "storefront" })}
+              onClick={() => setSettings({ ...settings, product_layout: "store", mode: "storefront" })}
               className={`rounded-lg border p-3 text-left ${
-                settings.mode === "storefront"
+                effectiveLayout === "store"
                   ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
                   : "border-neutral-300 hover:bg-neutral-50"
               }`}
             >
-              <span className="block text-sm font-semibold">Storefront</span>
+              <span className="block text-sm font-semibold">Store</span>
               <span className="mt-0.5 block text-xs text-neutral-500">
-                A store: category filters, search, product pages, and a cart buyers fill while browsing. Always open, no MOQ.
+                A browsable store: category filters, search, product pages, and a cart buyers fill while browsing.
               </span>
             </button>
           </div>
+          <p className="mt-2 text-xs text-neutral-500">
+            One booth model: blocks, products, payments, coupons, sales, and the MOQ all work
+            the same in both layouts. This only changes how the products area is presented,
+            so a group buy is just a booth built with the standard tools below.
+          </p>
         </div>
-        {settings.mode === "storefront" && (
-          <div className="mt-4">
-            <p className={labelCls}>Store layout</p>
-            <div className="mt-2 grid gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => setSettings({ ...settings, store_layout: "stacked" })}
-                className={`rounded-lg border p-3 text-left ${
-                  settings.store_layout !== "grid"
-                    ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                    : "border-neutral-300 hover:bg-neutral-50"
-                }`}
-              >
-                <span className="block text-sm font-semibold">Stacked list</span>
-                <span className="mt-0.5 block text-xs text-neutral-500">
-                  One wide card per product, flowing down the page. The reference look.
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSettings({ ...settings, store_layout: "grid" })}
-                className={`rounded-lg border p-3 text-left ${
-                  settings.store_layout === "grid"
-                    ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                    : "border-neutral-300 hover:bg-neutral-50"
-                }`}
-              >
-                <span className="block text-sm font-semibold">Grid</span>
-                <span className="mt-0.5 block text-xs text-neutral-500">
-                  Products in a multi-column grid of tiles, two or three across.
-                </span>
-              </button>
-            </div>
+        <div className="mt-4">
+          <p className={labelCls}>Store catalog layout</p>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, store_layout: "stacked" })}
+              className={`rounded-lg border p-3 text-left ${
+                settings.store_layout !== "grid"
+                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                  : "border-neutral-300 hover:bg-neutral-50"
+              }`}
+            >
+              <span className="block text-sm font-semibold">Stacked list</span>
+              <span className="mt-0.5 block text-xs text-neutral-500">
+                One wide card per product, flowing down the page. The reference look.
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettings({ ...settings, store_layout: "grid" })}
+              className={`rounded-lg border p-3 text-left ${
+                settings.store_layout === "grid"
+                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
+                  : "border-neutral-300 hover:bg-neutral-50"
+              }`}
+            >
+              <span className="block text-sm font-semibold">Grid</span>
+              <span className="mt-0.5 block text-xs text-neutral-500">
+                Products in a multi-column grid of tiles, two or three across.
+              </span>
+            </button>
           </div>
-        )}
+          <p className="mt-2 text-xs text-neutral-500">
+            Applies when the product layout is Store.
+          </p>
+        </div>
         <label className={`${labelCls} mt-4`}>
           Description (shown under the header)
           <textarea
@@ -794,13 +862,13 @@ export default function FormBuilder({
             </a>
           </p>
         )}
-        {initialForm && settings.mode === "storefront" && status === "published" && (
+        {initialForm && status === "published" && (
           <p className="mt-1 text-sm text-neutral-600">
-            This store also appears on your store index at{" "}
+            This booth also appears on your booth index at{" "}
             <a href={`/store/${initialForm.owner_id}`} target="_blank" rel="noreferrer" className="font-medium text-emerald-700 underline">
               /store/{initialForm.owner_id}
             </a>{" "}
-            (lists all your published storefronts).
+            (lists all your published booths).
           </p>
         )}
         <div className="mt-4 flex flex-wrap gap-2">
@@ -826,7 +894,7 @@ export default function FormBuilder({
           onSavePaymentToAccount={(m) => void savePaymentToAccount(m)}
         />
       </div>
-      <div id="builder-products" className="scroll-mt-28">
+      <BuilderSection id="builder-products" title="Products" defaultOpen>
         <ProductsEditor
           userId={userId}
           products={products}
@@ -835,11 +903,11 @@ export default function FormBuilder({
           display={settings.product_display}
           setDisplay={(product_display) => setSettings({ ...settings, product_display })}
         />
-      </div>
-      <div id="builder-shipping" className="scroll-mt-28">
+      </BuilderSection>
+      <BuilderSection id="builder-shipping" title="Shipping">
         <ShippingEditor options={shipping} setOptions={setShippingTracked} />
-      </div>
-      <div id="builder-coupons" className="scroll-mt-28">
+      </BuilderSection>
+      <BuilderSection id="builder-coupons" title="Coupons">
         <CouponsEditor
           coupons={coupons}
           setCoupons={setCouponsTracked}
@@ -847,13 +915,18 @@ export default function FormBuilder({
           allowMultiple={Boolean(settings.allow_multiple_coupons)}
           setAllowMultiple={(b) => setSettings({ ...settings, allow_multiple_coupons: b })}
         />
-      </div>
-      <PromotionsEditor promotions={promotions} setPromotions={setPromotionsTracked} products={products} />
-      <div id="builder-sales" className="scroll-mt-28">
+      </BuilderSection>
+      <BuilderSection id="builder-promotions" title="Promotions">
+        <PromotionsEditor promotions={promotions} setPromotions={setPromotionsTracked} products={products} />
+      </BuilderSection>
+      <BuilderSection id="builder-sales" title="Sale">
         <SalesEditor sale={settings.sale} setSale={(sale) => setSettings({ ...settings, sale })} />
-      </div>
-      <ThemeEditor theme={theme} setTheme={setTheme} userId={userId} onError={setError} />
+      </BuilderSection>
+      <BuilderSection id="builder-theme" title="Appearance">
+        <ThemeEditor theme={theme} setTheme={setTheme} userId={userId} onError={setError} />
+      </BuilderSection>
 
+      <BuilderSection id="builder-settings" title="Settings">
       <section className={sectionCls}>
         <h2 className="font-semibold">Settings</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -866,11 +939,9 @@ export default function FormBuilder({
               onChange={(e) => setSettings({ ...settings, moq: Number(e.target.value) })}
               className={inputCls}
             />
-            {settings.mode === "storefront" && (
-              <span className="mt-1 block text-xs font-normal text-neutral-500">
-                Ignored in storefront mode: stores stay open with no minimum, and the MOQ progress block is not shown.
-              </span>
-            )}
+            <span className="mt-1 block text-xs font-normal text-neutral-500">
+              Applies in both layouts. The MOQ progress block shows buyers the load bar toward it.
+            </span>
           </label>
           <label className={labelCls}>
             Order success message
@@ -901,7 +972,7 @@ export default function FormBuilder({
           <span>
             Two-step form (cover step)
             <span className="mt-0.5 block text-xs font-normal text-neutral-500">
-              Group-buy forms open on a cover screen (header image, title, description, Next button)
+              List-layout forms open on a cover screen (header image, title, description, Next button)
               as Step 1 of 2; the order form is Step 2 with a Back button. Off = the form opens
               directly, as before.
             </span>
@@ -924,6 +995,7 @@ export default function FormBuilder({
           </span>
         </label>
       </section>
+      </BuilderSection>
 
       {initialForm && isOwner && (
         <section className={sectionCls}>
@@ -965,6 +1037,50 @@ export default function FormBuilder({
         </section>
       )}
 
+      {initialForm && isOwner && (
+        <section className="rounded-xl border border-red-200 bg-white p-5 shadow-sm">
+          <h2 className="font-semibold text-red-700">Danger zone</h2>
+          <p className="mt-1 text-sm text-neutral-600">
+            Deleting this booth permanently deletes its products, orders, coupons, and
+            settings. This cannot be undone.
+          </p>
+          {dangerConfirm ? (
+            <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
+              <p className="text-sm text-red-900">
+                Delete <strong>{title || initialForm.title}</strong>? Its products, orders,
+                and settings are permanently deleted. This cannot be undone.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void onDeleteBooth()}
+                  disabled={busy}
+                  className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {busy ? "Deleting…" : "Delete permanently"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDangerConfirm(false)}
+                  disabled={busy}
+                  className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm font-medium hover:bg-neutral-100 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setDangerConfirm(true)}
+              className="mt-3 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50"
+            >
+              Delete this booth
+            </button>
+          )}
+        </section>
+      )}
+
       {savedNote && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{savedNote}</p>}
 
       <div className="flex flex-wrap items-center gap-3">
@@ -992,16 +1108,9 @@ export default function FormBuilder({
           </button>
         )}
         {initialForm && (
-          <>
-            <button onClick={onDuplicate} disabled={busy} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50">
-              Duplicate form
-            </button>
-            {isOwner && (
-              <button onClick={onDelete} className="text-sm font-medium text-red-600">
-                Delete form
-              </button>
-            )}
-          </>
+          <button onClick={onDuplicate} disabled={busy} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold hover:bg-neutral-100 disabled:opacity-50">
+            Duplicate form
+          </button>
         )}
       </div>
     </div>

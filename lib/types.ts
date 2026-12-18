@@ -582,6 +582,17 @@ export const DEFAULT_THEME: FormTheme = {
 
 export type FormMode = "group_buy" | "storefront";
 export type StoreLayout = "stacked" | "grid";
+/**
+ * The ONE booth model (unified Dec 18, 2026): there is no group-buy vs
+ * storefront mode anymore. Every booth is built from the same blocks,
+ * products, payments, coupons, and sale, and the only layout choice is
+ * how the PRODUCTS area renders: "list" = the stacked order sheet
+ * (PublicOrderForm), "store" = the browsable store with search,
+ * categories, and a cart (Storefront). Everything else (blocks pages and
+ * extras, coupons, sale, payment methods, MOQ) behaves identically in
+ * both layouts.
+ */
+export type ProductLayout = "list" | "store";
 
 // ------------------------------------------------------------- form-wide sale
 /**
@@ -709,12 +720,20 @@ export function lowStockCount(
 }
 
 export interface FormSettings {
-  moq: number; // minimum total item quantity, 0 = none (ignored in storefront mode)
+  moq: number; // minimum total item quantity, 0 = none (applies in BOTH layouts)
   currency: string;
   seller_email_notify: boolean;
   success_message?: string;
-  mode?: FormMode; // absent = "group_buy" (the original behavior)
-  store_layout?: StoreLayout; // storefront catalog layout; absent = "stacked"
+  /**
+   * Legacy mode flag, kept only as the fallback for product_layout on
+   * forms saved before the unification. New saves write product_layout
+   * (and may keep writing the derived mode for stale external readers);
+   * behavior always follows productLayout(), never this field directly.
+   */
+  mode?: FormMode;
+  /** How the products area renders: "list" (order sheet) or "store" (browsable store). Absent = derive from the legacy mode. */
+  product_layout?: ProductLayout;
+  store_layout?: StoreLayout; // store-layout catalog arrangement (stacked cards vs grid tiles); absent = "stacked"
   cover_step?: boolean; // true = public form opens on a cover screen (Step 1 of 2)
   sale?: FormSale; // form-wide sale (P0-5); absent = no sale configured
   allow_multiple_coupons?: boolean; // buyers may stack up to 5 codes (P0-6); absent/false = a new code replaces the current one
@@ -727,11 +746,31 @@ export const DEFAULT_SETTINGS: FormSettings = {
   currency: "USD",
   seller_email_notify: true,
   mode: "group_buy",
+  // Deliberately no product_layout: productLayout() derives "list" from
+  // the mode above, and pinning it here would mask the legacy-mode
+  // fallback for pre-unification forms whose settings predate the field.
 };
 
-/** The form's mode; anything unset or unknown is a group buy. */
+/**
+ * The effective product layout for a booth: the explicit product_layout
+ * wins; otherwise the legacy mode decides ("storefront" -> "store",
+ * anything else -> "list"), so every form saved before the unification
+ * renders exactly as it did.
+ */
+export function productLayout(form: { settings?: FormSettings | null }): ProductLayout {
+  const layout = form.settings?.product_layout;
+  if (layout === "list" || layout === "store") return layout;
+  return form.settings?.mode === "storefront" ? "store" : "list";
+}
+
+/**
+ * Back-compat wrapper over productLayout(): "store" -> "storefront",
+ * "list" -> "group_buy". No longer the behavior driver anywhere in the
+ * app; kept so external API consumers reading a form's mode keep
+ * working.
+ */
 export function formMode(form: { settings?: FormSettings | null }): FormMode {
-  return form.settings?.mode === "storefront" ? "storefront" : "group_buy";
+  return productLayout(form) === "store" ? "storefront" : "group_buy";
 }
 
 /** The storefront catalog layout; anything unset or unknown is "stacked". */

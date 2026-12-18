@@ -30,7 +30,8 @@ import {
   FIELD_UPLOAD_ACCEPT,
   FIELD_UPLOAD_TYPES_LINE,
 } from "@/lib/file-upload";
-import { isManifestTheme, MANIFEST_CARD_STYLE } from "@/lib/themes";
+import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
+import { LoadBar } from "@/components/Manifest";
 import {
   AgreementSection,
   CountdownBlock,
@@ -64,9 +65,10 @@ import {
 } from "@/lib/types";
 
 /**
- * The checkout half of the public form, shared by storefront mode: it renders
- * every block except form_header / products / moq_progress (the store grid
- * replaces the product list, and storefronts have no MOQ) and submits through
+ * The checkout half of the public form, shared by the store layout: it renders
+ * every block except form_header / products (the store grid replaces the
+ * product list; the moq_progress block renders the same load bar as the
+ * list layout whenever an MOQ is set) and submits through
  * the exact same pipeline as the group-buy form: live totals from
  * lib/pricing.ts, coupon checks via /api/coupon, proof uploads via
  * /api/upload-proof, and the order itself via /api/submit (which re-prices
@@ -290,6 +292,10 @@ export default function CheckoutForm({
     ? appliedCoupons.reduce((s, c) => s + c.shipping_cents, 0)
     : 0;
   const total = priced.total_cents - couponDiscount;
+  // MOQ is a universal booth setting (one booth model): it applies in
+  // the store layout exactly as in the list layout, and the load bar
+  // shows whenever it is set.
+  const moq = form.settings?.moq ?? 0;
   // Payment method adjustment + limit (P0-7): same engine helpers the
   // server uses at submit, so the displayed total is the charged total.
   const paymentAdjCents = selectedMethod
@@ -479,6 +485,12 @@ export default function CheckoutForm({
     const push = (key: string, label: string, message: string) =>
       errs.push({ key, label, message });
     if (items.length === 0) push("cart", "Your cart", "Your cart is empty.");
+    else if (moq > 0 && priced.total_quantity < moq)
+      push(
+        "cart",
+        "Minimum order",
+        `This booth needs a minimum order of ${moq} items. You have ${priced.total_quantity}.`,
+      );
     for (const block of form.blocks) {
       if (!visibleIds.has(block.id)) continue; // hidden blocks never trap the buyer
       switch (block.type) {
@@ -852,10 +864,51 @@ export default function CheckoutForm({
     switch (block.type) {
       case "form_header":
       case "products":
-      case "moq_progress":
-        // The store grid replaces the product list; storefronts have no MOQ;
-        // the store renders its own header.
+        // The store grid replaces the product list; the store renders
+        // its own header.
         return null;
+      case "moq_progress": {
+        // Same load bar as the list layout (one booth model): shown
+        // whenever an MOQ is set, hidden when there is none.
+        if (moq <= 0) return null;
+        const pct = Math.min(100, Math.round((priced.total_quantity / moq) * 100));
+        if (manifest) {
+          return (
+            <section key={block.id} className={cardCls} style={cardStyle}>
+              <LoadBar
+                value={priced.total_quantity}
+                max={moq}
+                label={`Load ${priced.total_quantity} / ${moq}`}
+                met={priced.total_quantity >= moq}
+              />
+              <p className="mt-2 text-xs font-medium" style={{ color: MANIFEST.ink, opacity: 0.75 }}>
+                {priced.total_quantity >= moq
+                  ? "Minimum's met. This crate can ship."
+                  : `${moq - priced.total_quantity} more to load before this crate can ship.`}
+              </p>
+            </section>
+          );
+        }
+        return (
+          <section key={block.id} className={cardCls} style={cardStyle}>
+            <div className="flex justify-between text-sm font-medium">
+              <span>Minimum order: {moq} items</span>
+              <span>{priced.total_quantity} / {moq}</span>
+            </div>
+            <div className="mt-2 h-3 overflow-hidden rounded-full bg-neutral-200">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{ width: `${pct}%`, backgroundColor: accent }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-neutral-500">
+              {priced.total_quantity >= moq
+                ? "Minimum reached, you can place your order."
+                : `Add ${moq - priced.total_quantity} more item${moq - priced.total_quantity === 1 ? "" : "s"} to order.`}
+            </p>
+          </section>
+        );
+      }
       case "customer_info":
         return (
           <section key={block.id} className={`${cardCls} space-y-4`} style={cardStyle}>

@@ -1,6 +1,13 @@
 import { authenticateApiKey } from "@/lib/api-auth";
 import { apiError, apiOk, pagination, readJson } from "@/lib/api-helpers";
-import { DEFAULT_SETTINGS, DEFAULT_THEME, defaultBlocks, slugify, type BoothForm } from "@/lib/types";
+import { DEFAULT_SETTINGS, DEFAULT_THEME, defaultBlocks, slugify, type BoothForm, type ProductLayout } from "@/lib/types";
+
+/** A product_layout value from an API body, or null when absent/invalid. */
+function bodyProductLayout(body: Record<string, unknown>): ProductLayout | null {
+  return body.product_layout === "list" || body.product_layout === "store"
+    ? body.product_layout
+    : null;
+}
 
 // GET /api/v1/forms - list own + shared forms. ?status=draft|published, paginated.
 export async function GET(req: Request) {
@@ -67,6 +74,12 @@ export async function POST(req: Request) {
   const slug = slugify(String(body.slug ?? title));
   if (!slug) return apiError(400, "A valid slug is required.");
 
+  // product_layout may arrive inside settings or as a top-level field;
+  // the top-level field wins when both are present.
+  const settings = { ...DEFAULT_SETTINGS, ...((body.settings as object) ?? {}) } as Record<string, unknown>;
+  const layout = bodyProductLayout(body);
+  if (layout) settings.product_layout = layout;
+
   const { data: form, error } = await auth.admin
     .from("forms")
     .insert({
@@ -77,7 +90,7 @@ export async function POST(req: Request) {
       status: body.status === "published" ? "published" : "draft",
       blocks: Array.isArray(body.blocks) ? body.blocks : defaultBlocks(),
       theme: { ...DEFAULT_THEME, ...((body.theme as object) ?? {}) },
-      settings: { ...DEFAULT_SETTINGS, ...((body.settings as object) ?? {}) },
+      settings,
     })
     .select("*")
     .single();
