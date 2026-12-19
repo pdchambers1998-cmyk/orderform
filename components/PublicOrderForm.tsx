@@ -2299,7 +2299,7 @@ export default function PublicOrderForm({
           </p>
         )}
         <p className="mt-2 text-center text-xs text-neutral-400">
-          No payment is taken here. The seller will contact you to arrange it.
+          You pay the seller directly, never through BoothForm. Add your proof or transaction ID where asked, and the seller confirms your order.
         </p>
       </div>
       )}
@@ -2360,7 +2360,7 @@ export default function PublicOrderForm({
       <div ref={coverCardRef} className={cardCls} style={cardStyle}>
         {coverImage && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={coverImage} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
+          <img src={coverImage} alt="" className={`mb-4 w-full rounded-2xl object-cover transition-[height] duration-500 ${step === 2 ? "h-28" : ""}`} style={{ borderRadius: theme.block_radius }} />
         )}
         {manifest ? (
           <ManifestTitle
@@ -2522,16 +2522,16 @@ function ProductCard({
   // Image Size (P1-10): unset keeps the card's legacy gallery height.
   const galleryImgCls =
     display.image_size === "small"
-      ? "h-[120px] w-full cursor-pointer object-cover"
+      ? "h-[120px] w-full cursor-pointer object-cover object-[center_30%]"
       : display.image_size === "medium"
-        ? "h-[200px] w-full cursor-pointer object-cover"
+        ? "h-[200px] w-full cursor-pointer object-cover object-[center_30%]"
         : display.image_size === "large"
-          ? "h-[320px] w-full cursor-pointer object-cover"
+          ? "h-[320px] w-full cursor-pointer object-cover object-[center_30%]"
           : display.image_size === "square"
-            ? "aspect-square w-full cursor-pointer object-cover"
+            ? "aspect-square w-full cursor-pointer object-cover object-[center_30%]"
             : display.image_size === "original"
               ? "h-auto w-full cursor-pointer"
-              : `h-52 w-full cursor-pointer object-cover sm:h-60`;
+              : `h-52 w-full cursor-pointer object-cover object-[center_30%] sm:h-60`;
 
   /** The variant's bulk-tier hint line ("Bulk: Buy 5 = 10% off"), or null. */
   function bulkHint(v: ProductVariant): string | null {

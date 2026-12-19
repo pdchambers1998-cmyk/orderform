@@ -1678,7 +1678,7 @@ export default function CheckoutForm({
           {preview ? "Preview only" : busy ? "Placing order..." : "Place order"}
         </button>
         <p className="mt-2 text-center text-xs text-neutral-400">
-          No payment is taken here. The seller will contact you to arrange it.
+          You pay the seller directly, never through BoothForm. Add your proof or transaction ID where asked, and the seller confirms your order.
         </p>
       </div>
     </form>
