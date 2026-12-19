@@ -1199,19 +1199,23 @@ export function productSoldOut(p: Product): boolean {
 }
 
 /**
- * Buyer-facing stock suffix for a variant option: " (5 left)" or
- * " (Out of Stock)"; "" when untracked. When the form's Buyer Low Stock
- * Display threshold is set (P1-10), the "N left" part shows only at or
- * below it (and never when the threshold is 0); unset = legacy (always
- * show the count). Out of stock always shows.
+ * Buyer-facing availability suffix for a variant picker option:
+ * " (Out of Stock)" when the variant cannot be ordered, "" otherwise.
+ * Picker labels carry ONLY the variant name and price: inventory
+ * counts live in exactly one place, the card's ON HAND chip
+ * (cardStockCount), which updates with the selected variant. This
+ * suffix marks availability only, never a count.
  *
- * Pass the product's stock_quantity as productStock and the count is
- * the variant's EFFECTIVE stock (variantEffectiveStock): the shared
- * product pool caps every variant at checkout, so a variant whose own
- * pool holds 48 under a product pool of 33 reads " (33 left)", exactly
- * what a buyer can order and what the card's inventory chip shows.
- * Omitting productStock keeps the pre-shared-pool behavior (the
- * variant's own pool alone); current picker callers all pass it.
+ * Pass the product's stock_quantity as productStock and the check
+ * uses the variant's EFFECTIVE stock (variantEffectiveStock): the
+ * shared product pool caps every variant at checkout, so a variant
+ * whose own pool holds 48 under an empty product pool is out of
+ * stock here too. Omitting productStock checks the variant's own
+ * pool alone.
+ *
+ * The lowStockThreshold parameter predates the single-count-surface
+ * rule and no longer affects the result; it stays in the signature
+ * so existing picker callers keep compiling unchanged.
  */
 export function variantStockSuffix(
   v: ProductVariant,
@@ -1222,9 +1226,7 @@ export function variantStockSuffix(
     productStock === undefined ? variantStock(v) : variantEffectiveStock(v, productStock);
   if (stock == null) return "";
   if (stock <= 0) return " (Out of Stock)";
-  if (lowStockThreshold != null && (lowStockThreshold <= 0 || stock > lowStockThreshold))
-    return "";
-  return ` (${stock} left)`;
+  return "";
 }
 
 /** True when the variant's SALE panel price is in effect at `now`. */
