@@ -786,8 +786,8 @@ function StoreCard({
       style={selectedStyle}
     >
       {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
-      <div className={`block ${manifest ? "bg-[#DCEFFF]" : ""}`}>
-        {images.length > 0 ? (
+      {images.length > 0 && (
+        <div className={`block ${manifest ? "bg-[#DCEFFF]" : ""}`}>
           <ProductGallery
             images={images}
             alt={product.name}
@@ -795,16 +795,8 @@ function StoreCard({
             imgClassName={galleryCls.img}
             onImageClick={onOpen}
           />
-        ) : (
-          <button type="button" onClick={onOpen} className="block w-full text-left">
-            <div
-              className={`flex aspect-[4/3] w-full items-center justify-center text-5xl ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}
-            >
-              📦
-            </div>
-          </button>
-        )}
-      </div>
+        </div>
+      )}
       <div className="flex flex-1 flex-col p-3.5">
         <button type="button" onClick={onOpen} className="text-left">
           <h3 className="font-semibold leading-snug">
@@ -963,8 +955,8 @@ function StoreListCard({
       style={selectedStyle}
     >
       {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
-      <div className={`relative w-32 shrink-0 self-stretch sm:w-44 ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}>
-        {images.length > 0 ? (
+      {images.length > 0 && (
+        <div className={`relative w-32 shrink-0 self-stretch sm:w-44 ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}>
           <ProductGallery
             images={images}
             alt={product.name}
@@ -972,17 +964,8 @@ function StoreListCard({
             imgClassName="h-full w-full cursor-pointer object-cover"
             onImageClick={onOpen}
           />
-        ) : (
-          <button
-            type="button"
-            onClick={onOpen}
-            aria-label={`View ${product.name}`}
-            className="flex h-full min-h-32 w-full items-center justify-center text-4xl"
-          >
-            📦
-          </button>
-        )}
-      </div>
+        </div>
+      )}
       <div className="flex min-w-0 flex-1 flex-col p-4">
         <button type="button" onClick={onOpen} className="text-left">
           <h3 className="font-semibold leading-snug">
@@ -1151,15 +1134,13 @@ function ProductDetail({
         style={cardStyle}
       >
         {manifest && <ProductStamps onSale={detailOnSale} stock={product.stock_quantity} />}
-        {productImages(product).length > 0 ? (
+        {productImages(product).length > 0 && (
           <ProductGallery
             images={productImages(product)}
             alt={product.name}
             className={`w-full overflow-hidden ${manifest ? "bg-[#DCEFFF]" : ""}`}
             imgClassName="max-h-64 w-full cursor-pointer object-cover"
           />
-        ) : (
-          <div className={`flex h-40 w-full items-center justify-center text-6xl ${manifest ? "bg-[#DCEFFF]" : "bg-neutral-100"}`}>📦</div>
         )}
         <div className="p-5">
           <div className="flex items-start justify-between gap-3">

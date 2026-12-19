@@ -2534,18 +2534,6 @@ function ProductCard({
             : display.image_size === "original"
               ? "h-auto w-full cursor-pointer"
               : `h-52 w-full cursor-pointer object-cover sm:h-60`;
-  const placeholderCls =
-    display.image_size === "small"
-      ? "h-[120px]"
-      : display.image_size === "medium"
-        ? "h-[200px]"
-        : display.image_size === "large"
-          ? "h-[320px]"
-          : display.image_size === "square"
-            ? "aspect-square"
-            : display.image_size === "original"
-              ? "h-40"
-              : "h-40";
 
   /** The variant's bulk-tier hint line ("Bulk: Buy 5 = 10% off"), or null. */
   function bulkHint(v: ProductVariant): string | null {
@@ -2569,19 +2557,13 @@ function ProductCard({
       style={selectedStyle}
     >
       {manifest && <ProductStamps onSale={onSale} stock={product.stock_quantity} />}
-      {images.length > 0 ? (
+      {images.length > 0 && (
         <ProductGallery
           images={images}
           alt={product.name}
           className={`w-full overflow-hidden ${manifest ? "border-b-2 border-[#12263A] bg-[#DCEFFF]" : ""}`}
           imgClassName={galleryImgCls}
         />
-      ) : (
-        <div
-          className={`flex ${placeholderCls} w-full items-center justify-center text-5xl ${manifest ? "border-b-2 border-[#12263A] bg-[#DCEFFF]" : "bg-neutral-100"}`}
-        >
-          📦
-        </div>
       )}
       <div className="p-4 pb-0">
         <div className="min-w-0">
