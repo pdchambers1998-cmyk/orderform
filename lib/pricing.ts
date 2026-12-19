@@ -7,6 +7,7 @@ import {
   freeShippingOfferCents,
   listUnitPriceFor,
   paymentMethodPublished,
+  percentOfCents,
   saleIsLive,
   unitPriceFor,
   variantPublished,
@@ -81,10 +82,11 @@ function money(cents: number): string {
 /**
  * The signed adjustment a payment method applies to an order total
  * (P0-7, "Limits & payment adjustment"): surcharges add, discounts
- * subtract, percents are figured on the total they adjust (floored,
- * like every other percent in this engine), and a fixed discount can
- * never take the total below zero. A negative configured value is a
- * save-validation error; the engine treats it as no adjustment.
+ * subtract, percents are figured on the total they adjust (rounded
+ * half-up via percentOfCents, like every other percent in this
+ * engine), and a fixed discount can never take the total below zero.
+ * A negative configured value is a save-validation error; the engine
+ * treats it as no adjustment.
  */
 export function paymentAdjustmentCents(
   method: PaymentMethod | null | undefined,
@@ -96,11 +98,11 @@ export function paymentAdjustmentCents(
   if (kind === "none" || !(value > 0) || baseCents <= 0) return 0;
   switch (kind) {
     case "surcharge_percent":
-      return Math.floor((baseCents * Math.min(100, value)) / 100);
+      return percentOfCents(baseCents, Math.min(100, value));
     case "surcharge_fixed":
       return Math.round(value);
     case "discount_percent":
-      return -Math.floor((baseCents * Math.min(100, value)) / 100);
+      return -percentOfCents(baseCents, Math.min(100, value));
     case "discount_fixed":
       return -Math.min(Math.round(value), baseCents);
     default:
@@ -189,7 +191,7 @@ function bestSaleTier(
     if (value <= 0) return;
     const d =
       kind === "percent"
-        ? Math.floor((baseCents * Math.min(100, value)) / 100)
+        ? percentOfCents(baseCents, Math.min(100, value))
         : Math.min(value, baseCents);
     if (d > 0 && (!best || d > best.discount_cents)) {
       best = { discount_cents: d, label };
@@ -331,7 +333,7 @@ export function priceOrder(args: {
     if (!pid || percent <= 0 || excluded(promo, pid)) continue;
     const line = lineFor(pid);
     if (!line) continue;
-    const d = Math.floor((line.line_total_cents * percent) / 100);
+    const d = percentOfCents(line.line_total_cents, percent);
     if (d > 0) {
       promoDiscount += d;
       promoSummary.push(`${promo.name}: -${money(d)}`);
@@ -350,7 +352,7 @@ export function priceOrder(args: {
     const sets = Math.floor(line.quantity / (buy + get));
     const freeUnits = sets * get;
     if (freeUnits > 0) {
-      const d = Math.floor(line.unit_price_cents * freeUnits * (getPercent / 100));
+      const d = percentOfCents(line.unit_price_cents * freeUnits, getPercent);
       promoDiscount += d;
       promoSummary.push(`${promo.name}: -${money(d)}`);
     }
@@ -506,7 +508,7 @@ export function priceOrder(args: {
         let merch = 0;
         switch (coupon.kind) {
           case "percent":
-            merch = Math.floor((runningMerch * Math.min(100, coupon.value)) / 100);
+            merch = percentOfCents(runningMerch, Math.min(100, coupon.value));
             break;
           case "fixed":
             merch = Math.min(runningMerch, coupon.value);
@@ -514,7 +516,7 @@ export function priceOrder(args: {
           case "percent_products":
             merch = Math.min(
               runningMerch,
-              Math.floor((eligibleBase * Math.min(100, coupon.value)) / 100),
+              percentOfCents(eligibleBase, Math.min(100, coupon.value)),
             );
             break;
           case "fixed_products":
@@ -527,7 +529,7 @@ export function priceOrder(args: {
             );
             merch = Math.min(
               runningMerch,
-              Math.floor((maxUnit * Math.min(100, coupon.value)) / 100),
+              percentOfCents(maxUnit, Math.min(100, coupon.value)),
             );
             break;
           }
@@ -546,7 +548,7 @@ export function priceOrder(args: {
               let d = 0;
               for (const { qty, unit } of byProduct.values()) {
                 const sets = Math.floor(qty / (buy + get));
-                d += Math.floor((unit * sets * get * Math.min(100, pct)) / 100);
+                d += percentOfCents(unit * sets * get, Math.min(100, pct));
               }
               merch = Math.min(runningMerch, d);
             }
@@ -595,7 +597,7 @@ export function priceOrder(args: {
       let d = 0;
       if (c.shipping_discount_kind === "free") d = runningShip;
       else if (c.shipping_discount_kind === "percent")
-        d = Math.floor((runningShip * Math.min(100, c.shipping_discount_value)) / 100);
+        d = percentOfCents(runningShip, Math.min(100, c.shipping_discount_value));
       else if (c.shipping_discount_kind === "fixed")
         d = Math.min(runningShip, c.shipping_discount_value);
       if (c.max_discount_cents != null) {

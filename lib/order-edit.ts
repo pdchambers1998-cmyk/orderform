@@ -2,6 +2,7 @@ import type { CouponHistory } from "./coupons";
 import type { PriceResult } from "./pricing";
 import {
   formatMoney,
+  percentOfCents,
   type Coupon,
   type OrderAdjustments,
   type OrderEditChange,
@@ -117,8 +118,9 @@ export function parseEditHistory(raw: unknown): OrderEditEntry[] {
  * is the merchandise total AFTER every engine discount (promos, sale,
  * buyer coupons, seller coupon): the seller discount is the last word
  * on merchandise, figured after the engine has run, and it never
- * touches shipping or the payment adjustment. Percent is floored like
- * every other percent in the engine; fixed is capped at the base; the
+ * touches shipping or the payment adjustment. Percent is rounded
+ * half-up like every other percent in the engine (percentOfCents);
+ * fixed is capped at the base; the
  * result is also capped at the order total so an edit can never drive
  * a total negative. UNVERIFIED: the reference product does not document the base a
  * seller discount is figured on; post-discount merchandise is the
@@ -134,7 +136,7 @@ export function computeSellerDiscountCents(
   if (base <= 0) return 0;
   const raw =
     spec.kind === "percent"
-      ? Math.floor((base * Math.min(100, spec.value)) / 100)
+      ? percentOfCents(base, Math.min(100, spec.value))
       : Math.min(Math.round(spec.value), base);
   return Math.max(0, Math.min(raw, priced.total_cents));
 }

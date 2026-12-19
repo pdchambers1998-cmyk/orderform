@@ -43,6 +43,7 @@ import BuilderPublish from "@/components/builder/BuilderPublish";
 import type { PreviewCtx } from "@/components/builder/BlockPreview";
 import { writePreviewSnapshot, type PreviewSnapshot } from "@/lib/preview";
 import { validateFormSave, type SaveIssueGroup } from "@/lib/save-validation";
+import { syncCollectionRows, type CollectionStore } from "@/lib/collection-sync";
 import { SaveIssuesAlert, SaveStatePill } from "@/components/save-ux";
 
 interface CollaboratorRow {
@@ -282,33 +283,49 @@ export default function FormBuilder({
   }
 
   // ------------------------------------------------------------- collection sync
+  // Replace-semantics sync (lib/collection-sync.ts): the stored set
+  // for the form becomes exactly the submitted set, computed against a
+  // fresh read of the stored ids, and the persisted ids come back so
+  // onSave can write them into the draft state. The old version
+  // deleted only rows from the page-load `initial` snapshot and
+  // discarded the ids of rows it inserted, so every re-save in a
+  // session inserted a fresh copy of every new row (the Vial-N-Go
+  // duplication bug, FIXES-VIALNGO.md).
   async function syncCollection<T extends { id?: string }>(
     table: string,
     formId: string,
     drafts: T[],
     toRow: (d: T, formId: string, idx: number) => Record<string, unknown>,
-    initial: { id: string }[],
-  ) {
+  ): Promise<(string | undefined)[]> {
     const supabase = getBrowserSupabase()!;
-    const keep: string[] = [];
-    for (let i = 0; i < drafts.length; i++) {
-      const row = toRow(drafts[i], formId, i);
-      if (drafts[i].id) {
-        const { error } = await supabase.from(table).update(row).eq("id", drafts[i].id);
+    const store: CollectionStore = {
+      async listIds(fid) {
+        const { data, error } = await supabase
+          .from(table)
+          .select("id")
+          .eq("form_id", fid);
         if (error) throw error;
-        keep.push(drafts[i].id!);
-      } else {
-        const { data, error } = await supabase.from(table).insert(row).select("id").single();
+        return (data ?? []).map((r) => r.id as string);
+      },
+      async insert(row) {
+        const { data, error } = await supabase
+          .from(table)
+          .insert(row)
+          .select("id")
+          .single();
         if (error) throw error;
-        keep.push(data.id as string);
-      }
-    }
-    const removed = initial.map((x) => x.id).filter((id) => !keep.includes(id));
-    if (removed.length) {
-      const { error } = await supabase.from(table).delete().in("id", removed);
-      if (error) throw error;
-    }
-    return keep;
+        return data.id as string;
+      },
+      async update(id, row) {
+        const { error } = await supabase.from(table).update(row).eq("id", id);
+        if (error) throw error;
+      },
+      async remove(ids) {
+        const { error } = await supabase.from(table).delete().in("id", ids);
+        if (error) throw error;
+      },
+    };
+    return syncCollectionRows(store, formId, drafts, toRow);
   }
 
   async function onSave(newStatus?: "draft" | "published") {
@@ -358,10 +375,11 @@ export default function FormBuilder({
       }
       setStatus(targetStatus);
 
+      const namedProducts = products.filter((p) => p.name.trim());
       const productIds = await syncCollection(
         "products",
         formId,
-        products.filter((p) => p.name.trim()),
+        namedProducts,
         (p, fid, i) => {
           const imgs = (p.image_urls ?? []).map((u) => u.trim()).filter(Boolean);
           const cover = imgs[0] ?? (p.image_url?.trim() || null);
@@ -392,16 +410,13 @@ export default function FormBuilder({
             sold_goal: p.sold_goal ?? null,
           };
         },
-        initialProducts ?? [],
       );
-      // Point any new-product references in promos at real ids by position is
-      // not possible; promos keep the ids they already had.
-      void productIds;
 
-      await syncCollection(
+      const namedShipping = shipping.filter((s) => s.name.trim());
+      const shippingIds = await syncCollection(
         "shipping_options",
         formId,
-        shipping.filter((s) => s.name.trim()),
+        namedShipping,
         (s, fid, i) => ({
           form_id: fid,
           name: s.name.trim(),
@@ -410,13 +425,13 @@ export default function FormBuilder({
           sort_order: i,
           is_active: s.is_active,
         }),
-        initialShipping ?? [],
       );
 
-      await syncCollection(
+      const codedCoupons = coupons.filter((c) => c.code.trim());
+      const couponIds = await syncCollection(
         "coupons",
         formId,
-        coupons.filter((c) => c.code.trim()),
+        codedCoupons,
         (c, fid) => ({
           form_id: fid,
           code: c.code.trim().toUpperCase(),
@@ -441,13 +456,13 @@ export default function FormBuilder({
           expires_at: c.expires_at,
           is_active: c.is_active,
         }),
-        initialCoupons ?? [],
       );
 
-      await syncCollection(
+      const namedPromotions = promotions.filter((p) => p.name.trim());
+      const promotionIds = await syncCollection(
         "promotions",
         formId,
-        promotions.filter((p) => p.name.trim()),
+        namedPromotions,
         (p, fid) => ({
           form_id: fid,
           name: p.name.trim(),
@@ -456,12 +471,45 @@ export default function FormBuilder({
           excluded_product_ids: p.excluded_product_ids,
           is_active: p.is_active,
         }),
-        initialPromotions ?? [],
       );
 
-      // The save landed: the current state (with the target status) is
-      // the new clean baseline for the save-state pill.
-      savedSignatureRef.current = docSignature({ ...currentDoc, status: targetStatus });
+      // Write the persisted ids back into the draft state (Vial-N-Go
+      // bug): rows this save inserted now carry their real ids, so the
+      // NEXT save updates them in place instead of inserting a second
+      // copy. The save-state baseline is taken from the post-save
+      // state, ids included, so the pill reads Saved rather than
+      // dirty. (Promotions that reference products keep the ids they
+      // already had; a brand-new product referenced by a brand-new
+      // promo in the same first save is still reconciled by the
+      // seller on the next save, as before.)
+      let pi = 0;
+      const savedProducts = products.map((p) =>
+        p.name.trim() ? { ...p, id: productIds[pi++] } : p,
+      );
+      let si = 0;
+      const savedShipping = shipping.map((s) =>
+        s.name.trim() ? { ...s, id: shippingIds[si++] } : s,
+      );
+      let ci = 0;
+      const savedCoupons = coupons.map((c) =>
+        c.code.trim() ? { ...c, id: couponIds[ci++] } : c,
+      );
+      let qi = 0;
+      const savedPromotions = promotions.map((p) =>
+        p.name.trim() ? { ...p, id: promotionIds[qi++] } : p,
+      );
+      setProducts(savedProducts);
+      setShipping(savedShipping);
+      setCoupons(savedCoupons);
+      setPromotions(savedPromotions);
+      savedSignatureRef.current = docSignature({
+        ...currentDoc,
+        status: targetStatus,
+        products: savedProducts,
+        shipping: savedShipping,
+        coupons: savedCoupons,
+        promotions: savedPromotions,
+      });
 
       if (initialForm) {
         setSavedNote("Saved.");

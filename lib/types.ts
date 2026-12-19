@@ -1254,6 +1254,22 @@ export function variantBulkTierFor(
 }
 
 /**
+ * Percent of a cent amount, rounded HALF-UP to the nearest cent: the
+ * one rounding rule for every percent discount or surcharge in the
+ * platform (coupon engine, promotions, sale tiers, bulk tiers,
+ * payment adjustments, seller manual discounts). It used to floor
+ * everywhere, which systematically shorted the buyer a cent whenever
+ * the exact figure landed above a whole cent (10% of $38.99 is 389.9
+ * cents: floored to a $3.89 discount, correctly $3.90). The +1e-9
+ * guards exact-half cases against binary floating point (a true x.5
+ * stored as x.4999999999 must still round up). Bases are non-negative
+ * cent amounts; callers keep their own percent clamps.
+ */
+export function percentOfCents(baseCents: number, percent: number): number {
+  return Math.floor((baseCents * percent) / 100 + 0.5 + 1e-9);
+}
+
+/**
  * A unit price after the variant's own bulk tier (P1-10). Percent and
  * $ off each reprice the unit directly; $ off line total is spread
  * across the line's units (floored per unit) so the PricedLine
@@ -1269,7 +1285,7 @@ export function variantBulkUnitPrice(
   if (!tier) return unitCents;
   switch (tier.kind) {
     case "percent":
-      return unitCents - Math.floor((unitCents * Math.min(100, tier.value)) / 100);
+      return unitCents - percentOfCents(unitCents, Math.min(100, tier.value));
     case "fixed_each":
       return Math.max(0, unitCents - Math.round(tier.value));
     case "fixed_total":
@@ -1382,7 +1398,7 @@ export function productTierUnitPrice(
   if (!tier) return unitCents;
   switch (productTierKind(tier)) {
     case "percent":
-      return unitCents - Math.floor((unitCents * Math.min(100, tier.value ?? 0)) / 100);
+      return unitCents - percentOfCents(unitCents, Math.min(100, tier.value ?? 0));
     case "fixed_each":
       return Math.max(0, unitCents - Math.round(tier.value ?? 0));
     case "fixed_total":
