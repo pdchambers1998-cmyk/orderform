@@ -1,5 +1,7 @@
 // Shared domain types for OrderForm (reference-parity feature set, original design).
 
+import { normalizePublicImageUrl } from "./image-url";
+
 // ------------------------------------------------------------------ blocks
 export type SingletonBlockType =
   | "form_header"
@@ -1494,9 +1496,12 @@ export function productLinks(p: Product): string[] {
 
 /** Every image for a product: the gallery list, falling back to the cover. */
 export function productImages(p: Product): string[] {
+  // Stored URLs are host-normalized on the way out (lib/image-url): a
+  // URL written against a foreign Supabase project resolves against
+  // the configured project instead of rendering broken.
   const list = (p.image_urls ?? []).filter((u) => typeof u === "string" && u.trim());
-  if (list.length) return list;
-  return p.image_url ? [p.image_url] : [];
+  if (list.length) return list.map((u) => normalizePublicImageUrl(u));
+  return p.image_url ? [normalizePublicImageUrl(p.image_url)] : [];
 }
 
 /** The unit price a buyer pays right now, before tiers/variants. */

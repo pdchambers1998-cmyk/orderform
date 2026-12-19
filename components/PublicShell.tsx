@@ -2,7 +2,8 @@ import PublicOrderForm from "@/components/PublicOrderForm";
 import Storefront from "@/components/Storefront";
 import type { CheckoutPrefill } from "@/lib/saved-info";
 import type { SoldCounts } from "@/lib/sold-goals";
-import { backgroundCss, FONT_STACKS, isDarkBackground, isManifestTheme, MANIFEST } from "@/lib/themes";
+import { backgroundCss, colorSchemeForTheme, FONT_STACKS, isDarkBackground, isManifestTheme, MANIFEST } from "@/lib/themes";
+import { normalizePublicImageUrl } from "@/lib/image-url";
 import { ManifestTitle } from "@/components/Manifest";
 import { productLayout, productSoldOut, type BoothForm, type FormTheme, type Product, type Promotion, type ShippingOption } from "@/lib/types";
 
@@ -98,6 +99,10 @@ export function PublicShell({
     style: {
       background: customBg ? "#111111" : backgroundCss(theme),
       fontFamily: FONT_STACKS[theme.font] ?? FONT_STACKS.sans,
+      // Declare the theme's own color scheme so an OS-dark browser's
+      // auto-dark rewriting cannot override the seller's palette
+      // (lib/themes colorSchemeForTheme).
+      colorScheme: colorSchemeForTheme(theme),
       ...(theme.text_color ? { color: theme.text_color } : {}),
     },
   };
@@ -105,7 +110,7 @@ export function PublicShell({
     <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={theme.background.value}
+        src={normalizePublicImageUrl(theme.background.value)}
         alt=""
         className="h-full w-full object-cover"
         style={{
@@ -128,7 +133,7 @@ export function PublicShell({
       <main {...mainProps}>
         {theme.header_image_url && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={theme.header_image_url} alt="" className="h-40 w-full object-cover sm:h-56" />
+          <img src={normalizePublicImageUrl(theme.header_image_url)} alt="" className="h-40 w-full object-cover sm:h-56" />
         )}
         {storefront ? (
           <div className="mx-auto w-full max-w-5xl px-4 py-8">{modeContent}</div>
@@ -164,7 +169,7 @@ export function PublicShell({
             // its own card (coverImage falls back to the theme header), so
             // the shell banner would duplicate it.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={theme.header_image_url} alt="" className="h-40 w-full object-cover sm:h-56" />
+            <img src={normalizePublicImageUrl(theme.header_image_url)} alt="" className="h-40 w-full object-cover sm:h-56" />
           )}
           <div
             className={storefront ? "px-4 py-8 sm:px-8" : "mx-auto w-full px-4 py-8"}

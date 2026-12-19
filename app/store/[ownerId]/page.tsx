@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
 import SetupNotice from "@/components/SetupNotice";
 import type { BoothForm, Product } from "@/lib/types";
+import { normalizePublicImageUrl } from "@/lib/image-url";
 
 export const dynamic = "force-dynamic";
 
@@ -66,7 +67,9 @@ export default async function StoreIndexPage({
           {stores.map((store) => {
             const items = productsByForm.get(store.id) ?? [];
             const cover =
-              store.theme?.header_image_url ?? items.find((p) => p.image_url)?.image_url ?? null;
+              normalizePublicImageUrl(
+                store.theme?.header_image_url ?? items.find((p) => p.image_url)?.image_url,
+              ) || null;
             return (
               <Link
                 key={store.id}

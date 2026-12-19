@@ -42,7 +42,7 @@ import {
   FIELD_UPLOAD_ACCEPT,
   FIELD_UPLOAD_TYPES_LINE,
 } from "@/lib/file-upload";
-import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
+import { explicitCardColors, isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import { LoadBar } from "@/components/Manifest";
 import {
   AgreementSection,
@@ -860,6 +860,7 @@ export default function CheckoutForm({
     ? MANIFEST_CARD_STYLE
     : {
         borderRadius: theme.block_radius,
+        ...explicitCardColors(theme),
         ...(theme.block_border_style === "shadow"
           ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
           : theme.block_border_style === "solid"

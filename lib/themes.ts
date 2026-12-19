@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { normalizePublicImageUrl } from "./image-url";
 import type { FormTheme } from "./types";
 
 export interface ThemePreset {
@@ -155,7 +156,7 @@ export function backgroundCss(theme: FormTheme): string {
       return `repeating-linear-gradient(0deg, rgba(0,0,0,0.025) 0 2px, transparent 2px 4px), ${bg.value}`;
     case "image":
       // Full-bleed cover photo behind the form card (value is the image URL).
-      return `url("${bg.value.replace(/"/g, "%22")}") center / cover no-repeat fixed, #181410`;
+      return `url("${normalizePublicImageUrl(bg.value).replace(/"/g, "%22")}") center / cover no-repeat fixed, #181410`;
     default:
       return bg.value;
   }
@@ -169,6 +170,43 @@ export function isDarkBackground(theme: FormTheme): boolean {
     theme.preset === "holiday-halloween" ||
     theme.background.kind === "image"
   );
+}
+
+/**
+ * The color scheme the public page declares for this theme (Vial-N-Go
+ * fix round 2, 2026-12-18). The public renderers carry no dark variant
+ * of their own: page background, card surfaces, and text all come from
+ * the seller's theme. But nothing declared a color scheme, so a
+ * browser with an OS dark mode and an algorithmic "darken web content"
+ * mode (Chrome/WebView auto-dark) rewrote the seller's light palette
+ * anyway: Vial-N-Go's cream page and white cards rendered near-black
+ * with white text on a phone in dark mode, photos and the saturated
+ * primary button untouched, which is the auto-dark fingerprint.
+ * Declaring the theme's own scheme on the page root opts the form out
+ * of that rewriting: a light theme declares "light" and renders as the
+ * seller picked it under BOTH OS schemes; an intrinsically dark theme
+ * (midnight, halloween, image background) declares "dark" so native
+ * controls and scrollbars match it. Scoped to the public form root
+ * (PublicShell); the rest of the app keeps the UA default.
+ */
+export function colorSchemeForTheme(theme: FormTheme): "light" | "dark" {
+  return isDarkBackground(theme) ? "dark" : "light";
+}
+
+/**
+ * Inline color overrides for block/product cards, from the seller's
+ * EXPLICIT theme colors. The card class hardcodes bg-white /
+ * text-neutral-900, which silently discarded a seller-set surface
+ * color everywhere except the image-background floating card; an
+ * inline style wins over the class, so a set surface_color /
+ * text_color now drives the cards too. Unset fields contribute
+ * nothing, so unthemed cards render exactly as before.
+ */
+export function explicitCardColors(theme: FormTheme): CSSProperties {
+  const css: CSSProperties = {};
+  if (theme.surface_color) css.backgroundColor = theme.surface_color;
+  if (theme.text_color) css.color = theme.text_color;
+  return css;
 }
 
 // ---------------------------------------------------------------------

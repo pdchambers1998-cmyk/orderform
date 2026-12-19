@@ -43,7 +43,8 @@ import {
   FIELD_UPLOAD_ACCEPT,
   FIELD_UPLOAD_TYPES_LINE,
 } from "@/lib/file-upload";
-import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
+import { explicitCardColors, isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
+import { normalizePublicImageUrl } from "@/lib/image-url";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
   AgreementSection,
@@ -1226,6 +1227,7 @@ export default function PublicOrderForm({
     ? MANIFEST_CARD_STYLE
     : {
         borderRadius: theme.block_radius,
+        ...explicitCardColors(theme),
         ...(theme.block_border_style === "shadow"
           ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
           : theme.block_border_style === "solid"
@@ -1546,12 +1548,12 @@ export default function PublicOrderForm({
           >
             {block.image_url && (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={block.image_url} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
+              <img src={normalizePublicImageUrl(block.image_url)} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
             )}
             {block.show_logo && block.logo_url && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={block.logo_url}
+                src={normalizePublicImageUrl(block.logo_url)}
                 alt=""
                 className={`mb-3 h-14 w-auto ${block.header_align === "center" ? "mx-auto" : block.header_align === "right" ? "ml-auto" : ""}`}
               />
@@ -2128,7 +2130,7 @@ export default function PublicOrderForm({
 
   const headerBlock = form.blocks.find((b) => b.type === "form_header");
 
-  const coverImage = headerBlock?.image_url || theme.header_image_url;
+  const coverImage = normalizePublicImageUrl(headerBlock?.image_url || theme.header_image_url) || undefined;
 
   const orderForm = (
     <form onSubmit={onSubmit} className="flex flex-col" style={{ gap: theme.section_spacing ?? 20 }} ref={formTopRef}>

@@ -20,7 +20,8 @@ import {
 import { goalProducts, type SoldCounts } from "@/lib/sold-goals";
 import { priceOrder, type CartItemInput } from "@/lib/pricing";
 import type { CheckoutPrefill } from "@/lib/saved-info";
-import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
+import { explicitCardColors, isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
+import { normalizePublicImageUrl } from "@/lib/image-url";
 import {
   cardStockCount,
   effectiveBasePrice,
@@ -209,6 +210,7 @@ export default function Storefront({
     ? MANIFEST_CARD_STYLE
     : {
         borderRadius: theme.block_radius,
+        ...explicitCardColors(theme),
         ...(theme.block_border_style === "shadow"
           ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" }
           : theme.block_border_style === "solid"
@@ -357,7 +359,7 @@ export default function Storefront({
       <header className="mb-6">
         {headerBlock?.image_url && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={headerBlock.image_url} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
+          <img src={normalizePublicImageUrl(headerBlock.image_url)} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
         )}
         {manifest ? (
           <ManifestTitle

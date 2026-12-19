@@ -22,6 +22,7 @@ import { blockStyleCss } from "@/lib/block-style";
 import { clampSliderValue, sliderAnswerValue, sliderSpec } from "@/lib/slider";
 import { LoadBar } from "@/components/Manifest";
 import { MANIFEST } from "@/lib/themes";
+import { normalizePublicImageUrl } from "@/lib/image-url";
 import {
   goalProducts,
   productSoldGoal,
@@ -1244,7 +1245,7 @@ export function ImageChoiceInput({
           >
             {opt.image_url ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={opt.image_url} alt="" className="h-24 w-full object-cover" />
+              <img src={normalizePublicImageUrl(opt.image_url)} alt="" className="h-24 w-full object-cover" />
             ) : (
               <span className="flex h-24 w-full items-center justify-center bg-neutral-100 text-2xl">🖼️</span>
             )}
@@ -1382,7 +1383,7 @@ export function ImageSection({ block }: { block: Block }) {
   return (
     <div style={blockStyleCss(block.style)}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={block.image_url} alt={block.alt_text ?? ""} className="w-full rounded-2xl object-cover" />
+      <img src={normalizePublicImageUrl(block.image_url)} alt={block.alt_text ?? ""} className="w-full rounded-2xl object-cover" />
     </div>
   );
 }
