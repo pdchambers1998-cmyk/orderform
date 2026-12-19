@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   paymentAdjustmentCents,
   paymentAdjustmentRowLabel,
@@ -79,8 +79,11 @@ import {
   formatMoney,
   formatOrderNumber,
   lowStockCount,
+  freeShippingOfferCents,
+  groupProductsByCategory,
   methodConfirmation,
   paymentMethodPublished,
+  pricingTierLabel,
   productImages,
   verificationLabelFor,
   resolveProductDisplay,
@@ -406,6 +409,10 @@ export default function PublicOrderForm({
   // F7: without a moq_progress block the minimum is invisible until
   // the submit error, so the products section carries a plain note.
   const hasMoqProgressBlock = form.blocks.some((b) => b.type === "moq_progress");
+  // Free-shipping offer (#35): announced in the products section
+  // whenever the policy is on, not just revealed in the totals once
+  // the threshold is met.
+  const freeShipOffer = freeShippingOfferCents(form.settings?.sale);
 
   // Calculation fields (tranche 2): the answers other logic sees are
   // enriched with every visible calculation's computed value, so a
@@ -1588,22 +1595,38 @@ export default function PublicOrderForm({
                 Minimum order: {moq} item{moq === 1 ? "" : "s"}
               </p>
             )}
+            {freeShipOffer != null && (
+              <p className="mt-2 px-1 text-sm font-medium text-neutral-600">
+                Free shipping on orders of {formatMoney(freeShipOffer)} or more.
+              </p>
+            )}
             {productsOpen && (
               <div className="mt-3 space-y-4">
-                {sortProductsTagsFirst(products, productDisplay.tags_first).map((product) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    now={now}
-                    accent={accent}
-                    cardStyle={cardStyle}
-                    manifest={manifest}
-                    qtyFor={qtyFor}
-                    setLine={setLine}
-                    subtotal={subtotalFor(product.id)}
-                    display={productDisplay}
-                    soldCount={soldCounts ? (soldCounts[product.id] ?? 0) : undefined}
-                  />
+                {groupProductsByCategory(
+                  sortProductsTagsFirst(products, productDisplay.tags_first),
+                ).map((group) => (
+                  <Fragment key={group.category ?? "__uncategorized"}>
+                    {group.heading && (
+                      <h3 className="px-1 pt-2 text-sm font-semibold uppercase tracking-wide text-neutral-500">
+                        {group.heading}
+                      </h3>
+                    )}
+                    {group.products.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        now={now}
+                        accent={accent}
+                        cardStyle={cardStyle}
+                        manifest={manifest}
+                        qtyFor={qtyFor}
+                        setLine={setLine}
+                        subtotal={subtotalFor(product.id)}
+                        display={productDisplay}
+                        soldCount={soldCounts ? (soldCounts[product.id] ?? 0) : undefined}
+                      />
+                    ))}
+                  </Fragment>
                 ))}
                 {products.length === 0 && (
                   <p className={cardCls} style={cardStyle}>This form has no products yet.</p>
@@ -2600,7 +2623,7 @@ function ProductCard({
           {countdown && <p className="text-xs font-medium text-red-600">{countdown}</p>}
           {product.pricing_tiers.length > 0 && (
             <p className="text-xs text-neutral-500">
-              Bulk: {product.pricing_tiers.map((t) => `${t.min_qty}+ at ${formatMoney(t.price_cents)}`).join(" · ")}
+              Bulk: {product.pricing_tiers.map((t) => pricingTierLabel(t)).join(" · ")}
             </p>
           )}
           {product.stock_quantity != null &&

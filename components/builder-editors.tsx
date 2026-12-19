@@ -30,11 +30,13 @@ import {
   PAYMENT_ADJUSTMENT_OPTIONS,
   PAYMENT_LOGO_OPTIONS,
   PAYMENT_METHOD_TYPES,
+  PRODUCT_BULK_KIND_OPTIONS,
   SINGLETON_BLOCKS,
   VARIANT_BULK_KIND_OPTIONS,
   copyPaymentMethodForForm,
   isSavedPaymentDuplicate,
   methodConfirmation,
+  productTierKind,
   resolveProductDisplay,
   uid,
   variantLowStock,
@@ -56,6 +58,7 @@ import {
   type PaymentMethod,
   type PaymentMethodType,
   type Product,
+  type ProductBulkTierKind,
   type ProductDisplaySettings,
   type ProductVariant,
   type PricingTier,
@@ -2806,10 +2809,12 @@ export function ProductsEditor({
               </label>
             </div>
             <label className={`${labelCls} mt-3`}>
-              Category (storefront mode only)
+              Category
               <input value={p.category ?? ""} onChange={(e) => update(idx, { category: e.target.value })} className={inputCls} placeholder="e.g. Peptides, Apparel, Gift cards" />
               <span className="mt-1 block text-xs font-normal text-neutral-500">
-                In storefront mode, buyers filter and search by category. Products sharing a category name sit on the same shelf.
+                Products sharing a category name sit together: grouped under a category
+                heading in the list layout, and on the same filterable shelf in the
+                storefront layout. Products with no category list last.
               </span>
             </label>
             <label className={`${labelCls} mt-3`}>
@@ -3058,18 +3063,73 @@ export function ProductsEditor({
                   <p className="text-sm font-medium">Bulk pricing tiers</p>
                   <button onClick={() => addTier(idx)} className="text-sm font-medium text-emerald-700 underline">Add tier</button>
                 </div>
-                {p.pricing_tiers.map((t, tIdx) => (
-                  <div key={tIdx} className="mt-2 flex items-center gap-2">
-                    <span className="text-sm text-neutral-500">Buy</span>
-                    <input type="number" min="2" value={t.min_qty} onChange={(e) => update(idx, { pricing_tiers: p.pricing_tiers.map((x, j) => (j === tIdx ? { ...x, min_qty: Number(e.target.value) } : x)) })} className={`${inputCls} max-w-20`} />
-                    <span className="text-sm text-neutral-500">+ at</span>
-                    <div className="max-w-32 flex-1">
-                      <MoneyInput cents={t.price_cents} onChange={(c) => update(idx, { pricing_tiers: p.pricing_tiers.map((x, j) => (j === tIdx ? { ...x, price_cents: c ?? 0 } : x)) })} />
+                {p.pricing_tiers.map((t, tIdx) => {
+                  // Round 3 (#33): product tiers carry the same discount
+                  // kinds as the per-variant tiers. A tier with no kind
+                  // is the legacy fixed unit price ("$ each").
+                  const kind = productTierKind(t);
+                  const patchTier = (patch: Partial<PricingTier>) =>
+                    update(idx, {
+                      pricing_tiers: p.pricing_tiers.map((x, j) => (j === tIdx ? { ...x, ...patch } : x)),
+                    });
+                  const changeKind = (next: ProductBulkTierKind) => {
+                    // Seed the newly active value field so the row is
+                    // never left pricing from an empty field.
+                    const patch: Partial<PricingTier> = { kind: next };
+                    if (next === "fixed_price" && t.price_cents == null)
+                      patch.price_cents = p.price_cents;
+                    if (next === "percent" && t.value == null) patch.value = 10;
+                    if ((next === "fixed_each" || next === "fixed_total") && t.value == null)
+                      patch.value = 500;
+                    patchTier(patch);
+                  };
+                  return (
+                    <div key={tIdx} className="mt-2 flex flex-wrap items-center gap-2">
+                      <span className="text-sm text-neutral-500">Buy</span>
+                      <input type="number" min="2" value={t.min_qty} onChange={(e) => patchTier({ min_qty: Number(e.target.value) })} className={`${inputCls} max-w-20`} aria-label="Buy quantity" />
+                      <span className="text-sm text-neutral-500">+</span>
+                      {kind === "percent" ? (
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={t.value ?? 0}
+                          onChange={(e) => patchTier({ value: Number(e.target.value) })}
+                          className={`${inputCls} max-w-20`}
+                          aria-label="Discount percent"
+                        />
+                      ) : kind === "fixed_price" ? (
+                        <div className="max-w-32 flex-1">
+                          <MoneyInput cents={t.price_cents ?? 0} onChange={(c) => patchTier({ price_cents: c ?? 0 })} />
+                        </div>
+                      ) : (
+                        <div className="max-w-32 flex-1">
+                          <MoneyInput cents={t.value ?? 0} onChange={(c) => patchTier({ value: c ?? 0 })} />
+                        </div>
+                      )}
+                      <select
+                        value={kind}
+                        onChange={(e) => changeKind(e.target.value as ProductBulkTierKind)}
+                        className={`${inputCls} max-w-40`}
+                        aria-label="Discount kind"
+                      >
+                        {PRODUCT_BULK_KIND_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button onClick={() => update(idx, { pricing_tiers: p.pricing_tiers.filter((_, j) => j !== tIdx) })} className="px-2 text-sm text-red-600">Remove</button>
                     </div>
-                    <span className="text-sm text-neutral-500">each</span>
-                    <button onClick={() => update(idx, { pricing_tiers: p.pricing_tiers.filter((_, j) => j !== tIdx) })} className="px-2 text-sm text-red-600">Remove</button>
-                  </div>
-                ))}
+                  );
+                })}
+                {p.pricing_tiers.length > 0 && (
+                  <p className="mt-2 text-xs text-neutral-500">
+                    Product tiers are the base discount for every line of this product:
+                    they set the unit price first, then a variant&apos;s own bulk tiers
+                    come off the top.
+                  </p>
+                )}
               </div>
             </div>
 

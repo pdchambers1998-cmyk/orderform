@@ -162,9 +162,12 @@ create policy "forms: public read published" on public.forms
 -- null/absent = untracked). Product and variant stock_quantity are REMAINING
 -- counts: decremented atomically at submit and restored on cancel by the
 -- set_order_stock_state RPC (see the stock section at the bottom).
--- pricing_tiers JSONB: [{ min_qty, price_cents }] bulk pricing: when the line
--- quantity reaches min_qty, that tier's unit price applies (highest matching
--- tier wins). Sale pricing: sale_price_cents overrides the base price while
+-- pricing_tiers JSONB: bulk pricing tiers. Legacy shape
+-- [{ min_qty, price_cents }]: when the line quantity reaches min_qty, that
+-- tier's fixed unit price applies (highest matching tier wins). Round 3
+-- (#33) adds discount kinds: [{ min_qty, kind, value }] with kind
+-- percent / fixed_each / fixed_total and the same semantics as the
+-- per-variant bulk tiers; kind absent = the legacy fixed price. Sale pricing: sale_price_cents overrides the base price while
 -- now < sale_ends_at (or sale_ends_at is null). compare_at_cents is the
 -- struck-through "was" price shown next to a sale price.
 -- P1-10 (migration-2026-12-17-products.sql): variants also carry unlimited,

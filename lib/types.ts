@@ -787,6 +787,24 @@ export function saleIsLive(sale: FormSale | null | undefined, now = new Date()):
 }
 
 /**
+ * The free-shipping offer's threshold in cents, or null when the
+ * offer is off (round 3, launch-test #35). Since fix #12 the
+ * threshold is a standalone store policy: it lives on the sale
+ * record but applies whether or not the form-wide sale is active,
+ * which is exactly the condition the pricing engine zeroes shipping
+ * on (enabled + threshold set + merchandise total reaches it). The
+ * public renderers use this to announce the offer up front instead
+ * of only revealing it in the totals once the threshold is met.
+ */
+export function freeShippingOfferCents(
+  sale: Pick<FormSale, "free_shipping_enabled" | "free_shipping_threshold_cents"> | null | undefined,
+): number | null {
+  if (!sale || !sale.free_shipping_enabled) return null;
+  const t = sale.free_shipping_threshold_cents;
+  return t != null && t >= 0 ? t : null;
+}
+
+/**
  * Product Display settings (P1-10, audit §4 Display tab). Lives in
  * FormSettings JSON like the sale: one display config per form, saved
  * wholesale through the builder, no table needed. Every field is
@@ -858,6 +876,61 @@ export function sortProductsTagsFirst<T extends Product>(
     (productTags(p).includes(tagsFirst) ? tagged : rest).push(p);
   }
   return [...tagged, ...rest];
+}
+
+/** One category shelf for the list layout's grouped rendering (#32). */
+export interface ProductCategoryGroup<T> {
+  /** The trimmed category name, or null for the uncategorized tail. */
+  category: string | null;
+  /**
+   * The heading to render above the group, or null to render none.
+   * Categorized groups head with their category name. The
+   * uncategorized group heads "Other" ONLY when at least one real
+   * category exists (so the tail cannot be mistaken for part of the
+   * last category); when nothing is categorized it is the single
+   * group and renders headless, exactly like the pre-#32 flat list.
+   */
+  heading: string | null;
+  products: T[];
+}
+
+/**
+ * Group products under their categories for the list layout (round 3,
+ * launch-test #32; categories previously rendered only in the store
+ * layout). Groups appear in the order categories first appear in the
+ * given list, products keep their relative order inside a group, and
+ * uncategorized products always form the last group. Callers pass the
+ * list in its rendered order (the list renderer groups AFTER its
+ * tags-first sort, so a pinned product pulls its category's shelf up
+ * with it and every category stays contiguous).
+ */
+export function groupProductsByCategory<T extends Product>(
+  products: T[],
+): ProductCategoryGroup<T>[] {
+  const groups: ProductCategoryGroup<T>[] = [];
+  const byCategory = new Map<string, ProductCategoryGroup<T>>();
+  let uncategorized: ProductCategoryGroup<T> | null = null;
+  for (const p of products) {
+    const c = p.category?.trim() || null;
+    if (!c) {
+      if (!uncategorized)
+        uncategorized = { category: null, heading: null, products: [] };
+      uncategorized.products.push(p);
+      continue;
+    }
+    let g = byCategory.get(c);
+    if (!g) {
+      g = { category: c, heading: c, products: [] };
+      byCategory.set(c, g);
+      groups.push(g);
+    }
+    g.products.push(p);
+  }
+  if (uncategorized && uncategorized.products.length > 0) {
+    if (groups.length > 0) uncategorized.heading = "Other";
+    groups.push(uncategorized);
+  }
+  return groups;
 }
 
 /**
@@ -1141,9 +1214,125 @@ export function variantLowStock(v: ProductVariant): boolean {
   return stock != null && v.low_stock_alert != null && stock <= v.low_stock_alert;
 }
 
+/**
+ * The discount kinds a product-level bulk tier can carry (round 3,
+ * launch-test #33). "fixed_price" is the original shape ("Buy N at
+ * $X each"); the other three mirror the per-variant tiers
+ * (VariantBulkTier) exactly: "percent" = percent off the unit,
+ * "fixed_each" = cents off each unit, "fixed_total" = cents off the
+ * line total (spread across the line's units, floored per unit, so
+ * unit_price_cents x quantity stays the line total).
+ */
+export type ProductBulkTierKind =
+  | "fixed_price"
+  | "percent"
+  | "fixed_each"
+  | "fixed_total";
+
+export const PRODUCT_BULK_KIND_OPTIONS: { value: ProductBulkTierKind; label: string }[] = [
+  { value: "fixed_price", label: "$ each" },
+  { value: "percent", label: "% off" },
+  { value: "fixed_each", label: "$ off each" },
+  { value: "fixed_total", label: "$ off line total" },
+];
+
+/**
+ * One product-level bulk tier, in either of two stored shapes:
+ *  - legacy: { min_qty, price_cents } with NO kind — a fixed unit
+ *    price. This is what every tier saved before round 3 looks like,
+ *    and it keeps working unchanged (kind absent reads as
+ *    "fixed_price").
+ *  - discount kinds: { min_qty, kind, value }, where value is a
+ *    percent (1-100) for "percent" or cents for the fixed kinds;
+ *    price_cents is absent and ignored.
+ * Precedence (unchanged from the fixed-price-only era, now documented
+ * in lib/pricing.ts): the product tier set is the BASE tier set for
+ * every line of the product — variant-less lines stop here, and a
+ * variant's own bulk tiers discount on top of the product-tier price.
+ */
 export interface PricingTier {
   min_qty: number;
-  price_cents: number;
+  /** Fixed unit price in cents; only meaningful for kind "fixed_price" (or absent). */
+  price_cents?: number;
+  kind?: ProductBulkTierKind;
+  /** Percent (1-100) or cents, per kind; unused for "fixed_price". */
+  value?: number;
+}
+
+/** The tier's effective kind: no kind stored = the legacy fixed unit price. */
+export function productTierKind(t: PricingTier): ProductBulkTierKind {
+  return t.kind ?? "fixed_price";
+}
+
+/**
+ * True when the tier can ever fire. Mirrors variantBulkTierFor's
+ * validity filter (min_qty at least 1, a positive discount); a
+ * fixed-price tier additionally needs a non-negative price (a
+ * negative legacy price was a save-validation error and now simply
+ * never fires instead of pricing a line below zero).
+ */
+function productTierValid(t: PricingTier): boolean {
+  if (!(t.min_qty >= 1)) return false;
+  if (productTierKind(t) === "fixed_price")
+    return t.price_cents != null && t.price_cents >= 0;
+  return (t.value ?? 0) > 0;
+}
+
+/** The best (highest min_qty that the quantity reaches) product bulk tier, or null. */
+export function productBulkTierFor(
+  p: Product,
+  quantity: number,
+): PricingTier | null {
+  const tiers = [...(p.pricing_tiers ?? [])]
+    .filter(productTierValid)
+    .sort((a, b) => b.min_qty - a.min_qty);
+  for (const tier of tiers) {
+    if (quantity >= tier.min_qty) return tier;
+  }
+  return null;
+}
+
+/**
+ * A unit price after the product's bulk tier. fixed_price reprices
+ * the unit with Math.min, so a tier can never raise the price over a
+ * live product/variant sale price; the discount kinds mirror
+ * variantBulkUnitPrice exactly.
+ */
+export function productTierUnitPrice(
+  p: Product,
+  unitCents: number,
+  quantity: number,
+): number {
+  if (quantity <= 0 || unitCents <= 0) return unitCents;
+  const tier = productBulkTierFor(p, quantity);
+  if (!tier) return unitCents;
+  switch (productTierKind(tier)) {
+    case "percent":
+      return unitCents - Math.floor((unitCents * Math.min(100, tier.value ?? 0)) / 100);
+    case "fixed_each":
+      return Math.max(0, unitCents - Math.round(tier.value ?? 0));
+    case "fixed_total":
+      return Math.max(0, unitCents - Math.floor(Math.round(tier.value ?? 0) / quantity));
+    default: // fixed_price
+      return Math.min(unitCents, tier.price_cents ?? unitCents);
+  }
+}
+
+/**
+ * Buyer-facing one-tier summary: "5+ at $22.00 each" (fixed price),
+ * "5+ at 10% off", "5+ at $2.00 off each", "5+ at $10.00 off the line".
+ */
+export function pricingTierLabel(t: PricingTier): string {
+  switch (productTierKind(t)) {
+    case "percent":
+      return `${t.min_qty}+ at ${t.value ?? 0}% off`;
+    case "fixed_each":
+      return `${t.min_qty}+ at ${formatMoney(t.value ?? 0)} off each`;
+    case "fixed_total":
+      return `${t.min_qty}+ at ${formatMoney(t.value ?? 0)} off the line`;
+    default:
+      return `${t.min_qty}+ at ${formatMoney(t.price_cents ?? 0)} each`;
+  }
 }
 
 export interface Product {
@@ -1154,7 +1343,7 @@ export interface Product {
   image_url: string | null; // cover image (kept in sync with image_urls[0])
   image_urls: string[]; // all gallery images; first entry is the cover (max 8, audit §4 "Photos 0/8")
   label: string | null;
-  category: string | null; // storefront shelf/category name, null = uncategorized
+  category: string | null; // category/shelf name, null = uncategorized: grouped under a heading in the list layout (#32), a filter/search shelf in the store layout
   price_cents: number;
   compare_at_cents: number | null;
   sale_price_cents: number | null;
@@ -1262,8 +1451,14 @@ export function listUnitPriceFor(p: Product, variantId: string | null): number {
  * (see lib/pricing.ts for the full order):
  *  1. the variant's sale price while its SALE panel is live, else the
  *     variant price; for base lines, the product's sale/base price;
- *  2. the product's bulk tiers reprice the unit (best tier, min);
- *  3. the variant's own bulk tier discounts that unit (P1-10).
+ *  2. the product's bulk tiers reprice/discount the unit (best tier):
+ *     a fixed unit price (min, so it never raises the price), or a
+ *     percent / $ off each / $ off line total discount (#33). The
+ *     product tier set is the base tier set for EVERY line of the
+ *     product, variant lines included;
+ *  3. the variant's own bulk tier discounts that unit further
+ *     (P1-10), so a variant with no tiers of its own is priced by the
+ *     product tiers alone.
  */
 export function unitPriceFor(
   p: Product,
@@ -1273,13 +1468,7 @@ export function unitPriceFor(
 ): number {
   const variant = publishedVariantFor(p, variantId);
   let price = variant ? variantBasePrice(variant, now) : effectiveBasePrice(p, now);
-  const tiers = [...(p.pricing_tiers ?? [])].sort((a, b) => b.min_qty - a.min_qty);
-  for (const tier of tiers) {
-    if (quantity >= tier.min_qty) {
-      price = Math.min(price, tier.price_cents);
-      break;
-    }
-  }
+  price = productTierUnitPrice(p, price, quantity);
   if (variant) price = variantBulkUnitPrice(variant, price, quantity);
   return price;
 }

@@ -48,7 +48,12 @@ export interface SaveValidationProduct {
     max_per_order?: number | null;
     bulk_tiers?: { min_qty: number; kind: string; value: number }[];
   }[];
-  pricing_tiers?: { price_cents: number }[];
+  pricing_tiers?: {
+    min_qty?: number;
+    price_cents?: number;
+    kind?: string;
+    value?: number;
+  }[];
 }
 
 export interface SaveValidationShipping {
@@ -335,8 +340,21 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
         productMessages.push(`${who} has a link that isn't a valid URL. Paste a full http(s) link.`);
     }
     for (const t of p.pricing_tiers ?? []) {
-      if (!isNegative(t.price_cents)) continue;
-      productMessages.push(`${who} has a negative bulk tier price. Prices can't be negative.`);
+      // Product bulk tiers (#33): a tier with no kind is the legacy
+      // fixed unit price and keeps the original check; the discount
+      // kinds validate like the per-variant tiers above.
+      const kind = t.kind ?? "fixed_price";
+      if (kind === "fixed_price") {
+        if (isNegative(t.price_cents))
+          productMessages.push(`${who} has a negative bulk tier price. Prices can't be negative.`);
+        continue;
+      }
+      if (isNegative(t.value))
+        productMessages.push(`${who} has a bulk tier with a negative discount.`);
+      if (kind === "percent" && (t.value ?? 0) > 100)
+        productMessages.push(`${who} has a bulk tier over 100% off.`);
+      if (!((t.min_qty ?? 0) >= 1))
+        productMessages.push(`${who} has a bulk tier that starts below 1 item.`);
     }
   }
   group("products", "Review the name and price of each product.", "builder-products", productMessages);

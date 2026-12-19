@@ -4,6 +4,7 @@ import {
   type CouponHistory,
 } from "./coupons";
 import {
+  freeShippingOfferCents,
   listUnitPriceFor,
   paymentMethodPublished,
   saleIsLive,
@@ -218,7 +219,15 @@ function bestSaleTier(
  *     a. the variant's SALE price while its sale window is live, else
  *        the variant price; base lines use the product's sale/base
  *        price. An expired variant sale is just the regular price.
- *     b. the product's bulk tiers reprice the unit (best tier, min).
+ *     b. the product's bulk tiers reprice/discount the unit (best
+ *        tier): a fixed unit price (min), or — since round 3 (#33) —
+ *        the same discount kinds the variant tiers carry (percent /
+ *        $ off each / $ off line total, same math). The product tier
+ *        set is the base tier set for every line of the product: a
+ *        variant-less line stops here, and a variant with no tiers
+ *        of its own is priced by the product tiers alone. Legacy
+ *        tiers stored as { min_qty, price_cents } with no kind keep
+ *        their fixed-price meaning.
  *     c. the variant's own bulk tiers discount that unit (P1-10):
  *        percent / $ off each reprice the unit; $ off line total is
  *        spread across the line's units, floored per unit. Variant
@@ -567,15 +576,9 @@ export function priceOrder(args: {
   // "active" section, so a seller who wanted free shipping over $150
   // without running a sale could not set it up at all. The threshold
   // now applies whenever it is enabled and met, sale or no sale.
+  const offerCents = freeShippingOfferCents(sale);
   const saleFreesShipping = (merchTotal: number) =>
-    Boolean(
-      sale &&
-        sale.free_shipping_enabled &&
-        sale.free_shipping_threshold_cents != null &&
-        sale.free_shipping_threshold_cents >= 0 &&
-        merchTotal >= sale.free_shipping_threshold_cents &&
-        baseShipping > 0,
-    );
+    Boolean(offerCents != null && merchTotal >= offerCents && baseShipping > 0);
 
   let shipping = baseShipping;
   let freeShippingApplied = false;

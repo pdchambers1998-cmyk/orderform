@@ -262,6 +262,10 @@ export default function SettingsClient({
               className={inputCls}
               autoComplete="email"
             />
+            <span className="mt-1 block text-xs font-normal text-neutral-500">
+              Shown exactly as saved. Leave it blank and checkout pre-fills your
+              account email ({email}) instead.
+            </span>
           </label>
           <label className="block text-sm font-medium">
             Phone

@@ -251,6 +251,125 @@ suites (54/54, including 11 new tests in lib/launch-fixes.test.mjs).
   (or focus) away.
 - Files: components/builder-editors.tsx.
 
+## Round 3 — redesign follow-ups (#32-#35)
+
+Follow-ups from the MonoVial redesign pass (log items 32-35 in
+LAUNCH-TEST-2026-12-18.md). Same verification bar: `tsc --noEmit`
+clean, `next build` passes, node test suites 65/65 including 11 new
+tests in lib/round-3-fixes.test.mjs. No orders placed, no live booth
+data edited; the data-side application (MonoVial's percent tiers,
+the $150 threshold check) belongs to the follow-up browser pass.
+
+### #32 — Categories did not render in the List layout
+- Root cause: the list renderer (PublicOrderForm) never read
+  `product.category` at all; only the store layout used it (filter
+  chips, search, per-card eyebrow). The builder field was honestly
+  labeled "Category (storefront mode only)".
+- Fix: new `groupProductsByCategory()` in lib/types.ts groups the
+  rendered product list by category in first-appearance order,
+  products keeping their relative order inside a group, and the list
+  renderer's products block now renders each group under a heading
+  styled like the store layout's category presentation (uppercase,
+  tracking-wide, semibold). The renderer groups AFTER its tags-first
+  sort, so a pinned product pulls its category's shelf up with it
+  and categories stay contiguous.
+- The uncategorized rule (chosen and documented in the helper):
+  uncategorized products always form the last group; it is headed
+  "Other" ONLY when at least one real category exists (so the tail
+  cannot be read as part of the last category). When nothing is
+  categorized there is a single headless group, which renders
+  byte-for-byte like the pre-fix flat list.
+- The builder label is now just "Category" and the help text
+  describes both layouts. The store layout's rendering code is
+  untouched.
+- Files: lib/types.ts, components/PublicOrderForm.tsx,
+  components/builder-editors.tsx. Tests: grouping order, in-group
+  order, "Other" rule, headless no-category case, no-Other case.
+
+### #33 — Product-level bulk tiers were fixed-price only
+- Root cause: `PricingTier` was `{ min_qty, price_cents }` and
+  unitPriceFor's step 2 only knew how to reprice to a fixed unit
+  price; the discount kinds existed solely on VariantBulkTier.
+- Fix: PricingTier gains optional `kind` / `value` with the variant
+  kinds and semantics ("percent", "fixed_each", "fixed_total";
+  "fixed_price" is the explicit spelling of the legacy shape). New
+  `productTierUnitPrice()` mirrors `variantBulkUnitPrice()` exactly
+  (percent floored, $ off each rounded, $ off line total spread
+  across the line's units floored per unit), and fixed_price keeps
+  its Math.min semantics so a tier never raises the price over a
+  live sale. Back-compat: a tier stored with no kind IS the legacy
+  fixed-price tier (same stored shape, same pricing; one hardening:
+  a negative legacy price, previously a save-validation error that
+  could still price a line below zero, now simply never fires).
+- Precedence implemented (and now documented in both unitPriceFor
+  and lib/pricing.ts): the product tier set is the BASE tier set for
+  every line of the product. Variant-less lines stop there; variant
+  lines take the product-tier price first and the variant's own
+  tiers discount on top, exactly as fixed-price product tiers
+  already behaved under variant tiers. A variant with no tiers of
+  its own is priced by the product tiers alone.
+- Builder: the product tier rows carry the same kind selector as
+  the per-variant editor (PRODUCT_BULK_KIND_OPTIONS), with the
+  value control switching between a money input (fixed price /
+  $ off each / $ off line total) and a percent input, sensible
+  seeding when the kind changes, and a precedence note under the
+  rows. Save validation checks the discount kinds (negative,
+  over 100%, min_qty below 1) while legacy tiers keep the original
+  negative-price check. Both public renderers summarize tiers
+  through `pricingTierLabel()`, so a percent tier reads "5+ at 10%
+  off" instead of a bogus fixed price; a legacy tier's wording is
+  unchanged ("5+ at $22.00 each"). The pricing_tiers JSONB needs no
+  migration; the schema.sql comment documents both shapes.
+- Files: lib/types.ts, lib/pricing.ts, lib/save-validation.ts,
+  components/builder-editors.tsx, components/PublicOrderForm.tsx,
+  components/Storefront.tsx, supabase/schema.sql. Tests: percent
+  tier on a variant-less product through unitPriceFor AND
+  priceOrder, legacy fixed-price tier through both, min semantics
+  against a live sale price, fixed_each/fixed_total math, the
+  product-then-variant stacking precedence, tier labels.
+
+### #34 — Saved-information Email could not be cleared
+- Root cause: the read path, not the save. SettingsClient.saveSavedInfo
+  persisted the cleared email correctly (`email: ""` in the stored
+  record), but app/dashboard/settings/page.tsx backfilled the
+  account email into initialSavedInfo whenever the stored email was
+  empty ("the saved email defaults to the account email until the
+  buyer sets their own"), so every reload showed the account email
+  again and the clear looked undone.
+- Fix: the settings page passes the parsed record through exactly
+  as stored. The account-email default stays where the task allows
+  it: at checkout, where checkoutPrefill already falls back to the
+  account email when no saved email exists (unchanged). The
+  Settings Email field gains a hint stating it is shown exactly as
+  saved and that a blank field means checkout uses the account
+  email.
+- Files: app/dashboard/settings/page.tsx,
+  components/SettingsClient.tsx.
+
+### #35 — Free-shipping banner not visible below the threshold
+- Trace: there was no offer banner. The only free-shipping surfaces
+  were reactive: the summary's Shipping row flips to "Free" and the
+  sale summary gains a "Free shipping" line, both only once
+  priceOrder sets free_shipping_applied (threshold met). Nothing on
+  either public renderer announced the offer up front, which is why
+  the live check at a $24 subtotal saw nothing: the behavior the
+  task's second branch describes ("already renders always") does
+  not hold, so the first branch applies.
+- Fix: new `freeShippingOfferCents()` predicate in lib/types.ts
+  (enabled + threshold set — the same condition the engine zeroes
+  shipping on; the engine now calls it too, so announcement and
+  application can never drift). Both public renderers render
+  "Free shipping on orders of $X or more." whenever the predicate
+  returns a threshold: in the list layout in the products section
+  beside the MOQ notice (same notice styling), in the store layout
+  above the catalog under the MOQ/goal section (same styling). It
+  shows at any subtotal, including an empty cart; once the
+  threshold is met the totals still flip the Shipping row to
+  "Free" as before.
+- Files: lib/types.ts, lib/pricing.ts,
+  components/PublicOrderForm.tsx, components/Storefront.tsx.
+  Tests: the predicate's enabled/threshold/null cases.
+
 ## Deferred (log-only, per instructions)
 
 - #5 Canvas blank-white flashes while the panel scrolls: not

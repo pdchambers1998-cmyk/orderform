@@ -23,7 +23,9 @@ import {
   effectiveBasePrice,
   formatMoney,
   formatOrderNumber,
+  freeShippingOfferCents,
   lowStockCount,
+  pricingTierLabel,
   productImages,
   resolveProductDisplay,
   sortProductsTagsFirst,
@@ -86,6 +88,10 @@ export default function Storefront({
   const layout = storeLayout(form);
   // Product Display settings (P1-10), shared with the group-buy renderer.
   const display = resolveProductDisplay(form.settings);
+  // Free-shipping offer (#35): announced above the catalog whenever
+  // the policy is on, not just revealed in the totals once the
+  // threshold is met.
+  const freeShipOffer = freeShippingOfferCents(form.settings?.sale);
   const [lines, setLines] = useState<Record<string, CartLine>>({});
   const [hydrated, setHydrated] = useState(false);
   const [query, setQuery] = useState("");
@@ -453,6 +459,12 @@ export default function Storefront({
             </div>
           )}
         </section>
+      )}
+
+      {freeShipOffer != null && (
+        <p className="mb-3 px-1 text-sm font-medium text-neutral-600">
+          Free shipping on orders of {formatMoney(freeShipOffer)} or more.
+        </p>
       )}
 
       {visible.length === 0 ? (
@@ -1263,7 +1275,7 @@ function ProductDetail({
           )}
           {product.pricing_tiers.length > 0 && (
             <p className="mt-3 text-sm text-neutral-500">
-              Bulk pricing: {product.pricing_tiers.map((t) => `${t.min_qty}+ at ${formatMoney(t.price_cents)} each`).join(" · ")}
+              Bulk pricing: {product.pricing_tiers.map((t) => pricingTierLabel(t)).join(" · ")}
             </p>
           )}
           {manifest ? (

@@ -38,12 +38,17 @@ export default async function SettingsPage() {
             : []
         }
         initialSavedInfo={(() => {
-          // Saved checkout info (P1-12); the saved email defaults to
-          // the account email until the buyer sets their own. Before
-          // the migration runs the column is absent and this parses
-          // to the empty record.
-          const parsed = parseSavedBuyerInfo(profile.data?.saved_buyer_info);
-          return parsed.email ? parsed : { ...parsed, email: user.email ?? "" };
+          // Saved checkout info (P1-12), shown in Settings EXACTLY as
+          // stored. Round 3 (#34): this page used to backfill the
+          // account email whenever the saved email was empty, which
+          // made the field impossible to clear — the save persisted
+          // "", but the reload re-backfilled it and the form showed
+          // the account email again. The account-email default lives
+          // at checkout instead (checkoutPrefill falls back to it), so
+          // an explicitly cleared email now stays cleared here.
+          // Before the migration runs the column is absent and this
+          // parses to the empty record.
+          return parseSavedBuyerInfo(profile.data?.saved_buyer_info);
         })()}
         initialKeys={keys.data ?? []}
         initialPasskeys={passkeys.data ?? []}
