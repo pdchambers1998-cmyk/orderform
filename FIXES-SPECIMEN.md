@@ -131,3 +131,75 @@ deployment READY with that SHA and
 https://boothform-peyton-chambers.vercel.app/f/specimen-supply-co
 returning 200 (verified at ship time; SHA recorded in the report to
 Peyton).
+
+## Follow-up (same evening): the dropdown disagreed with the chip
+
+Live on Specimen, the ON HAND chip and the SIZE dropdown contradicted
+each other on one card: Semaglutide 5 MG showed chip 33 but "(48
+left)" in the dropdown (same shape on NAD+ 100 MG, CJC-1295 2 MG,
+Ipamorelin 2 MG, Melanotan II 5 MG). The chip was right and the
+dropdown was wrong; this round aligned the dropdown to checkout.
+
+### The platform's stock convention (evidence)
+
+Product stock is a SHARED pool across all of a product's variants,
+and each variant's stock is a sub-pool; an order debits both, so a
+selected variant's true availability is min(product, variant):
+
+- `set_order_stock_state` (supabase/migration-2026-12-17-stock.sql):
+  phase 1 checks the product pool against the SUM of all line
+  quantities for that product AND each variant pool against that
+  variant's total; phase 2 decrements both pools. This is the
+  authoritative, race-safe enforcement.
+- Submit route pre-checks (app/api/submit/route.ts) mirror it: a
+  per-variant check against variant stock, plus a product check of
+  the total quantity across all lines against stock_quantity.
+- Order edits (lib/stock.ts aggregateStockQuantities /
+  planStockReplacement): every item contributes to BOTH pools and
+  every tracked pool is checked.
+- Quantity steppers already cap at the min: list-layout variantMax
+  (components/PublicOrderForm.tsx), store capFor, the store cart
+  restore clamp, and the cart drawer cap (components/Storefront.tsx).
+- cardStockCount() (the chip) already used the min: unchanged.
+
+The ONLY surface on the variant's own pool alone was
+variantStockSuffix(), the dropdown's "(N left)" text. On Specimen
+the product pool still held the first size's count (the data pass
+carried the single-size count over), so the suffix overstated what
+checkout would accept: 40 x Semaglutide 5 MG passes the variant pool
+(48) but the submit product pre-check rejects it (pool 33).
+
+### Changes
+
+- lib/types.ts: new variantEffectiveStock(v, productStock) (the
+  tightest tracked pool; an untracked pool does not constrain; null
+  when neither is tracked) and variantEffectivelyOutOfStock(v,
+  productStock). variantStockSuffix() takes the product's
+  stock_quantity as a new third parameter and renders the EFFECTIVE
+  count: "(33 left)" for the Semaglutide case, "(Out of Stock)" when
+  either pool is empty, threshold semantics applied to the effective
+  count, untracked variant falls back to the shared pool, untracked
+  product leaves the variant pool in charge. Omitting the parameter
+  keeps the legacy variant-only behavior.
+- Picker call sites pass the product pool: the list-layout SIZE
+  dropdown (PublicOrderForm) and both store pickers (dropdown and
+  pill buttons, Storefront ProductDetail). In the same three
+  pickers, option disabled state and the default (first available)
+  selection now use variantEffectivelyOutOfStock, so a variant whose
+  shared pool is empty is disabled and not preselected. Behavior is
+  unchanged whenever the product pool is positive (effective
+  sold-out then equals variant sold-out).
+- NOT changed: cardStockCount / InventoryChip (already the min),
+  the steppers, the submit route, the RPC, and the seller-facing
+  variant low-stock alert on the submissions page (a per-variant
+  restock signal, not a buyer availability claim).
+
+### Verification
+
+- Unit tests: 85/85 pass (77 pre-existing + 8 new in
+  lib/specimen-fixes.test.mjs covering the suffix above/below the
+  product pool, chip/suffix agreement, either-pool-empty, untracked
+  fallbacks, threshold on the effective count, and the legacy
+  no-product-arg behavior).
+- `npx tsc --noEmit`: clean. `npm run build`: passes.
+- Deployment: filled in below at ship time.

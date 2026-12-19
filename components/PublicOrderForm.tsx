@@ -93,7 +93,7 @@ import {
   sortProductsTagsFirst,
   unitPriceFor,
   variantBasePrice,
-  variantOutOfStock,
+  variantEffectivelyOutOfStock,
   variantPublished,
   variantStock,
   variantStockSuffix,
@@ -2506,7 +2506,7 @@ function ProductCard({
   // first published in-stock variant; switching moves the quantity.
   const [dropdownVariantId, setDropdownVariantId] = useState<string | null>(() => {
     const chosen = variants.find((v) => qtyFor(product.id, v.id) > 0);
-    const firstOpen = variants.find((v) => !variantOutOfStock(v));
+    const firstOpen = variants.find((v) => !variantEffectivelyOutOfStock(v, product.stock_quantity));
     return chosen?.id ?? firstOpen?.id ?? variants[0]?.id ?? null;
   });
   const dropdownVariant = variants.find((v) => v.id === dropdownVariantId) ?? null;
@@ -2693,9 +2693,13 @@ function ProductCard({
                 className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
               >
                 {variants.map((v) => (
-                  <option key={v.id} value={v.id} disabled={variantOutOfStock(v)}>
+                  <option
+                    key={v.id}
+                    value={v.id}
+                    disabled={variantEffectivelyOutOfStock(v, product.stock_quantity)}
+                  >
                     {v.name} · {formatMoney(variantBasePrice(v, now))}
-                    {variantStockSuffix(v, display.low_stock_threshold)}
+                    {variantStockSuffix(v, display.low_stock_threshold, product.stock_quantity)}
                   </option>
                 ))}
               </select>

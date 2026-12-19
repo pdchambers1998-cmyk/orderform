@@ -35,6 +35,7 @@ import {
   storeLayout,
   unitPriceFor,
   variantBasePrice,
+  variantEffectivelyOutOfStock,
   variantOutOfStock,
   variantPublished,
   variantSaleLive,
@@ -1110,7 +1111,8 @@ function ProductDetail({
   const hasVariants = publishedVariants.length > 0;
   const [variantId, setVariantId] = useState<string | null>(
     hasVariants
-      ? (publishedVariants.find((v) => !variantOutOfStock(v)) ?? publishedVariants[0]).id
+      ? (publishedVariants.find((v) => !variantEffectivelyOutOfStock(v, product.stock_quantity)) ??
+          publishedVariants[0]).id
       : null,
   );
   const [qty, setQty] = useState(1);
@@ -1211,9 +1213,13 @@ function ProductDetail({
                   className="mt-2 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
                 >
                   {publishedVariants.map((v) => (
-                    <option key={v.id} value={v.id} disabled={variantOutOfStock(v)}>
+                    <option
+                      key={v.id}
+                      value={v.id}
+                      disabled={variantEffectivelyOutOfStock(v, product.stock_quantity)}
+                    >
                       {v.name} · {formatMoney(variantBasePrice(v, now))}
-                      {variantStockSuffix(v, display.low_stock_threshold)}
+                      {variantStockSuffix(v, display.low_stock_threshold, product.stock_quantity)}
                     </option>
                   ))}
                 </select>
@@ -1223,7 +1229,7 @@ function ProductDetail({
                     <button
                       key={v.id}
                       type="button"
-                      disabled={variantOutOfStock(v)}
+                      disabled={variantEffectivelyOutOfStock(v, product.stock_quantity)}
                       onClick={() => {
                         setVariantId(v.id);
                         setQty((q) => Math.max(1, Math.min(q, capFor(v))));

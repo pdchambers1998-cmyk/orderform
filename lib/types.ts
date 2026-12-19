@@ -957,8 +957,10 @@ export function lowStockCount(
  * (Specimen fix round): the tightest tracked pool the buyer draws
  * from. With a selected variant, the variant's tracked stock caps
  * the product's, the same min the quantity controls enforce
- * (variantMax / capFor); without a selection, the product's own
- * stock. A variant that does not track stock leaves the product pool
+ * (variantMax / capFor) and the same two pools checkout enforces
+ * (the submit pre-checks and the set_order_stock_state RPC, which
+ * debits the shared product pool and the variant pool together);
+ * without a selection, the product's own stock. A variant that does not track stock leaves the product pool
  * in charge, and vice versa. Returns null to render no chip: nothing
  * is tracked, or the count is hidden by the form's Buyer Low Stock
  * Display threshold (lowStockCount semantics). A tracked stock of 0
@@ -1147,6 +1149,40 @@ export function variantOutOfStock(v: ProductVariant): boolean {
 }
 
 /**
+ * The stock a buyer can actually draw from for one variant. Product
+ * stock is a SHARED pool: every order line debits it alongside its
+ * variant's own pool, and checkout enforces both (the submit route's
+ * product pre-check sums all lines for the product against
+ * product.stock_quantity, and the set_order_stock_state RPC checks
+ * and decrements both pools). So a variant's effective availability
+ * is the tightest tracked pool; a pool that does not track stock does
+ * not constrain. Null when neither pool is tracked.
+ */
+export function variantEffectiveStock(
+  v: ProductVariant,
+  productStock: number | null | undefined,
+): number | null {
+  const vs = variantStock(v);
+  if (vs == null) return productStock ?? null;
+  if (productStock == null) return vs;
+  return Math.min(vs, productStock);
+}
+
+/**
+ * True when a variant cannot be ordered at all under the shared-pool
+ * rule (variantEffectiveStock): some pool is tracked and the
+ * effective stock is gone. Differs from variantOutOfStock when the
+ * variant still has stock but the product's shared pool is empty.
+ */
+export function variantEffectivelyOutOfStock(
+  v: ProductVariant,
+  productStock: number | null | undefined,
+): boolean {
+  const stock = variantEffectiveStock(v, productStock);
+  return stock != null && stock <= 0;
+}
+
+/**
  * Whether a whole product is sold out (Appearance > Hide sold out,
  * builder rebuild): with published variants, every published variant
  * is out of stock; without variants, the product's own tracked stock
@@ -1166,12 +1202,22 @@ export function productSoldOut(p: Product): boolean {
  * Display threshold is set (P1-10), the "N left" part shows only at or
  * below it (and never when the threshold is 0); unset = legacy (always
  * show the count). Out of stock always shows.
+ *
+ * Pass the product's stock_quantity as productStock and the count is
+ * the variant's EFFECTIVE stock (variantEffectiveStock): the shared
+ * product pool caps every variant at checkout, so a variant whose own
+ * pool holds 48 under a product pool of 33 reads " (33 left)", exactly
+ * what a buyer can order and what the card's inventory chip shows.
+ * Omitting productStock keeps the pre-shared-pool behavior (the
+ * variant's own pool alone); current picker callers all pass it.
  */
 export function variantStockSuffix(
   v: ProductVariant,
   lowStockThreshold?: number | null,
+  productStock?: number | null,
 ): string {
-  const stock = variantStock(v);
+  const stock =
+    productStock === undefined ? variantStock(v) : variantEffectiveStock(v, productStock);
   if (stock == null) return "";
   if (stock <= 0) return " (Out of Stock)";
   if (lowStockThreshold != null && (lowStockThreshold <= 0 || stock > lowStockThreshold))
