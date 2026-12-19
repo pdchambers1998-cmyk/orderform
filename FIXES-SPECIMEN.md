@@ -202,4 +202,8 @@ checkout would accept: 40 x Semaglutide 5 MG passes the variant pool
   fallbacks, threshold on the effective count, and the legacy
   no-product-arg behavior).
 - `npx tsc --noEmit`: clean. `npm run build`: passes.
-- Deployment: filled in below at ship time.
+- Deployment: pushed as GitHub commit 52e3dc5 on 2026-12-18;
+  production deployment dpl_D348Gb6XZRWzoP7qgaWJzUxRUT4R READY with
+  that SHA, and
+  https://boothform-peyton-chambers.vercel.app/f/specimen-supply-co
+  returns 200 (verified at ship time).
