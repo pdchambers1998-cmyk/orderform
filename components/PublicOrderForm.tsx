@@ -2587,6 +2587,7 @@ function ProductCard({
             <p className="mt-0.5 text-sm text-neutral-500">{product.description}</p>
           )}
           <ProductLinksList product={product} />
+          {!(hasVariants && dropdownVariant) && (
           <p className="mt-1 font-semibold" style={{ color: accent }}>
             {hasVariants && !dropdownVariant && (
               <span className="mr-1 text-xs font-normal text-neutral-400">from</span>
@@ -2607,6 +2608,7 @@ function ProductCard({
               </span>
             )}
           </p>
+          )}
           {countdown && <p className="text-xs font-medium text-red-600">{countdown}</p>}
           {product.pricing_tiers.length > 0 && (
             <p className="text-xs text-neutral-500">
