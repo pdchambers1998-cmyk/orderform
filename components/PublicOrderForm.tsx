@@ -47,6 +47,7 @@ import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
   AgreementSection,
+  CategoryBar,
   CountdownBlock,
   DividerSection,
   FieldError,
@@ -54,6 +55,7 @@ import {
   HyperlinkSection,
   ImageChoiceInput,
   ImageSection,
+  InventoryChip,
   PRICE_REFERENCE_NOTE,
   PaymentMethodsPanel,
   PaymentMethodSummary,
@@ -75,6 +77,7 @@ import {
   DEFAULT_USERNAME_LABEL,
   agreementMissingRequired,
   agreementToggleAnswers,
+  cardStockCount,
   effectiveBasePrice,
   formatMoney,
   formatOrderNumber,
@@ -92,7 +95,6 @@ import {
   variantBasePrice,
   variantOutOfStock,
   variantPublished,
-  variantSaleLive,
   variantStock,
   variantStockSuffix,
   type Block,
@@ -1607,9 +1609,7 @@ export default function PublicOrderForm({
                 ).map((group) => (
                   <Fragment key={group.category ?? "__uncategorized"}>
                     {group.heading && (
-                      <h3 className="px-1 pt-2 text-sm font-semibold uppercase tracking-wide text-neutral-500">
-                        {group.heading}
-                      </h3>
+                      <CategoryBar label={group.heading} accent={accent} />
                     )}
                     {group.products.map((product) => (
                       <ProductCard
@@ -2466,7 +2466,6 @@ function ProductCard({
   const maxQty = product.stock_quantity ?? 999;
   const selected = subtotal > 0;
   const baseQty = qtyFor(product.id, null);
-  const chosenVariants = variants.filter((v) => qtyFor(product.id, v.id) > 0);
   const fromPrice = hasVariants
     ? Math.min(...variants.map((v) => variantBasePrice(v, now)))
     : base;
@@ -2501,10 +2500,10 @@ function ProductCard({
     );
   }
 
-  // Dropdown display style (P1-10): one option picker per product. The
+  // Size dropdown (P1-10, Specimen fix round): the list layout always
+  // renders one option picker per variant product, on the card. The
   // selection starts at the variant already in the order, else the
-  // first published in-stock variant; switching moves the quantity to
-  // the newly picked variant so the product keeps a single line.
+  // first published in-stock variant; switching moves the quantity.
   const [dropdownVariantId, setDropdownVariantId] = useState<string | null>(() => {
     const chosen = variants.find((v) => qtyFor(product.id, v.id) > 0);
     const firstOpen = variants.find((v) => !variantOutOfStock(v));
@@ -2584,11 +2583,11 @@ function ProductCard({
       )}
       <div className="p-4 pb-0">
         <div className="min-w-0">
-          <h3 className="font-semibold leading-snug">
-            {product.name}
+          <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold leading-snug">
+            <span>{product.name}</span>
             {product.label && (
               <span
-                className="ml-2 inline-block whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+                className="inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
                 style={{ backgroundColor: accent }}
               >
                 {product.label}
@@ -2596,19 +2595,25 @@ function ProductCard({
             )}
             <ProductTagBadges product={product} accent={accent} show={display.show_tags} />
             {selected && (
-              <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 align-middle text-[11px] font-semibold text-white">
+              <span className="inline-block shrink-0 whitespace-nowrap rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">
                 ✓ In your order
               </span>
             )}
           </h3>
           <ProductVolumeLine product={product} />
           {product.description && (
-            <p className="mt-0.5 line-clamp-2 text-sm text-neutral-500">{product.description}</p>
+            <p className="mt-0.5 text-sm text-neutral-500">{product.description}</p>
           )}
           <ProductLinksList product={product} />
           <p className="mt-1 font-semibold" style={{ color: accent }}>
-            {hasVariants && <span className="mr-1 text-xs font-normal text-neutral-400">from</span>}
-            {formatMoney(fromPrice)}
+            {hasVariants && !dropdownVariant && (
+              <span className="mr-1 text-xs font-normal text-neutral-400">from</span>
+            )}
+            {formatMoney(
+              hasVariants && dropdownVariant
+                ? variantBasePrice(dropdownVariant, now)
+                : fromPrice,
+            )}
             {!hasVariants && (product.compare_at_cents ?? 0) > base && (
               <span className="ml-2 font-normal text-neutral-400 line-through">
                 {formatMoney(product.compare_at_cents!)}
@@ -2626,40 +2631,44 @@ function ProductCard({
               Bulk: {product.pricing_tiers.map((t) => pricingTierLabel(t)).join(" · ")}
             </p>
           )}
-          {product.stock_quantity != null &&
-            (manifest ? (
-              product.stock_quantity === 0 ? (
-                <p className="text-xs font-bold" style={{ color: MANIFEST.ink }}>
-                  None left on the dock.
-                </p>
-              ) : display.low_stock_threshold == null ? (
-                product.stock_quantity <= 25 ? (
-                  <div className="mt-2 max-w-[220px]">
-                    <LoadBar
-                      value={product.stock_quantity}
-                      max={25}
-                      label={`Left ${product.stock_quantity}`}
-                    />
-                  </div>
-                ) : (
-                  <p className="text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
-                )
-              ) : lowCount != null ? (
+          {manifest ? (
+            product.stock_quantity != null &&
+            (product.stock_quantity === 0 ? (
+              <p className="text-xs font-bold" style={{ color: MANIFEST.ink }}>
+                None left on the dock.
+              </p>
+            ) : display.low_stock_threshold == null ? (
+              product.stock_quantity <= 25 ? (
                 <div className="mt-2 max-w-[220px]">
                   <LoadBar
-                    value={lowCount}
-                    max={Math.max(display.low_stock_threshold, 1)}
-                    label={`Left ${lowCount}`}
+                    value={product.stock_quantity}
+                    max={25}
+                    label={`Left ${product.stock_quantity}`}
                   />
                 </div>
-              ) : null
-            ) : display.low_stock_threshold == null ? (
-              <p className="text-xs text-neutral-500">Only {product.stock_quantity} available</p>
-            ) : product.stock_quantity === 0 ? (
-              <p className="text-xs font-semibold text-red-600">Sold out</p>
+              ) : (
+                <p className="text-xs text-neutral-500">{product.stock_quantity} on the dock</p>
+              )
             ) : lowCount != null ? (
-              <p className="text-xs text-neutral-500">Only {lowCount} left</p>
-            ) : null)}
+              <div className="mt-2 max-w-[220px]">
+                <LoadBar
+                  value={lowCount}
+                  max={Math.max(display.low_stock_threshold, 1)}
+                  label={`Left ${lowCount}`}
+                />
+              </div>
+            ) : null)
+          ) : (
+            <InventoryChip
+              count={cardStockCount(
+                product,
+                hasVariants ? dropdownVariant : null,
+                display.low_stock_threshold,
+              )}
+              accent={accent}
+              className="mt-2"
+            />
+          )}
           <ProductGoalBar
             product={product}
             sold={soldCount}
@@ -2670,22 +2679,27 @@ function ProductCard({
         </div>
       </div>
 
-      {hasVariants && display.display_style === "dropdown" ? (
+      {hasVariants ? (
         <div className="space-y-2 px-4 pb-2">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-2">
-            <select
-              value={dropdownVariant?.id ?? ""}
-              aria-label="Choose an option"
-              onChange={(e) => chooseDropdownVariant(e.target.value)}
-              className="min-w-44 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
-            >
-              {variants.map((v) => (
-                <option key={v.id} value={v.id} disabled={variantOutOfStock(v)}>
-                  {v.name} · {formatMoney(variantBasePrice(v, now))}
-                  {variantStockSuffix(v, display.low_stock_threshold)}
-                </option>
-              ))}
-            </select>
+            <label className="flex min-w-44 flex-1 items-center gap-2">
+              <span className="shrink-0 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                Size
+              </span>
+              <select
+                value={dropdownVariant?.id ?? ""}
+                aria-label="Size"
+                onChange={(e) => chooseDropdownVariant(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
+              >
+                {variants.map((v) => (
+                  <option key={v.id} value={v.id} disabled={variantOutOfStock(v)}>
+                    {v.name} · {formatMoney(variantBasePrice(v, now))}
+                    {variantStockSuffix(v, display.low_stock_threshold)}
+                  </option>
+                ))}
+              </select>
+            </label>
             {dropdownVariant && (
               <span className="flex items-center gap-3">
                 <QuantityControl
@@ -2710,82 +2724,6 @@ function ProductCard({
           )}
           {dropdownVariant && bulkHint(dropdownVariant) && (
             <p className="text-xs text-neutral-500">{bulkHint(dropdownVariant)}</p>
-          )}
-        </div>
-      ) : hasVariants ? (
-        <div className="space-y-2 px-4 pb-2">
-          {chosenVariants.map((v) => {
-            const qty = qtyFor(product.id, v.id);
-            const unit = unitPriceFor(product, v.id, qty, now);
-            return (
-              <div
-                key={v.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-2"
-              >
-                <span className="text-sm">
-                  <span className="font-medium">{v.name}</span>{" "}
-                  <span className="text-neutral-500">· {formatMoney(unit)} each</span>
-                  {variantSaleLive(v, now) && v.price_cents > unit && (
-                    <span className="ml-1 text-neutral-400 line-through">
-                      {formatMoney(v.price_cents)}
-                    </span>
-                  )}
-                  {v.note?.trim() && (
-                    <span className="block text-xs text-neutral-500">{v.note.trim()}</span>
-                  )}
-                  {bulkHint(v) && (
-                    <span className="block text-xs text-neutral-500">{bulkHint(v)}</span>
-                  )}
-                </span>
-                <span className="flex items-center gap-3">
-                  <QuantityControl
-                    qty={qty}
-                    max={variantMax(v)}
-                    style={display.quantity_style}
-                    manifest={manifest}
-                    onQty={(q) => setLine(product, v.id, q)}
-                    ariaLabel={`Quantity for ${v.name}`}
-                  />
-                  <span className="w-16 text-right text-sm font-semibold">
-                    {formatMoney(unit * qty)}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${v.name}`}
-                    onClick={() => setLine(product, v.id, 0)}
-                    className="text-sm font-medium text-red-600"
-                  >
-                    Remove
-                  </button>
-                </span>
-              </div>
-            );
-          })}
-          {chosenVariants.length < variants.length && (
-            <select
-              value=""
-              aria-label="Add another option"
-              onChange={(e) => {
-                const vid = e.target.value;
-                if (vid) setLine(product, vid, 1);
-              }}
-              className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
-            >
-              <option value="" disabled>
-                {chosenVariants.length === 0 ? "Choose an option" : "Add Another Option"}
-              </option>
-              {variants.map((v) => (
-                <option
-                  key={v.id}
-                  value={v.id}
-                  disabled={qtyFor(product.id, v.id) > 0 || variantOutOfStock(v)}
-                >
-                  {v.name} · {formatMoney(variantBasePrice(v, now))}
-                  {variantStockSuffix(v, display.low_stock_threshold)}
-                  {qtyFor(product.id, v.id) > 0 ? " (added)" : ""}
-                </option>
-              ))}
-            </select>
           )}
         </div>
       ) : (

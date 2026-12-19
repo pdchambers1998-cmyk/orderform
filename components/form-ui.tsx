@@ -708,13 +708,84 @@ export function ProductTagBadges({
       {tags.map((t) => (
         <span
           key={t}
-          className="ml-2 inline-block whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
+          className="ml-2 inline-block shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold text-white"
           style={{ backgroundColor: accent }}
         >
           {t}
         </span>
       ))}
     </>
+  );
+}
+
+/**
+ * Category heading as a full-width accent bar (Specimen fix round):
+ * the form's brand color, white uppercase semibold text, comfortable
+ * padding, so a category reads as a distinct colored section divider
+ * instead of plain muted text. The default renders an <h3> (the list
+ * layout's group headings); `plain` renders a <p> at a smaller size
+ * for the store cards' per-card category label, same bar styling.
+ */
+export function CategoryBar({
+  label,
+  accent,
+  plain = false,
+  className,
+}: {
+  label: string;
+  accent: string;
+  plain?: boolean;
+  className?: string;
+}) {
+  const cls = plain
+    ? `block w-full px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-white ${className ?? ""}`
+    : `block w-full px-3 py-2 text-sm font-semibold uppercase tracking-wide text-white ${className ?? ""}`;
+  return plain ? (
+    <p className={cls} style={{ backgroundColor: accent }}>
+      {label}
+    </p>
+  ) : (
+    <h3 className={cls} style={{ backgroundColor: accent }}>
+      {label}
+    </h3>
+  );
+}
+
+/**
+ * Prominent on-hand inventory chip for product cards (Specimen fix
+ * round): a bold bordered "ON HAND · N" element in the form's brand
+ * color, replacing the small muted "Only N available" line so the
+ * count is unmissable on the card. The count comes from
+ * cardStockCount() in lib/types: null renders nothing (stock
+ * untracked, or hidden by the form's low-stock display threshold);
+ * 0 renders the sold-out treatment in red.
+ */
+export function InventoryChip({
+  count,
+  accent,
+  className,
+}: {
+  count: number | null;
+  accent: string;
+  className?: string;
+}) {
+  if (count == null) return null;
+  if (count <= 0) {
+    return (
+      <p
+        className={`inline-block rounded-md border-2 border-red-600 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-red-600 ${className ?? ""}`}
+      >
+        Sold out
+      </p>
+    );
+  }
+  return (
+    <p
+      className={`inline-block rounded-md border-2 px-2.5 py-1 text-xs font-bold uppercase tracking-wide ${className ?? ""}`}
+      style={{ borderColor: accent, color: accent }}
+    >
+      On hand · {count}
+    </p>
   );
 }
 

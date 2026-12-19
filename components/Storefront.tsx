@@ -6,6 +6,8 @@ import Link from "next/link";
 import CheckoutForm, { type PlacedDetails } from "@/components/CheckoutForm";
 import { LoadBar, ManifestTitle, ProductStamps } from "@/components/Manifest";
 import {
+  CategoryBar,
+  InventoryChip,
   PaymentMethodSummary,
   ProductGallery,
   ProductGoalBar,
@@ -20,6 +22,7 @@ import { priceOrder, type CartItemInput } from "@/lib/pricing";
 import type { CheckoutPrefill } from "@/lib/saved-info";
 import { isManifestTheme, MANIFEST, MANIFEST_CARD_STYLE } from "@/lib/themes";
 import {
+  cardStockCount,
   effectiveBasePrice,
   formatMoney,
   formatOrderNumber,
@@ -814,9 +817,7 @@ function StoreCard({
             <ProductTagBadges product={product} accent={accent} show={display.show_tags} />
           </h3>
           {product.category?.trim() && (
-            <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-neutral-400">
-              {product.category.trim()}
-            </p>
+            <CategoryBar plain label={product.category.trim()} accent={accent} className="mt-1.5" />
           )}
           <ProductVolumeLine product={product} />
           {product.description && (
@@ -863,15 +864,13 @@ function StoreCard({
                 />
               </div>
             ) : null
-          ) : soldOut ? (
-            <p className="mt-0.5 text-xs font-semibold text-red-600">Sold out</p>
-          ) : display.low_stock_threshold == null ? (
-            product.stock_quantity != null ? (
-              <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
-            ) : null
-          ) : lowCount != null ? (
-            <p className="mt-0.5 text-xs text-neutral-500">Only {lowCount} left</p>
-          ) : null}
+          ) : (
+            <InventoryChip
+              count={cardStockCount(product, null, display.low_stock_threshold)}
+              accent={accent}
+              className="mt-1.5"
+            />
+          )}
           <ProductGoalBar
             product={product}
             sold={soldCount}
@@ -996,9 +995,7 @@ function StoreListCard({
             <ProductTagBadges product={product} accent={accent} show={display.show_tags} />
           </h3>
           {product.category?.trim() && (
-            <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-neutral-400">
-              {product.category.trim()}
-            </p>
+            <CategoryBar plain label={product.category.trim()} accent={accent} className="mt-1.5" />
           )}
           <ProductVolumeLine product={product} />
           {product.description && (
@@ -1047,15 +1044,13 @@ function StoreListCard({
                     />
                   </div>
                 ) : null
-              ) : soldOut ? (
-                <p className="mt-0.5 text-xs font-semibold text-red-600">Sold out</p>
-              ) : display.low_stock_threshold == null ? (
-                product.stock_quantity != null ? (
-                  <p className="mt-0.5 text-xs text-neutral-500">Only {product.stock_quantity} available</p>
-                ) : null
-              ) : lowCount != null ? (
-                <p className="mt-0.5 text-xs text-neutral-500">Only {lowCount} left</p>
-              ) : null}
+              ) : (
+                <InventoryChip
+                  count={cardStockCount(product, null, display.low_stock_threshold)}
+                  accent={accent}
+                  className="mt-1.5"
+                />
+              )}
               <ProductGoalBar
                 product={product}
                 sold={soldCount}
@@ -1185,9 +1180,7 @@ function ProductDetail({
             </button>
           </div>
           {product.category?.trim() && (
-            <p className="mt-1 text-xs font-medium uppercase tracking-wide text-neutral-400">
-              {product.category.trim()}
-            </p>
+            <CategoryBar plain label={product.category.trim()} accent={accent} className="mt-2" />
           )}
           <ProductVolumeLine product={product} />
           {product.description && (
@@ -1300,15 +1293,13 @@ function ProductDetail({
                 />
               </div>
             ) : null
-          ) : soldOut ? (
-            <p className="mt-3 text-sm font-semibold text-red-600">Sold out</p>
-          ) : display.low_stock_threshold == null ? (
-            product.stock_quantity != null ? (
-              <p className="mt-3 text-sm text-neutral-500">Only {product.stock_quantity} available</p>
-            ) : null
-          ) : lowCount != null ? (
-            <p className="mt-3 text-sm text-neutral-500">Only {lowCount} left</p>
-          ) : null}
+          ) : (
+            <InventoryChip
+              count={cardStockCount(product, variant, display.low_stock_threshold)}
+              accent={accent}
+              className="mt-3"
+            />
+          )}
           <div className="mt-5 flex items-center justify-between gap-3">
             <QuantityControl
               qty={qty}

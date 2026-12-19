@@ -952,6 +952,34 @@ export function lowStockCount(
   return stock > 0 && stock <= threshold ? stock : null;
 }
 
+/**
+ * The on-hand count a product card's prominent inventory chip shows
+ * (Specimen fix round): the tightest tracked pool the buyer draws
+ * from. With a selected variant, the variant's tracked stock caps
+ * the product's, the same min the quantity controls enforce
+ * (variantMax / capFor); without a selection, the product's own
+ * stock. A variant that does not track stock leaves the product pool
+ * in charge, and vice versa. Returns null to render no chip: nothing
+ * is tracked, or the count is hidden by the form's Buyer Low Stock
+ * Display threshold (lowStockCount semantics). A tracked stock of 0
+ * comes back as 0 so the surfaces render the sold-out treatment;
+ * sold out is never hidden by the threshold.
+ */
+export function cardStockCount(
+  product: Pick<Product, "stock_quantity">,
+  variant: ProductVariant | null | undefined,
+  threshold: number | null | undefined,
+): number | null {
+  let stock: number | null = product.stock_quantity ?? null;
+  if (variant) {
+    const vs = variantStock(variant);
+    if (vs != null) stock = stock == null ? vs : Math.min(stock, vs);
+  }
+  if (stock == null) return null;
+  if (stock <= 0) return 0;
+  return lowStockCount(stock, threshold);
+}
+
 export interface FormSettings {
   moq: number; // minimum total item quantity, 0 = none (applies in BOTH layouts)
   currency: string;
