@@ -1282,13 +1282,7 @@ function ProductDetail({
                 />
               </div>
             ) : null
-          ) : (
-            <InventoryChip
-              count={cardStockCount(product, variant, display.low_stock_threshold)}
-              accent={accent}
-              className="mt-3"
-            />
-          )}
+          ) : null}
           <div className="mt-5 flex items-center justify-between gap-3">
             <QuantityControl
               qty={qty}

@@ -1200,11 +1200,12 @@ export function productSoldOut(p: Product): boolean {
 
 /**
  * Buyer-facing availability suffix for a variant picker option:
- * " (Out of Stock)" when the variant cannot be ordered, "" otherwise.
- * Picker labels carry ONLY the variant name and price: inventory
- * counts live in exactly one place, the card's ON HAND chip
- * (cardStockCount), which updates with the selected variant. This
- * suffix marks availability only, never a count.
+ * " · N available" with the variant's effective stock when it can
+ * be ordered, " (Out of Stock)" when it cannot, "" when no pool is
+ * tracked. Available quantities live in the picker itself (Peyton's
+ * ruling, Dec 19, 2026, reversing the Dec 18 chip-only rule): every
+ * size in the dropdown carries its own count, and cards that render
+ * a variant picker no longer render the ON HAND chip.
  *
  * Pass the product's stock_quantity as productStock and the check
  * uses the variant's EFFECTIVE stock (variantEffectiveStock): the
@@ -1213,8 +1214,8 @@ export function productSoldOut(p: Product): boolean {
  * stock here too. Omitting productStock checks the variant's own
  * pool alone.
  *
- * The lowStockThreshold parameter predates the single-count-surface
- * rule and no longer affects the result; it stays in the signature
+ * The lowStockThreshold parameter predates the count-in-picker
+ * rule and does not affect the result; it stays in the signature
  * so existing picker callers keep compiling unchanged.
  */
 export function variantStockSuffix(
@@ -1226,7 +1227,7 @@ export function variantStockSuffix(
     productStock === undefined ? variantStock(v) : variantEffectiveStock(v, productStock);
   if (stock == null) return "";
   if (stock <= 0) return " (Out of Stock)";
-  return "";
+  return ` · ${stock} available`;
 }
 
 /** True when the variant's SALE panel price is in effect at `now`. */

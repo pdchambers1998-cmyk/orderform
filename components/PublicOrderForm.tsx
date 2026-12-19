@@ -56,7 +56,6 @@ import {
   HyperlinkSection,
   ImageChoiceInput,
   ImageSection,
-  InventoryChip,
   PRICE_REFERENCE_NOTE,
   PaymentMethodsPanel,
   PaymentMethodSummary,
@@ -78,7 +77,6 @@ import {
   DEFAULT_USERNAME_LABEL,
   agreementMissingRequired,
   agreementToggleAnswers,
-  cardStockCount,
   effectiveBasePrice,
   formatMoney,
   formatOrderNumber,
@@ -2642,17 +2640,7 @@ function ProductCard({
                 />
               </div>
             ) : null)
-          ) : (
-            <InventoryChip
-              count={cardStockCount(
-                product,
-                hasVariants ? dropdownVariant : null,
-                display.low_stock_threshold,
-              )}
-              accent={accent}
-              className="mt-2"
-            />
-          )}
+          ) : null}
           <ProductGoalBar
             product={product}
             sold={soldCount}
