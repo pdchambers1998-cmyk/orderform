@@ -2654,10 +2654,7 @@ function ProductCard({
       {hasVariants ? (
         <div className="space-y-2 px-4 pb-2">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-2">
-            <label className="flex min-w-44 flex-1 items-center gap-2">
-              <span className="shrink-0 text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Size
-              </span>
+            <label className="flex min-w-44 flex-1 items-center">
               <select
                 value={dropdownVariant?.id ?? ""}
                 aria-label="Size"
