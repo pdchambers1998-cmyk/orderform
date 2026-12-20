@@ -2360,7 +2360,7 @@ export default function PublicOrderForm({
       <div ref={coverCardRef} className={cardCls} style={cardStyle}>
         {coverImage && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={coverImage} alt="" className={`mb-4 w-full rounded-2xl object-cover transition-[height] duration-500 ${step === 2 ? "h-28" : ""}`} style={{ borderRadius: theme.block_radius }} />
+          <img src={coverImage} alt="" className={`mb-4 w-full rounded-2xl object-cover transition-[height] duration-500 ${step === 2 ? "h-28 object-[center_20%]" : ""}`} style={{ borderRadius: theme.block_radius }} />
         )}
         {manifest ? (
           <ManifestTitle
