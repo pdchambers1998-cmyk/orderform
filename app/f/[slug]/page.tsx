@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/client";
@@ -11,9 +12,57 @@ import {
   type CheckoutPrefill,
 } from "@/lib/saved-info";
 import { DEFAULT_THEME, type BoothForm, type Product, type Promotion, type ShippingOption } from "@/lib/types";
+import { normalizePublicImageUrl } from "@/lib/image-url";
 import { fetchSoldCounts, goalProducts, type SoldCounts } from "@/lib/sold-goals";
 
 export const dynamic = "force-dynamic";
+
+// Link previews (chat cards, social shares) read these tags. Without
+// them a preview falls back to whatever image a crawler happened to
+// grab first, which goes stale when the seller changes the cover.
+// The preview image is the booth's cover image: the form_header
+// block's image, falling back to the theme header image, the same
+// resolution the page renderer uses.
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  if (!isSupabaseConfigured()) return {};
+  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession: false },
+  });
+  const { data: form } = await supabase
+    .from("forms")
+    .select("title, description, blocks, theme")
+    .eq("slug", slug)
+    .eq("status", "published")
+    .single();
+  if (!form) return {};
+  const typedForm = form as Pick<BoothForm, "title" | "description" | "blocks" | "theme">;
+  const theme = { ...DEFAULT_THEME, ...(typedForm.theme ?? {}) };
+  const headerBlock = (typedForm.blocks ?? []).find((b) => b.type === "form_header");
+  const cover =
+    normalizePublicImageUrl(headerBlock?.image_url || theme.header_image_url) || undefined;
+  const title = typedForm.title || "BoothForm";
+  const description = typedForm.description ?? undefined;
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      ...(cover ? { images: [cover] } : {}),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      ...(cover ? { images: [cover] } : {}),
+    },
+  };
+}
 
 export default async function PublicFormPage({
   params,
