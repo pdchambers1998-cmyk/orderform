@@ -118,7 +118,7 @@ export default function BlockPreview({
       return (
         <div>
           <p className="text-sm font-semibold">
-            Products — {ctx.products.length} item{ctx.products.length === 1 ? "" : "s"}
+            {block.label || "Products"} — {ctx.products.length} item{ctx.products.length === 1 ? "" : "s"}
           </p>
           <div className="mt-2 space-y-2">
             {shown.map((p, i) => (

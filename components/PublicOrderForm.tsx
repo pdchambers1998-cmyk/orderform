@@ -1611,7 +1611,7 @@ export default function PublicOrderForm({
           <section key={block.id} data-err="products">
             <div className="flex items-center justify-between gap-3 px-1">
               <h2 className="font-semibold">
-                Products — {products.length} item{products.length === 1 ? "" : "s"}
+                {block.label || "Products"} — {products.length} item{products.length === 1 ? "" : "s"}
               </h2>
               <button
                 type="button"
