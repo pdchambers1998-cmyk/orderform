@@ -508,11 +508,18 @@ export default function PublicOrderForm({
     if (!coverEnabled) return [] as Block[];
     const idx = form.blocks.findIndex((b) => b.type === "products");
     if (idx < 0) return [] as Block[];
-    return form.blocks
+    const front = form.blocks
       .slice(0, idx)
       .filter(
         (b) => b.type !== "form_header" && b.type !== "hidden" && b.type !== "page_break",
       );
+    // The front page pattern only engages when the seller actually
+    // put a gate up front (an agreement or confirmation block). A
+    // booth with only info panels before Products keeps the classic
+    // cover, with those panels inside the order form as before.
+    return front.some((b) => b.type === "agreement" || b.type === "confirmation")
+      ? front
+      : ([] as Block[]);
   }, [coverEnabled, form.blocks]);
   const frontBlockIds = useMemo(
     () => new Set(frontBlocks.map((b) => b.id)),
