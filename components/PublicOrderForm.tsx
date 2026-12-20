@@ -2719,13 +2719,13 @@ function ProductCard({
 
       {hasVariants ? (
         <div className="space-y-2 px-4 pb-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 px-3 py-2">
-            <label className="flex min-w-44 flex-1 items-center">
+          <div className="rounded-lg border border-neutral-200 px-3 py-2">
+            <label className="block">
               <select
                 value={dropdownVariant?.id ?? ""}
                 aria-label="Size"
                 onChange={(e) => chooseDropdownVariant(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
+                className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900"
               >
                 {variants.map((v) => (
                   <option
@@ -2740,7 +2740,7 @@ function ProductCard({
               </select>
             </label>
             {dropdownVariant && (
-              <span className="flex items-center gap-3">
+              <div className="mt-2 flex items-center justify-between">
                 <QuantityControl
                   qty={qtyFor(product.id, dropdownVariant.id)}
                   max={variantMax(dropdownVariant)}
@@ -2749,13 +2749,13 @@ function ProductCard({
                   onQty={(q) => setLine(product, dropdownVariant.id, q)}
                   ariaLabel={`Quantity for ${dropdownVariant.name}`}
                 />
-                <span className="w-16 text-right text-sm font-semibold">
+                <span className="text-sm font-semibold">
                   {formatMoney(
                     unitPriceFor(product, dropdownVariant.id, qtyFor(product.id, dropdownVariant.id), now) *
                       qtyFor(product.id, dropdownVariant.id),
                   )}
                 </span>
-              </span>
+              </div>
             )}
           </div>
           {dropdownVariant?.note?.trim() && (
