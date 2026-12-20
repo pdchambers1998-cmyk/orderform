@@ -496,6 +496,28 @@ export default function PublicOrderForm({
   // and the form renders exactly as before.
   const pages = useMemo(() => splitPages(form.blocks), [form.blocks]);
   const paginated = pages.length > 1;
+  // Front page blocks: blocks placed before the Products block are the
+  // booth's front page (shipping terms, research-use disclosure, the
+  // acknowledgment). With the cover step on, they render on the cover
+  // step under the cover card instead of inside the order form, and
+  // required agreement items / confirmation blocks among them gate the
+  // cover's Next button. Their answers live in the same answers state,
+  // so the acknowledgment is recorded with the order and validated at
+  // submit exactly as if it sat in the form body.
+  const frontBlocks = useMemo(() => {
+    if (!coverEnabled) return [] as Block[];
+    const idx = form.blocks.findIndex((b) => b.type === "products");
+    if (idx < 0) return [] as Block[];
+    return form.blocks
+      .slice(0, idx)
+      .filter(
+        (b) => b.type !== "form_header" && b.type !== "hidden" && b.type !== "page_break",
+      );
+  }, [coverEnabled, form.blocks]);
+  const frontBlockIds = useMemo(
+    () => new Set(frontBlocks.map((b) => b.id)),
+    [frontBlocks],
+  );
   const [pageIdx, setPageIdx] = useState(0);
   const activePages = useMemo(
     () => activePageIndexes(pages, visibleIds),
@@ -1506,7 +1528,7 @@ export default function PublicOrderForm({
     );
   }
 
-  function renderBlock(block: Block, grouped = false) {
+  function renderBlock(block: Block, grouped = false, onCover = false) {
     // Merge groups (builder rebuild): a grouped block renders inside
     // the group's shared container, so its own card chrome and body
     // heading are suppressed; its block style still applies.
@@ -1514,6 +1536,8 @@ export default function PublicOrderForm({
     const wrapStyle = grouped
       ? blockStyleCss(block.style)
       : { ...cardStyle, ...blockStyleCss(block.style) };
+    // Front page blocks render on the cover step, not in the form.
+    if (coverEnabled && !onCover && frontBlockIds.has(block.id)) return null;
     switch (block.type) {
       case "form_header": {
         if (coverEnabled) return null; // the cover step already showed it
@@ -2109,7 +2133,7 @@ export default function PublicOrderForm({
    * consecutive blocks sharing a group_id) in ONE container with the
    * group name as its only heading (audit effect row 6).
    */
-  function renderPageBlocks(pageBlocks: Block[]) {
+  function renderPageBlocks(pageBlocks: Block[], onCover = false) {
     const visible = pageBlocks.filter((b) => visibleIds.has(b.id));
     return groupRuns(visible).map((run) => {
       if (run.groupId && run.blocks.length > 1) {
@@ -2118,11 +2142,11 @@ export default function PublicOrderForm({
             {run.blocks[0].group_name && (
               <h2 className="font-semibold">{run.blocks[0].group_name}</h2>
             )}
-            {run.blocks.map((b) => renderBlock(b, true))}
+            {run.blocks.map((b) => renderBlock(b, true, onCover))}
           </div>
         );
       }
-      return run.blocks.map((b) => renderBlock(b));
+      return run.blocks.map((b) => renderBlock(b, false, onCover));
     });
   }
 
@@ -2350,6 +2374,17 @@ export default function PublicOrderForm({
     </form>
   );
 
+  // The front page gate: required agreement items and confirmation
+  // blocks on the front page must be answered before Next proceeds.
+  // Mirrors the submit validation for the same blocks.
+  const frontGateMissing = frontBlocks.some((b) =>
+    b.type === "agreement"
+      ? agreementMissingRequired(b, answers).length > 0
+      : b.type === "confirmation"
+        ? answers[b.id] !== "yes"
+        : false,
+  );
+
   if (!coverEnabled) return orderForm;
 
   // Cover step (reference-form pattern): the cover card stays in place at the
@@ -2378,7 +2413,7 @@ export default function PublicOrderForm({
             )}
           </>
         )}
-        {step === 1 && (
+        {step === 1 && frontBlocks.length === 0 && (
           <button
             type="button"
             onClick={goToOrderStep}
@@ -2389,6 +2424,27 @@ export default function PublicOrderForm({
           </button>
         )}
       </div>
+      {step === 1 && frontBlocks.length > 0 && (
+        <div className="space-y-5">{renderPageBlocks(frontBlocks, true)}</div>
+      )}
+      {step === 1 && frontBlocks.length > 0 && (
+        <div>
+          <button
+            type="button"
+            onClick={goToOrderStep}
+            disabled={frontGateMissing}
+            className={`w-full py-3 font-semibold text-white ${manifest ? "mf-btn" : "rounded-xl"} ${frontGateMissing ? "opacity-50" : ""}`}
+            style={{ backgroundColor: accent }}
+          >
+            Next →
+          </button>
+          {frontGateMissing && (
+            <p className="mt-2 text-center text-xs opacity-70">
+              Please read and check the acknowledgment above to continue.
+            </p>
+          )}
+        </div>
+      )}
       <div
         ref={orderRegionRef}
         className="grid scroll-mt-4"
