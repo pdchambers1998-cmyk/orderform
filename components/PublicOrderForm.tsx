@@ -283,6 +283,28 @@ export default function PublicOrderForm({
   const [reportMsg, setReportMsg] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [productsOpen, setProductsOpen] = useState(true);
+  const [collapsedCats, setCollapsedCats] = useState<ReadonlySet<string>>(new Set());
+  function toggleCategory(key: string) {
+    setCollapsedCats((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+  function jumpToCategory(key: string, anchorId: string) {
+    setCollapsedCats((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        document.getElementById(anchorId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }),
+    );
+  }
   const [selectedMethodId, setSelectedMethodId] = useState<string | null>(null);
   const [verification, setVerification] = useState("");
   const coverEnabled = Boolean(form.settings?.cover_step);
@@ -1607,7 +1629,11 @@ export default function PublicOrderForm({
           </header>
         );
       }
-      case "products":
+      case "products": {
+        const productGroups = groupProductsByCategory(
+          sortProductsTagsFirst(products, productDisplay.tags_first),
+        );
+        const jumpGroups = productGroups.filter((g) => g.heading);
         return (
           <section key={block.id} data-err="products">
             <div className="flex items-center justify-between gap-3 px-1">
@@ -1636,30 +1662,62 @@ export default function PublicOrderForm({
             )}
             {productsOpen && (
               <div className="mt-3 space-y-4">
-                {groupProductsByCategory(
-                  sortProductsTagsFirst(products, productDisplay.tags_first),
-                ).map((group) => (
-                  <Fragment key={group.category ?? "__uncategorized"}>
-                    {group.heading && (
-                      <CategoryBar label={group.heading} accent={accent} />
-                    )}
-                    {group.products.map((product) => (
-                      <ProductCard
-                        key={product.id}
-                        product={product}
-                        now={now}
-                        accent={accent}
-                        cardStyle={cardStyle}
-                        manifest={manifest}
-                        qtyFor={qtyFor}
-                        setLine={setLine}
-                        subtotal={subtotalFor(product.id)}
-                        display={productDisplay}
-                        soldCount={soldCounts ? (soldCounts[product.id] ?? 0) : undefined}
-                      />
-                    ))}
-                  </Fragment>
-                ))}
+                {jumpGroups.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2 px-1">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                      Jump to:
+                    </span>
+                    {jumpGroups.map((group) => {
+                      const key = group.category ?? "__uncategorized";
+                      const anchorId = `section-${(group.category ?? "other").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => jumpToCategory(key, anchorId)}
+                          className="rounded-full px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-white"
+                          style={{ backgroundColor: accent }}
+                        >
+                          {group.heading} ↓
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {productGroups.map((group) => {
+                  const key = group.category ?? "__uncategorized";
+                  const anchorId = `section-${(group.category ?? "other").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+                  const collapsed = collapsedCats.has(key);
+                  return (
+                    <div key={key} id={anchorId} className="scroll-mt-4 space-y-4">
+                      {group.heading && (
+                        <CategoryBar
+                          label={group.heading}
+                          accent={accent}
+                          collapsible
+                          collapsed={collapsed}
+                          onToggle={() => toggleCategory(key)}
+                        />
+                      )}
+                      {!collapsed &&
+                        group.products.map((product) => (
+                          <ProductCard
+                            key={product.id}
+                            product={product}
+                            now={now}
+                            accent={accent}
+                            cardStyle={cardStyle}
+                            manifest={manifest}
+                            qtyFor={qtyFor}
+                            setLine={setLine}
+                            subtotal={subtotalFor(product.id)}
+                            display={productDisplay}
+                            soldCount={soldCounts ? (soldCounts[product.id] ?? 0) : undefined}
+                          />
+                        ))}
+                    </div>
+                  );
+                })}
                 {products.length === 0 && (
                   <p className={cardCls} style={cardStyle}>This form has no products yet.</p>
                 )}
@@ -1667,6 +1725,7 @@ export default function PublicOrderForm({
             )}
           </section>
         );
+      }
       case "moq_progress": {
         // Per-product Sold goal section (audit rows 15-16): renders
         // when at least one product has a goal and counts loaded;

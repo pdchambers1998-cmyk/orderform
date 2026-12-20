@@ -732,15 +732,36 @@ export function CategoryBar({
   accent,
   plain = false,
   className,
+  collapsible = false,
+  collapsed = false,
+  onToggle,
 }: {
   label: string;
   accent: string;
   plain?: boolean;
   className?: string;
+  collapsible?: boolean;
+  collapsed?: boolean;
+  onToggle?: () => void;
 }) {
   const cls = plain
     ? `block w-full px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-white ${className ?? ""}`
     : `block w-full px-3 py-2 text-sm font-semibold uppercase tracking-wide text-white ${className ?? ""}`;
+  if (collapsible && !plain) {
+    return (
+      <h3 className={cls} style={{ backgroundColor: accent }}>
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          className="flex w-full items-center justify-between gap-2 text-left"
+        >
+          <span>{label}</span>
+          <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+        </button>
+      </h3>
+    );
+  }
   return plain ? (
     <p className={cls} style={{ backgroundColor: accent }}>
       {label}
