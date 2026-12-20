@@ -1002,6 +1002,7 @@ export interface FormSettings {
   product_layout?: ProductLayout;
   store_layout?: StoreLayout; // store-layout catalog arrangement (stacked cards vs grid tiles); absent = "stacked"
   cover_step?: boolean; // true = public form opens on a cover screen (Step 1 of 2)
+  cover_size?: "natural" | "big"; // "big" = cover image renders in a taller 3:2 frame (center-cropped); absent = natural aspect
   sale?: FormSale; // form-wide sale (P0-5); absent = no sale configured
   allow_multiple_coupons?: boolean; // buyers may stack up to 5 codes (P0-6); absent/false = a new code replaces the current one
   request_payment_later?: boolean; // "Let buyers place orders now and request payment later." (P0-7); absent/false = payment confirmation is due at checkout per each method's rules

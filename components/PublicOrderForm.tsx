@@ -286,6 +286,7 @@ export default function PublicOrderForm({
   const [selectedMethodId, setSelectedMethodId] = useState<string | null>(null);
   const [verification, setVerification] = useState("");
   const coverEnabled = Boolean(form.settings?.cover_step);
+  const coverBig = form.settings?.cover_size === "big";
   const [step, setStep] = useState<1 | 2>(coverEnabled ? 1 : 2);
   // Cover-step expand (reference-form pattern): the cover card stays mounted at
   // the top and the order form expands underneath it. Next deliberately does
@@ -2402,7 +2403,7 @@ export default function PublicOrderForm({
       <div ref={coverCardRef} className={cardCls} style={cardStyle}>
         {coverImage && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={coverImage} alt="" className="mb-4 w-full rounded-2xl object-cover" style={{ borderRadius: theme.block_radius }} />
+          <img src={coverImage} alt="" className={coverBig ? "mb-4 aspect-[3/2] w-full rounded-2xl object-cover object-[center_25%]" : "mb-4 w-full rounded-2xl object-cover"} style={{ borderRadius: theme.block_radius }} />
         )}
         {manifest ? (
           <ManifestTitle
