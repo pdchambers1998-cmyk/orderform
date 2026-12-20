@@ -211,7 +211,7 @@ export function PaymentMethodsPanel({
   return (
     <div className="mt-4" data-err="payment_method">
       <p className="text-sm font-medium">
-        Payment method <span className="text-red-600">*</span>
+        Payment method <span style={{ color: accent }}>*</span>
       </p>
       <div className="mt-2 space-y-2">
         {methods.map((m) => (
@@ -268,7 +268,7 @@ export function PaymentMethodsPanel({
             <div className="mt-3" data-err="payment_verification">
               <label className="block text-sm font-medium">
                 {verificationLabelFor(selected)}{" "}
-                {verificationRequired && <span className="text-red-600">*</span>}
+                {verificationRequired && <span style={{ color: accent }}>*</span>}
                 <input
                   value={verification}
                   onChange={(e) => onVerification(e.target.value)}
@@ -1310,7 +1310,7 @@ export function AgreementSection({
               />
               <span className="whitespace-pre-wrap leading-6">
                 {item.text}
-                {item.required && <span className="text-red-600"> *</span>}
+                {item.required && <span style={{ color: accent ?? "#dc2626" }}> *</span>}
               </span>
             </label>
           );

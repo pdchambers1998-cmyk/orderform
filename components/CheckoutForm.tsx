@@ -888,7 +888,7 @@ export default function CheckoutForm({
       <div key={block.id} data-err={block.id} style={blockStyleCss(block.style)}>
         <label className="block text-sm font-medium">
           {block.label}
-          {block.required && <span className="text-red-600"> *</span>}
+          {block.required && <span style={{ color: accent }}> *</span>}
         </label>
         {block.help_text && <p className="text-xs text-neutral-500">{block.help_text}</p>}
         {(block.type === "short_text" || block.type === "email" || block.type === "phone") && (
@@ -1149,7 +1149,7 @@ export default function CheckoutForm({
       }
       case "customer_info": {
         const cfg = customerInfoConfig(block);
-        const star = cfg.required ? <span className="text-red-600">*</span> : null;
+        const star = cfg.required ? <span style={{ color: accent }}>*</span> : null;
         return (
           <section key={block.id} className={`${wrapCls} space-y-4`} style={wrapStyle}>
             {!grouped && <h2 className="font-semibold">{block.heading || "Your details"}</h2>}
@@ -1252,7 +1252,7 @@ export default function CheckoutForm({
             {!grouped && <h2 className="font-semibold">Shipping address</h2>}
             {shippingOptions.length > 0 && (
               <div className="space-y-2" data-err="shipping">
-                <p className="text-sm font-medium">Shipping method {shippingRequired && <span className="text-red-600">*</span>}</p>
+                <p className="text-sm font-medium">Shipping method {shippingRequired && <span style={{ color: accent }}>*</span>}</p>
                 {shippingOptions.map((s) => (
                   <label key={s.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3 py-2 text-sm">
                     <span className="flex items-center gap-2">
@@ -1285,7 +1285,7 @@ export default function CheckoutForm({
                 >
                   <label className="block text-sm font-medium">
                     {f.key === "line2" && fieldRequired ? "Apt / suite" : f.label}
-                    {fieldRequired && <span className="text-red-600"> *</span>}
+                    {fieldRequired && <span style={{ color: accent }}> *</span>}
                     {f.key === "state" && !block.international ? (
                       <select
                         value={address[f.key] ?? ""}
@@ -1379,7 +1379,7 @@ export default function CheckoutForm({
           <section key={block.id} className={wrapCls} style={wrapStyle} data-err="payment_proof">
             {!grouped && (
               <h2 className="font-semibold">
-                Payment proof {proofRequired && <span className="text-red-600">*</span>}
+                Payment proof {proofRequired && <span style={{ color: accent }}>*</span>}
               </h2>
             )}
             <p className="mt-1 text-sm text-neutral-600">{proofCopy}</p>
