@@ -2512,27 +2512,35 @@ function VariantRowEditor({
         <div className="mt-3 rounded-lg bg-neutral-50 p-3">
           <p className={labelCls}>Batches / COA links (shown to buyers with this variant)</p>
           {coas.map((c, i) => (
-            <div key={i} className="mt-2 flex items-center gap-2">
-              <input
-                value={c.batch ?? ""}
-                onChange={(e) => updateCoa(i, { batch: e.target.value })}
-                className={inputCls}
-                placeholder="Batch number"
-              />
+            <div key={i} className="mt-2">
+              <div className="flex items-center gap-2">
+                <input
+                  value={c.batch ?? ""}
+                  onChange={(e) => updateCoa(i, { batch: e.target.value })}
+                  className={inputCls}
+                  placeholder="Batch number"
+                />
+                <input
+                  value={c.vendor ?? ""}
+                  onChange={(e) => updateCoa(i, { vendor: e.target.value })}
+                  className={inputCls}
+                  placeholder="Vendor"
+                />
+                <button
+                  type="button"
+                  onClick={() => onChange({ coas: coas.filter((_, j) => j !== i) })}
+                  aria-label="Remove this batch"
+                  className="px-1 text-lg font-bold text-neutral-500 hover:text-neutral-800"
+                >
+                  ×
+                </button>
+              </div>
               <input
                 value={c.url ?? ""}
                 onChange={(e) => updateCoa(i, { url: e.target.value })}
-                className={inputCls}
+                className={`${inputCls} mt-2`}
                 placeholder="COA file link (https://...)"
               />
-              <button
-                type="button"
-                onClick={() => onChange({ coas: coas.filter((_, j) => j !== i) })}
-                aria-label="Remove this batch"
-                className="px-1 text-lg font-bold text-neutral-500 hover:text-neutral-800"
-              >
-                ×
-              </button>
             </div>
           ))}
           <button

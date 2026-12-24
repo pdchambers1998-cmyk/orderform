@@ -47,7 +47,7 @@ export interface SaveValidationProduct {
     low_stock_alert?: number | null;
     max_per_order?: number | null;
     bulk_tiers?: { min_qty: number; kind: string; value: number }[];
-    coas?: { batch?: string; url?: string }[];
+    coas?: { batch?: string; url?: string; vendor?: string }[];
   }[];
   pricing_tiers?: {
     min_qty?: number;

@@ -1107,6 +1107,8 @@ export const DEFAULT_VARIANT_BULK_TIER: VariantBulkTier = {
 export interface VariantCoa {
   batch?: string;
   url?: string;
+  /** The vendor that batch came from, disclosed next to the batch. */
+  vendor?: string;
 }
 
 /** The variant's COA entries, trimmed, with fully empty entries dropped. */
@@ -1115,8 +1117,9 @@ export function variantCoas(v: ProductVariant): VariantCoa[] {
     .map((c) => ({
       batch: c.batch?.trim() || undefined,
       url: c.url?.trim() || undefined,
+      vendor: c.vendor?.trim() || undefined,
     }))
-    .filter((c) => c.batch || c.url);
+    .filter((c) => c.batch || c.url || c.vendor);
 }
 
 export interface ProductVariant {

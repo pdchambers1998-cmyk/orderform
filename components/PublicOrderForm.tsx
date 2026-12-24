@@ -2828,23 +2828,28 @@ function ProductCard({
             <p className="text-xs text-neutral-500">{dropdownVariant.note.trim()}</p>
           )}
           {dropdownVariant &&
-            variantCoas(dropdownVariant).map((c, i) => (
-              <p key={i} className="text-xs text-neutral-500">
-                {c.batch ? <>Batch {c.batch} · </> : null}
-                {c.url ? (
-                  <a
-                    href={c.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline"
-                  >
-                    View COA
-                  </a>
-                ) : (
-                  "COA not available"
-                )}
-              </p>
-            ))}
+            variantCoas(dropdownVariant).map((c, i) => {
+              const label = [c.batch ? `Batch ${c.batch}` : null, c.vendor ?? null]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <p key={i} className="text-xs text-neutral-500">
+                  {label ? <>{label} · </> : null}
+                  {c.url ? (
+                    <a
+                      href={c.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline"
+                    >
+                      View COA
+                    </a>
+                  ) : (
+                    "COA not available"
+                  )}
+                </p>
+              );
+            })}
           {dropdownVariant && bulkHint(dropdownVariant) && (
             <p className="text-xs text-neutral-500">{bulkHint(dropdownVariant)}</p>
           )}
