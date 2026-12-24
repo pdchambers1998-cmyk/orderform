@@ -68,6 +68,7 @@ import {
   type SaleSubtotalTier,
   type ShippingOption,
   type VariantBulkTier,
+  type VariantCoa,
 } from "@/lib/types";
 
 export type ProductDraft = Omit<Product, "id" | "form_id"> & { id?: string };
@@ -2154,10 +2155,11 @@ function VariantRowEditor({
   onChange: (patch: Partial<ProductVariant>) => void;
   onRemove: () => void;
 }) {
-  const [panel, setPanel] = useState<"sale" | "bulk" | "note" | null>(null);
+  const [panel, setPanel] = useState<"sale" | "bulk" | "note" | "coa" | null>(null);
   const hasSale = variant.sale_price_cents != null;
   const bulkTiers = variant.bulk_tiers ?? [];
   const hasNote = Boolean(variant.note?.trim());
+  const coas = variant.coas ?? [];
   const low = variantLowStock(variant);
   const [endsDate, setEndsDate] = useState(
     () => chicagoDateTime(variant.sale_ends_at)?.date ?? "",
@@ -2185,6 +2187,12 @@ function VariantRowEditor({
   function updateTier(tIdx: number, patch: Partial<VariantBulkTier>) {
     onChange({
       bulk_tiers: bulkTiers.map((t, j) => (j === tIdx ? { ...t, ...patch } : t)),
+    });
+  }
+
+  function updateCoa(cIdx: number, patch: Partial<VariantCoa>) {
+    onChange({
+      coas: coas.map((c, j) => (j === cIdx ? { ...c, ...patch } : c)),
     });
   }
 
@@ -2319,6 +2327,13 @@ function VariantRowEditor({
           className={chipCls(hasNote, panel === "note")}
         >
           🗒 Note{hasNote ? " ✓" : ""}
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanel(panel === "coa" ? null : "coa")}
+          className={chipCls(coas.length > 0, panel === "coa")}
+        >
+          🔬 COA{coas.length > 0 ? ` (${coas.length})` : ""}
         </button>
         {low && (
           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
@@ -2490,6 +2505,47 @@ function VariantRowEditor({
               placeholder="e.g. Ships in about 2 weeks"
             />
           </label>
+        </div>
+      )}
+
+      {panel === "coa" && (
+        <div className="mt-3 rounded-lg bg-neutral-50 p-3">
+          <p className={labelCls}>Batches / COA links (shown to buyers with this variant)</p>
+          {coas.map((c, i) => (
+            <div key={i} className="mt-2 flex items-center gap-2">
+              <input
+                value={c.batch ?? ""}
+                onChange={(e) => updateCoa(i, { batch: e.target.value })}
+                className={inputCls}
+                placeholder="Batch number"
+              />
+              <input
+                value={c.url ?? ""}
+                onChange={(e) => updateCoa(i, { url: e.target.value })}
+                className={inputCls}
+                placeholder="COA file link (https://...)"
+              />
+              <button
+                type="button"
+                onClick={() => onChange({ coas: coas.filter((_, j) => j !== i) })}
+                aria-label="Remove this batch"
+                className="px-1 text-lg font-bold text-neutral-500 hover:text-neutral-800"
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => onChange({ coas: [...coas, {}] })}
+            className="mt-2 text-xs font-semibold text-neutral-600 underline hover:text-neutral-900"
+          >
+            + Add a batch
+          </button>
+          <p className="mt-2 text-xs text-neutral-500">
+            Add one row per batch in stock for this variant. Leave the link blank when
+            no COA is available; the listing will say so next to the batch.
+          </p>
         </div>
       )}
       </div>

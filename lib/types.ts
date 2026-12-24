@@ -1097,6 +1097,28 @@ export const DEFAULT_VARIANT_BULK_TIER: VariantBulkTier = {
   value: 10,
 };
 
+/**
+ * One batch/COA entry on a variant: the batch (or lot / accession) the
+ * buyer receives, plus the hosted COA file for that batch when one
+ * exists. A variant can carry several entries when its stock mixes
+ * batches. An entry with a batch but no URL renders as "COA not
+ * available" on the public card.
+ */
+export interface VariantCoa {
+  batch?: string;
+  url?: string;
+}
+
+/** The variant's COA entries, trimmed, with fully empty entries dropped. */
+export function variantCoas(v: ProductVariant): VariantCoa[] {
+  return (v.coas ?? [])
+    .map((c) => ({
+      batch: c.batch?.trim() || undefined,
+      url: c.url?.trim() || undefined,
+    }))
+    .filter((c) => c.batch || c.url);
+}
+
 export interface ProductVariant {
   id: string;
   name: string;
@@ -1128,6 +1150,8 @@ export interface ProductVariant {
   sale_ends_at?: string | null;
   /** BULK panel: this variant's own bulk tiers (see lib/pricing.ts precedence). */
   bulk_tiers?: VariantBulkTier[];
+  /** COA panel: batch numbers and COA file links for this variant. */
+  coas?: VariantCoa[];
 }
 
 /** True when the variant is offered at checkout (absent flag = published). */

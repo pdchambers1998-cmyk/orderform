@@ -96,6 +96,7 @@ import {
   variantPublished,
   variantStock,
   variantStockSuffix,
+  variantCoas,
   type Block,
   type BoothForm,
   type PaymentMethod,
@@ -2826,6 +2827,24 @@ function ProductCard({
           {dropdownVariant?.note?.trim() && (
             <p className="text-xs text-neutral-500">{dropdownVariant.note.trim()}</p>
           )}
+          {dropdownVariant &&
+            variantCoas(dropdownVariant).map((c, i) => (
+              <p key={i} className="text-xs text-neutral-500">
+                {c.batch ? <>Batch {c.batch} · </> : null}
+                {c.url ? (
+                  <a
+                    href={c.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                  >
+                    View COA
+                  </a>
+                ) : (
+                  "COA not available"
+                )}
+              </p>
+            ))}
           {dropdownVariant && bulkHint(dropdownVariant) && (
             <p className="text-xs text-neutral-500">{bulkHint(dropdownVariant)}</p>
           )}

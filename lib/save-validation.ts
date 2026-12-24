@@ -47,6 +47,7 @@ export interface SaveValidationProduct {
     low_stock_alert?: number | null;
     max_per_order?: number | null;
     bulk_tiers?: { min_qty: number; kind: string; value: number }[];
+    coas?: { batch?: string; url?: string }[];
   }[];
   pricing_tiers?: {
     min_qty?: number;
@@ -328,6 +329,12 @@ export function validateFormSave(input: SaveValidationInput): SaveIssueGroup[] {
           productMessages.push(`${vWho} has a bulk tier over 100% off.`);
         if (!(t.min_qty >= 1))
           productMessages.push(`${vWho} has a bulk tier that starts below 1 item.`);
+      }
+      for (const c of v.coas ?? []) {
+        if (c.url?.trim() && !/^https?:\/\//i.test(c.url.trim()))
+          productMessages.push(
+            `${vWho} has a COA link that isn't a valid URL. Paste a full http(s) link.`,
+          );
       }
     }
     // Product completeness (P1-10): Photos and Links cap at 8 (audit §4).

@@ -42,6 +42,7 @@ import {
   variantSaleLive,
   variantStock,
   variantStockSuffix,
+  variantCoas,
   type BoothForm,
   type Product,
   type ProductVariant,
@@ -1238,6 +1239,24 @@ function ProductDetail({
               {variant?.note?.trim() && (
                 <p className="mt-2 text-xs text-neutral-500">{variant.note.trim()}</p>
               )}
+              {variant &&
+                variantCoas(variant).map((c, i) => (
+                  <p key={i} className="mt-2 text-xs text-neutral-500">
+                    {c.batch ? <>Batch {c.batch} · </> : null}
+                    {c.url ? (
+                      <a
+                        href={c.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline"
+                      >
+                        View COA
+                      </a>
+                    ) : (
+                      "COA not available"
+                    )}
+                  </p>
+                ))}
               {variant && (variant.bulk_tiers ?? []).some((t) => t.min_qty > 0 && t.value > 0) && (
                 <p className="mt-1 text-xs text-neutral-500">
                   Bulk:{" "}
