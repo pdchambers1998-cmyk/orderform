@@ -2134,7 +2134,13 @@ export default function PublicOrderForm({
           <section key={block.id} className={wrapCls} style={wrapStyle}>
             {block.heading && <h2 className="font-semibold">{block.heading}</h2>}
             {block.text && (
-              <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-neutral-700">{block.text}</p>
+              <div className="mt-1 space-y-4 text-sm leading-6 text-neutral-700">
+                {block.text.split(/\n[ \t]*\n/).map((para, i) => (
+                  <p key={i} className="whitespace-pre-wrap">
+                    {para}
+                  </p>
+                ))}
+              </div>
             )}
           </section>
         );
